@@ -5,8 +5,8 @@ using Microsoft.Extensions.Logging;
 namespace DeskPilot.App.Services;
 
 /// <summary>
-/// Bridges the global hotkey to the tray commands. Registers the default gesture and falls
-/// back to the alternative one when the default is already taken.
+/// Bridges the global hotkey to the tray commands. Registers the configured gesture and
+/// falls back to the alternative one when the configured gesture is already taken.
 /// </summary>
 public sealed class HotkeyController : IDisposable
 {
@@ -25,32 +25,57 @@ public sealed class HotkeyController : IDisposable
         _logger = logger;
 
         _hotkeys.Pressed += OnPressed;
+    }
 
-        if (_hotkeys.TryRegisterWithFallback(out var registered, out var usedFallback))
+    /// <summary>The gesture that is actually registered, or null when none is available.</summary>
+    public HotkeyGesture? ActiveGesture { get; private set; }
+
+    /// <summary>
+    /// Registers the configured gesture, falling back to <see cref="HotkeyGesture.Fallback"/>.
+    /// Returns true when something is registered.
+    /// </summary>
+    public bool TryApply(string? configuredGesture)
+    {
+        HotkeyGesture wanted = HotkeyGesture.Default;
+
+        if (!string.IsNullOrWhiteSpace(configuredGesture))
+        {
+            if (HotkeyGesture.TryParse(configuredGesture, out var parsed) && parsed is not null)
+            {
+                wanted = parsed;
+            }
+            else
+            {
+                _logger?.LogWarning(
+                    "Configured hotkey '{Configured}' is not usable; using {Default}.",
+                    configuredGesture,
+                    wanted.ToDisplayString());
+            }
+        }
+
+        if (_hotkeys.TryRegisterWithFallback(wanted, out var registered, out var usedFallback))
         {
             ActiveGesture = registered;
 
             if (usedFallback)
             {
                 _logger?.LogWarning(
-                    "The default hotkey {Default} is busy; using {Fallback} instead. " +
-                    "Change it in Settings.",
-                    HotkeyGesture.Default.ToDisplayString(),
+                    "The configured hotkey {Wanted} is busy; using {Fallback} instead.",
+                    wanted.ToDisplayString(),
                     registered.ToDisplayString());
             }
-        }
-        else
-        {
-            _logger?.LogError(
-                "Neither {Default} nor {Fallback} could be registered. " +
-                "The palette can still be opened from the tray icon.",
-                HotkeyGesture.Default.ToDisplayString(),
-                HotkeyGesture.Fallback.ToDisplayString());
-        }
-    }
 
-    /// <summary>The gesture that is actually registered, or null when none is available.</summary>
-    public HotkeyGesture? ActiveGesture { get; }
+            return true;
+        }
+
+        _logger?.LogError(
+            "Neither {Wanted} nor {Fallback} could be registered. " +
+            "The palette can still be opened from the tray icon.",
+            wanted.ToDisplayString(),
+            HotkeyGesture.Fallback.ToDisplayString());
+
+        return false;
+    }
 
     private void OnPressed(object? sender, EventArgs e)
     {

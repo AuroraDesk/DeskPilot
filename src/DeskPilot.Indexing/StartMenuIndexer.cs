@@ -53,6 +53,8 @@ public sealed class StartMenuIndexer : IStartMenuIndexer
         return roots;
     }
 
+    public event EventHandler? IndexChanged;
+
     public Task<int> RebuildAsync(CancellationToken cancellationToken = default)
         => Task.Run(() => Rebuild(cancellationToken), cancellationToken);
 
@@ -98,6 +100,7 @@ public sealed class StartMenuIndexer : IStartMenuIndexer
             items.Count,
             removed);
 
+        IndexChanged?.Invoke(this, EventArgs.Empty);
         return items.Count;
     }
 

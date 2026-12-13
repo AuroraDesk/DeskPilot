@@ -74,22 +74,32 @@ public sealed class HotkeyService : IDisposable
     /// <see cref="HotkeyGesture.Fallback"/> and reports which one won.
     /// </summary>
     public bool TryRegisterWithFallback(out HotkeyGesture registered, out bool usedFallback)
+        => TryRegisterWithFallback(HotkeyGesture.Default, out registered, out usedFallback);
+
+    /// <summary>
+    /// Registers <paramref name="preferred"/>; when it is busy, falls back to
+    /// <see cref="HotkeyGesture.Fallback"/> and reports which one won.
+    /// </summary>
+    public bool TryRegisterWithFallback(
+        HotkeyGesture preferred,
+        out HotkeyGesture registered,
+        out bool usedFallback)
     {
-        if (TryRegister(HotkeyGesture.Default))
+        if (TryRegister(preferred))
         {
-            registered = HotkeyGesture.Default;
+            registered = preferred;
             usedFallback = false;
             return true;
         }
 
-        if (TryRegister(HotkeyGesture.Fallback))
+        if (preferred != HotkeyGesture.Fallback && TryRegister(HotkeyGesture.Fallback))
         {
             registered = HotkeyGesture.Fallback;
             usedFallback = true;
             return true;
         }
 
-        registered = HotkeyGesture.Default;
+        registered = preferred;
         usedFallback = false;
         return false;
     }

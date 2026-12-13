@@ -55,10 +55,21 @@ public partial class App : Application
 
         builder.Services.AddSingleton(paths);
 
+        // --- Core services ---
+        builder.Services.AddSingleton<ThemeService>(sp =>
+            new ThemeService(sp.GetRequiredService<AppSettingsService>().Current.Theme));
+        builder.Services.AddSingleton<Core.Security.PathGuard>();
+
         // --- Data ---
         builder.Services.AddSingleton(_ => new Database(Path.Combine(paths.DataDirectory, Database.FileName)));
         builder.Services.AddSingleton<DatabaseMigrator>();
         builder.Services.AddSingleton<ItemsRepository>();
+        builder.Services.AddSingleton<SettingsRepository>();
+        builder.Services.AddSingleton<RootsRepository>();
+
+        // --- Preferences ---
+        builder.Services.AddSingleton<AppSettingsService>();
+        builder.Services.AddSingleton<IRootsProvider, RootsProvider>();
 
         // --- Shell ---
         builder.Services.AddSingleton<IShortcutResolver, ShellLinkResolver>();
@@ -69,10 +80,17 @@ public partial class App : Application
         // --- Search ---
         builder.Services.AddSingleton<AppsSearchProvider>();
         builder.Services.AddSingleton<ISearchProvider>(sp => sp.GetRequiredService<AppsSearchProvider>());
+        builder.Services.AddSingleton<FilesSearchProvider>();
+        builder.Services.AddSingleton<ISearchProvider>(sp => sp.GetRequiredService<FilesSearchProvider>());
         builder.Services.AddSingleton<SearchService>();
 
         // --- Indexing ---
         builder.Services.AddSingleton<IStartMenuIndexer, StartMenuIndexer>();
+        builder.Services.AddSingleton<IFolderIndexer>(sp => new FolderIndexer(
+            sp.GetRequiredService<ItemsRepository>(),
+            sp.GetRequiredService<IRootsProvider>(),
+            sp.GetRequiredService<AppSettingsService>().Current.FileExtensions,
+            sp.GetRequiredService<ILogger<FolderIndexer>>()));
 
         // --- UI ---
         builder.Services.AddSingleton<ITrayCommands, WindowService>();
@@ -80,7 +98,10 @@ public partial class App : Application
         builder.Services.AddSingleton<TrayIconService>();
         builder.Services.AddSingleton<PaletteViewModel>();
         builder.Services.AddSingleton<PaletteWindow>();
-        builder.Services.AddHostedService<StartupIndexService>();
+        builder.Services.AddSingleton<SettingsViewModel>();
+        builder.Services.AddSingleton<SettingsWindow>();
+        builder.Services.AddSingleton<RulesWindow>();
+        builder.Services.AddHostedService<IndexHostedService>();
 
         _host = builder.Build();
 
@@ -95,7 +116,19 @@ public partial class App : Application
         // --- Tray and hotkeys, both created on the UI thread ---
         _ = _host.Services.GetRequiredService<TrayIconService>();
         _ = _host.Services.GetRequiredService<HotkeyService>();
-        _ = _host.Services.GetRequiredService<HotkeyController>();
+
+        var settingsService = _host.Services.GetRequiredService<AppSettingsService>();
+        var themeService = _host.Services.GetRequiredService<ThemeService>();
+        themeService.Set(settingsService.Current.Theme);
+
+        var hotkeys = _host.Services.GetRequiredService<HotkeyController>();
+        hotkeys.TryApply(settingsService.Current.Hotkey);
+
+        settingsService.Changed += (_, changed) =>
+        {
+            themeService.Set(changed.Theme);
+            hotkeys.TryApply(changed.Hotkey);
+        };
 
         logger.LogInformation(
             "DeskPilot started. Mode: {Mode}. Data: {Data}. Schema v{Schema}.",

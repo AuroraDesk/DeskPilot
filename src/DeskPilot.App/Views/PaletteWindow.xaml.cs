@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using DeskPilot.App.Services;
 using DeskPilot.App.ViewModels;
 using Microsoft.Extensions.Logging;
 
@@ -27,6 +28,7 @@ public partial class PaletteWindow : Window
     private static readonly TimeSpan DeactivationGrace = TimeSpan.FromMilliseconds(1500);
 
     private readonly PaletteViewModel _viewModel;
+    private readonly ThemeService _theme;
     private readonly ILogger<PaletteWindow>? _logger;
 
     private bool _ignoreDeactivation;
@@ -34,13 +36,22 @@ public partial class PaletteWindow : Window
 
     public PaletteWindow(
         PaletteViewModel viewModel,
+        ThemeService theme,
         ILogger<PaletteWindow>? logger = null)
     {
         InitializeComponent();
 
         _viewModel = viewModel;
+        _theme = theme;
         _logger = logger;
         DataContext = viewModel;
+
+        _theme.Apply(this);
+        _theme.Changed += (_, _) => Dispatcher.BeginInvoke(() =>
+        {
+            _theme.Apply(this);
+            _viewModel.RefreshHighlights();
+        });
 
         _viewModel.RequestClose += (_, _) => HidePalette();
 

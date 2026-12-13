@@ -7,7 +7,7 @@
 
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
-    <Description>DeskPilot tests: search scoring, rule engine and undo.</Description>
+    <Description>DeskPilot tests: search scoring, indexing, rule engine and undo.</Description>
   </PropertyGroup>
 
   <ItemGroup>
@@ -20,6 +20,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\DeskPilot.Core\DeskPilot.Core.csproj" />
     <ProjectReference Include="..\..\src\DeskPilot.Data\DeskPilot.Data.csproj" />
+    <ProjectReference Include="..\..\src\DeskPilot.Indexing\DeskPilot.Indexing.csproj" />
     <ProjectReference Include="..\..\src\DeskPilot.Search\DeskPilot.Search.csproj" />
     <ProjectReference Include="..\..\src\DeskPilot.Rules\DeskPilot.Rules.csproj" />
   </ItemGroup>

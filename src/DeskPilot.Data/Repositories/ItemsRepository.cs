@@ -125,6 +125,30 @@ public sealed class ItemsRepository
         return staleIds.Count;
     }
 
+    /// <summary>
+    /// Removes the given paths of <paramref name="kind"/>. Used by the file watcher when a
+    /// file disappears or stops matching the extension filter.
+    /// </summary>
+    public int DeleteByPaths(ItemKind kind, IReadOnlyCollection<string> paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        if (paths.Count == 0)
+        {
+            return 0;
+        }
+
+        using var connection = _database.Open();
+        using var transaction = connection.BeginTransaction();
+
+        var affected = connection.Execute(
+            "DELETE FROM items WHERE kind = @Kind AND path IN @Paths;",
+            new { Kind = ToStorage(kind), Paths = paths },
+            transaction);
+
+        transaction.Commit();
+        return affected;
+    }
+
     /// <summary>Bumps the launch counter and the last-used timestamp.</summary>
     public void RecordUsage(long itemId, DateTimeOffset usedAt)
     {

@@ -2,22 +2,143 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="DeskPilot — настройки"
-        Width="480" Height="320"
-        WindowStartupLocation="CenterScreen">
-    <Grid Margin="20">
-        <StackPanel>
-            <TextBlock Text="Настройки"
-                       FontSize="18"
-                       FontWeight="SemiBold" />
-            <TextBlock Margin="0,12,0,0"
-                       Text="Экран в разработке. Здесь появятся:"
-                       Foreground="#475569" />
-            <TextBlock Margin="0,8,0,0"
-                       Text="• горячая клавиша палитры&#x0a;• тема (тёмная / светлая)&#x0a;• список корней индексации&#x0a;• portable-флаг"
-                       Foreground="#475569" />
-            <TextBlock Margin="0,16,0,0"
-                       Text="Режим: "
-                       Foreground="#475569" />
-        </StackPanel>
-    </Grid>
+        Width="560"
+        Height="560"
+        MinWidth="520"
+        MinHeight="520"
+        WindowStartupLocation="CenterScreen"
+        UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display">
+
+    <Window.Resources>
+        <SolidColorBrush x:Key="BackgroundBrush" Color="#1E293B" />
+        <SolidColorBrush x:Key="SurfaceBrush" Color="#0F172A" />
+        <SolidColorBrush x:Key="BorderBrush" Color="#334155" />
+        <SolidColorBrush x:Key="TextBrush" Color="#E2E8F0" />
+        <SolidColorBrush x:Key="MutedBrush" Color="#94A3B8" />
+        <SolidColorBrush x:Key="AccentBrush" Color="#2563EB" />
+
+        <Style TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+        </Style>
+
+        <Style x:Key="Caption" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Margin" Value="0,2,0,6" />
+        </Style>
+
+        <Style x:Key="Section" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,16,0,6" />
+        </Style>
+
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            <Setter Property="CaretBrush" Value="{DynamicResource TextBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+            <Setter Property="Padding" Value="6,5" />
+        </Style>
+
+        <Style TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+            <Setter Property="Padding" Value="10,4" />
+            <Setter Property="Margin" Value="0,0,6,0" />
+        </Style>
+
+        <Style TargetType="ListBox">
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+        </Style>
+
+        <Style TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            <Setter Property="Margin" Value="0,0,14,0" />
+        </Style>
+    </Window.Resources>
+
+    <Border Background="{DynamicResource BackgroundBrush}" Padding="20">
+        <DockPanel>
+            <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,14,0,0">
+                <Button Content="Сохранить" Command="{Binding SaveCommand}" MinWidth="110" />
+                <TextBlock Text="{Binding StatusText}"
+                           Foreground="{DynamicResource MutedBrush}"
+                           FontSize="11"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                    <TextBlock Text="Настройки" FontSize="18" FontWeight="SemiBold" />
+
+                    <TextBlock Text="Горячая клавиша палитры" Style="{StaticResource Section}" />
+                    <TextBox Text="{Binding HotkeyText, UpdateSourceTrigger=PropertyChanged}" />
+                    <TextBlock Style="{StaticResource Caption}"
+                               Text="Например: Ctrl+Space, Alt+Space, Ctrl+Alt+P. Применяется после «Сохранить»." />
+
+                    <TextBlock Text="Тема" Style="{StaticResource Section}" />
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton Content="Тёмная"
+                                     IsChecked="{Binding IsDarkTheme, Mode=TwoWay}" />
+                        <RadioButton Content="Светлая"
+                                     IsChecked="{Binding IsLightTheme, Mode=TwoWay}" />
+                    </StackPanel>
+
+                    <TextBlock Text="Индексируемые папки" Style="{StaticResource Section}" />
+                    <ListBox ItemsSource="{Binding Roots}"
+                             SelectedIndex="{Binding SelectedRootIndex}"
+                             Height="130" />
+                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                        <Button Content="Добавить папку…" Command="{Binding BrowseRootCommand}" />
+                        <Button Content="Удалить" Command="{Binding RemoveRootCommand}" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                        <TextBlock Text="Быстро:"
+                                   Foreground="{DynamicResource MutedBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,8,0" />
+                        <ItemsControl ItemsSource="{Binding QuickRoots}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Content="{Binding}"
+                                            Command="{Binding DataContext.AddQuickRootCommand,
+                                                      RelativeSource={RelativeSource AncestorType=Window}}"
+                                            CommandParameter="{Binding}" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <TextBlock Text="Хранилище" Style="{StaticResource Section}" />
+                    <TextBlock Text="{Binding DataDirectory}"
+                               Foreground="{DynamicResource MutedBrush}"
+                               FontSize="11"
+                               TextWrapping="Wrap" />
+                    <TextBlock Margin="0,4,0,0" FontSize="11">
+                        <Run Text="Режим: " Foreground="{DynamicResource MutedBrush}" />
+                        <Run Text="{Binding ModeText, Mode=OneWay}" />
+                    </TextBlock>
+                    <Button Content="Переключить portable-флаг"
+                            Command="{Binding TogglePortableCommand}"
+                            HorizontalAlignment="Left"
+                            Margin="0,8,0,0" />
+                    <TextBlock Style="{StaticResource Caption}"
+                               Margin="0,6,0,0"
+                               Text="Флаг действует со следующего запуска: данные будут лежать в .\data рядом с .exe вместо %LocalAppData%\DeskPilot." />
+                </StackPanel>
+            </ScrollViewer>
+        </DockPanel>
+    </Border>
 </Window>

@@ -54,13 +54,14 @@ public sealed class WindowService : ITrayCommands
     }
 
     private void Show<TWindow>()
-        where TWindow : Window, new()
+        where TWindow : Window
     {
         var key = typeof(TWindow);
 
         if (!_windows.TryGetValue(key, out var window))
         {
-            window = new TWindow();
+            // Resolved from the container so the window can take injected services.
+            window = _services.GetRequiredService<TWindow>();
             window.Closed += (_, _) => _windows.Remove(key);
             _windows[key] = window;
         }

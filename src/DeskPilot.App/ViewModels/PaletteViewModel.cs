@@ -13,7 +13,7 @@ namespace DeskPilot.App.ViewModels;
 /// <summary>
 /// A search hit prepared for display, including the highlight ranges for its name.
 /// </summary>
-public sealed class ResultRow
+public sealed class ResultRow : ObservableObject
 {
     public required SearchResult Result { get; init; }
 
@@ -25,6 +25,9 @@ public sealed class ResultRow
 
     /// <summary>Text plus highlight ranges, ready for the XAML converter.</summary>
     public Converters.HighlightRequest Highlight => new(Name, Highlights);
+
+    /// <summary>Re-renders the row, e.g. after the colour theme changed.</summary>
+    public void Refresh() => OnPropertyChanged(nameof(Highlight));
 }
 
 /// <summary>
@@ -153,7 +156,7 @@ public partial class PaletteViewModel : ObservableObject
     /// <summary>Enter: launch the selected item.</summary>
     [RelayCommand]
     private void Activate()
-    {
+{
         var row = Current();
         if (row is null)
         {
@@ -195,6 +198,15 @@ public partial class PaletteViewModel : ObservableObject
     /// <summary>Escape: hide the palette.</summary>
     [RelayCommand]
     private void Close() => RequestClose?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>Re-renders every row; used after a colour theme switch.</summary>
+    public void RefreshHighlights()
+    {
+        foreach (var row in Results)
+        {
+            row.Refresh();
+        }
+    }
 
     private ResultRow? Current() =>
         SelectedIndex >= 0 && SelectedIndex < Results.Count ? Results[SelectedIndex] : null;

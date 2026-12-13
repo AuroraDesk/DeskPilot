@@ -14,29 +14,21 @@ namespace DeskPilot.App.Converters;
 /// <remarks>
 /// A <see cref="TextBlock"/> is returned instead of an <c>InlineCollection</c> because the
 /// collection type has no public constructor; the template hosts it in a ContentControl.
+/// The colours follow <see cref="Services.ThemeService"/> so a theme switch is picked up.
 /// </remarks>
 public sealed class MatchHighlightConverter : IValueConverter
 {
-    public Brush NormalBrush { get; set; } = new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0));
-
-    /// <summary>
-    /// Amber is used instead of a blue accent because the selected row already has a blue
-    /// background, which would swallow a blue highlight.
-    /// </summary>
-    public Brush MatchBrush { get; set; } = new SolidColorBrush(Color.FromRgb(0xFB, 0xBF, 0x24));
-
-    public FontWeight MatchWeight { get; set; } = FontWeights.SemiBold;
-
-    public double FontSize { get; set; } = 14;
-
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
+        var normal = Services.ThemeService.NormalBrush;
+
         var block = new TextBlock
         {
-            FontSize = FontSize,
+            FontSize = 14,
             TextTrimming = TextTrimming.CharacterEllipsis,
             TextWrapping = TextWrapping.NoWrap,
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = normal
         };
 
         if (value is not HighlightRequest request || string.IsNullOrEmpty(request.Text))
@@ -58,13 +50,13 @@ public sealed class MatchHighlightConverter : IValueConverter
 
             if (start > position)
             {
-                block.Inlines.Add(new Run(text[position..start]) { Foreground = NormalBrush });
+                block.Inlines.Add(new Run(text[position..start]) { Foreground = normal });
             }
 
             block.Inlines.Add(new Run(text[start..end])
             {
-                Foreground = MatchBrush,
-                FontWeight = MatchWeight
+                Foreground = Services.ThemeService.MatchBrush,
+                FontWeight = FontWeights.SemiBold
             });
 
             position = end;
@@ -72,7 +64,7 @@ public sealed class MatchHighlightConverter : IValueConverter
 
         if (position < text.Length)
         {
-            block.Inlines.Add(new Run(text[position..]) { Foreground = NormalBrush });
+            block.Inlines.Add(new Run(text[position..]) { Foreground = normal });
         }
 
         return block;

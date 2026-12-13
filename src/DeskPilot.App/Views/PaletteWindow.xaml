@@ -19,6 +19,7 @@
     <Window.Resources>
         <conv:MatchHighlightConverter x:Key="HighlightConverter" />
 
+        <!-- Values are replaced at runtime by ThemeService.Apply. -->
         <SolidColorBrush x:Key="BackgroundBrush" Color="#1E293B" />
         <SolidColorBrush x:Key="SurfaceBrush" Color="#0F172A" />
         <SolidColorBrush x:Key="BorderBrush" Color="#334155" />
@@ -41,14 +42,14 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="Root" Property="Background" Value="{StaticResource AccentBrush}" />
+                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource AccentBrush}" />
                             </Trigger>
                             <MultiTrigger>
                                 <MultiTrigger.Conditions>
                                     <Condition Property="IsMouseOver" Value="True" />
                                     <Condition Property="IsSelected" Value="False" />
                                 </MultiTrigger.Conditions>
-                                <Setter TargetName="Root" Property="Background" Value="#273449" />
+                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource SurfaceBrush}" />
                             </MultiTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -57,22 +58,22 @@
         </Style>
     </Window.Resources>
 
-    <Border Background="{StaticResource BackgroundBrush}"
-            BorderBrush="{StaticResource BorderBrush}"
+    <Border Background="{DynamicResource BackgroundBrush}"
+            BorderBrush="{DynamicResource BorderBrush}"
             BorderThickness="1"
             CornerRadius="10">
         <DockPanel Margin="14,12,14,10">
 
             <Grid DockPanel.Dock="Top">
-                <Border Background="{StaticResource SurfaceBrush}"
-                        BorderBrush="{StaticResource BorderBrush}"
+                <Border Background="{DynamicResource SurfaceBrush}"
+                        BorderBrush="{DynamicResource BorderBrush}"
                         BorderThickness="1"
                         CornerRadius="6">
                     <TextBox x:Name="SearchBox"
                              Background="Transparent"
                              BorderThickness="0"
-                             Foreground="{StaticResource TextBrush}"
-                             CaretBrush="{StaticResource TextBrush}"
+                             Foreground="{DynamicResource TextBrush}"
+                             CaretBrush="{DynamicResource TextBrush}"
                              Padding="10,9"
                              FontSize="15"
                              VerticalContentAlignment="Center"
@@ -82,11 +83,11 @@
 
             <Grid DockPanel.Dock="Bottom" Margin="2,8,2,0">
                 <TextBlock Text="{Binding StatusText}"
-                           Foreground="{StaticResource MutedBrush}"
+                           Foreground="{DynamicResource MutedBrush}"
                            FontSize="11"
                            VerticalAlignment="Center" />
                 <TextBlock Text="Enter — запустить    Ctrl+Enter — папка    Esc — закрыть"
-                           Foreground="{StaticResource MutedBrush}"
+                           Foreground="{DynamicResource MutedBrush}"
                            FontSize="11"
                            HorizontalAlignment="Right" />
             </Grid>
@@ -107,7 +108,7 @@
                             <ContentControl Content="{Binding Highlight, Converter={StaticResource HighlightConverter}}"
                                             HorizontalAlignment="Stretch" />
                             <TextBlock Text="{Binding Path}"
-                                       Foreground="{StaticResource MutedBrush}"
+                                       Foreground="{DynamicResource MutedBrush}"
                                        FontSize="10.5"
                                        TextTrimming="CharacterEllipsis"
                                        TextWrapping="NoWrap"

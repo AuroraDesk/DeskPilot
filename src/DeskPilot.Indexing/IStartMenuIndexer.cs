@@ -12,4 +12,9 @@ public interface IStartMenuIndexer
     /// entries whose .lnk file no longer exists. Returns the number of indexed shortcuts.
     /// </summary>
     Task<int> RebuildAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Raised after a successful rescan so that caches holding the app list can be dropped.
+    /// </summary>
+    event EventHandler? IndexChanged;
 }
