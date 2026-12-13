@@ -6,8 +6,13 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>DeskPilot</AssemblyName>
     <RootNamespace>DeskPilot.App</RootNamespace>
+    <ApplicationIcon>Assets\DeskPilot.ico</ApplicationIcon>
     <Description>DeskPilot desktop application: command palette and file organizer.</Description>
   </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\DeskPilot.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />

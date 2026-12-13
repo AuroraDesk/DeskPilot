@@ -1,0 +1,42 @@
+<Window x:Class="DeskPilot.App.Views.PaletteWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="DeskPilot — палитра"
+        Width="520" Height="132"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen"
+        Topmost="True">
+    <Border Background="#1E293B"
+            BorderBrush="#334155"
+            BorderThickness="1"
+            CornerRadius="10">
+        <StackPanel Margin="18,16">
+            <TextBlock Text="Палитра"
+                       Foreground="#E2E8F0"
+                       FontSize="15"
+                       FontWeight="SemiBold" />
+            <Border Margin="0,10,0,0"
+                    Background="#0F172A"
+                    BorderBrush="#334155"
+                    BorderThickness="1"
+                    CornerRadius="6">
+                <TextBox x:Name="SearchBox"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         Foreground="#E2E8F0"
+                         CaretBrush="#E2E8F0"
+                         Padding="10,8"
+                         FontSize="14"
+                         Text="Поиск пока не подключён (этап 2)" />
+            </Border>
+            <TextBlock Margin="0,10,0,0"
+                       Text="Горячая клавиша и результаты появятся на этапе 2."
+                       Foreground="#94A3B8"
+                       FontSize="11" />
+        </StackPanel>
+    </Border>
+</Window>

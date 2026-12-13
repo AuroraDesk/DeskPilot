@@ -51,6 +51,17 @@ dotnet build DeskPilot.sln -c Release
 dotnet test DeskPilot.sln -c Release
 ```
 
+### Portable-тулчейн (текущее окружение)
+
+На этой машине .NET SDK и git не установлены глобально. Они лежат в папке проекта:
+
+| Папка | Что |
+|---|---|
+| `.dotnet\` | .NET SDK 8.0.404 (не в git) |
+| `.mingit\` | MinGit 2.47.1 (не в git) |
+
+Поэтому используй `tools\scripts\run.cmd` — он выставляет `DOTNET_ROOT` сам. Или запускай `.dotnet\dotnet.exe` напрямую.
+
 Single-file публикация (этап 6):
 
 ```
@@ -59,11 +70,31 @@ dotnet publish src\DeskPilot.App\DeskPilot.App.csproj -c Release -r win-x64 --se
 
 ## Как запустить
 
+Из корня репозитория:
+
+```
+tools\scripts\run.cmd          # запуск в portable-режиме
+tools\scripts\run.cmd build    # сборка
+tools\scripts\run.cmd test     # тесты
+```
+
+Или напрямую, если .NET 8 установлен в систему:
+
 ```
 dotnet run --project src\DeskPilot.App
 ```
 
-После публикации — запустить `DeskPilot.App.exe`. Приложение стартует в трее; окно палитры открывается хоткеем `Ctrl+Space`.
+После публикации — запустить `DeskPilot.exe`.
+
+### Что работает сейчас (этап 1)
+
+Приложение стартует в трее. Контекстное меню иконки: «Открыть палитру», «Правила», «Настройки», «Выход». Три окна пока пустые заготовки.
+
+Горячая клавиша `Ctrl+Space` и поиск появятся на этапе 2.
+
+### Где искать иконку
+
+Если область уведомлений свёрнута (стрелка `^` на панели задач), иконка DeskPilot будет внутри неё.
 
 ### CLI-флаги
 
