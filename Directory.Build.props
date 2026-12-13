@@ -1,0 +1,26 @@
+<Project>
+
+  <!-- Shared build settings for all DeskPilot projects. -->
+  <PropertyGroup>
+    <LangVersion>12</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Product>DeskPilot</Product>
+    <Company>NLP-Core-Team</Company>
+    <Version>0.1.0</Version>
+    <NeutralResourcesLanguage>ru</NeutralResourcesLanguage>
+    <Deterministic>true</Deterministic>
+    <!-- Fully local app: no telemetry, no first-run experience. -->
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <!--
+    Strict projects: warnings must never be tolerated here.
+    Fix the root cause instead of relaxing these settings.
+  -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'DeskPilot.Core' Or '$(MSBuildProjectName)' == 'DeskPilot.Search' Or '$(MSBuildProjectName)' == 'DeskPilot.Rules'">
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+  </PropertyGroup>
+
+</Project>

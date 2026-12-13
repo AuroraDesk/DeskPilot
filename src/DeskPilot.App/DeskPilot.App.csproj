@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>DeskPilot</AssemblyName>
+    <RootNamespace>DeskPilot.App</RootNamespace>
+    <Description>DeskPilot desktop application: command palette and file organizer.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.1" />
+    <PackageReference Include="System.CommandLine" Version="2.0.16" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DeskPilot.Core\DeskPilot.Core.csproj" />
+    <ProjectReference Include="..\DeskPilot.Data\DeskPilot.Data.csproj" />
+    <ProjectReference Include="..\DeskPilot.Indexing\DeskPilot.Indexing.csproj" />
+    <ProjectReference Include="..\DeskPilot.Search\DeskPilot.Search.csproj" />
+    <ProjectReference Include="..\DeskPilot.Rules\DeskPilot.Rules.csproj" />
+    <ProjectReference Include="..\DeskPilot.Shell\DeskPilot.Shell.csproj" />
+  </ItemGroup>
+
+</Project>

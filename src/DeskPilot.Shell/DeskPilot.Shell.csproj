@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Description>DeskPilot shell integration: hotkeys, tray icon, process launch and shortcut resolution.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="H.NotifyIcon.Wpf" Version="2.3.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DeskPilot.Core\DeskPilot.Core.csproj" />
+    <ProjectReference Include="..\DeskPilot.Data\DeskPilot.Data.csproj" />
+  </ItemGroup>
+
+</Project>

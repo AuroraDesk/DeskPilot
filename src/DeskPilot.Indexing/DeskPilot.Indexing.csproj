@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Description>DeskPilot indexing: Start Menu and folder indexing, FileSystemWatcher based refresh.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DeskPilot.Core\DeskPilot.Core.csproj" />
+    <ProjectReference Include="..\DeskPilot.Data\DeskPilot.Data.csproj" />
+  </ItemGroup>
+
+</Project>
