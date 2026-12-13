@@ -1,42 +1,121 @@
 <Window x:Class="DeskPilot.App.Views.PaletteWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:conv="clr-namespace:DeskPilot.App.Converters"
         Title="DeskPilot — палитра"
-        Width="520" Height="132"
+        Width="620"
+        SizeToContent="Height"
+        MaxHeight="480"
         WindowStyle="None"
         AllowsTransparency="True"
         Background="Transparent"
         ShowInTaskbar="False"
         ResizeMode="NoResize"
         WindowStartupLocation="CenterScreen"
-        Topmost="True">
-    <Border Background="#1E293B"
-            BorderBrush="#334155"
+        Topmost="True"
+        UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display">
+
+    <Window.Resources>
+        <conv:MatchHighlightConverter x:Key="HighlightConverter" />
+
+        <SolidColorBrush x:Key="BackgroundBrush" Color="#1E293B" />
+        <SolidColorBrush x:Key="SurfaceBrush" Color="#0F172A" />
+        <SolidColorBrush x:Key="BorderBrush" Color="#334155" />
+        <SolidColorBrush x:Key="TextBrush" Color="#E2E8F0" />
+        <SolidColorBrush x:Key="MutedBrush" Color="#94A3B8" />
+        <SolidColorBrush x:Key="AccentBrush" Color="#2563EB" />
+
+        <Style x:Key="ResultItemStyle" TargetType="ListBoxItem">
+            <Setter Property="Padding" Value="10,7" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Root"
+                                Background="Transparent"
+                                CornerRadius="5"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="{StaticResource AccentBrush}" />
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsMouseOver" Value="True" />
+                                    <Condition Property="IsSelected" Value="False" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Root" Property="Background" Value="#273449" />
+                            </MultiTrigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Border Background="{StaticResource BackgroundBrush}"
+            BorderBrush="{StaticResource BorderBrush}"
             BorderThickness="1"
             CornerRadius="10">
-        <StackPanel Margin="18,16">
-            <TextBlock Text="Палитра"
-                       Foreground="#E2E8F0"
-                       FontSize="15"
-                       FontWeight="SemiBold" />
-            <Border Margin="0,10,0,0"
-                    Background="#0F172A"
-                    BorderBrush="#334155"
-                    BorderThickness="1"
-                    CornerRadius="6">
-                <TextBox x:Name="SearchBox"
-                         Background="Transparent"
-                         BorderThickness="0"
-                         Foreground="#E2E8F0"
-                         CaretBrush="#E2E8F0"
-                         Padding="10,8"
-                         FontSize="14"
-                         Text="Поиск пока не подключён (этап 2)" />
-            </Border>
-            <TextBlock Margin="0,10,0,0"
-                       Text="Горячая клавиша и результаты появятся на этапе 2."
-                       Foreground="#94A3B8"
-                       FontSize="11" />
-        </StackPanel>
+        <DockPanel Margin="14,12,14,10">
+
+            <Grid DockPanel.Dock="Top">
+                <Border Background="{StaticResource SurfaceBrush}"
+                        BorderBrush="{StaticResource BorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="6">
+                    <TextBox x:Name="SearchBox"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             Foreground="{StaticResource TextBrush}"
+                             CaretBrush="{StaticResource TextBrush}"
+                             Padding="10,9"
+                             FontSize="15"
+                             VerticalContentAlignment="Center"
+                             Text="{Binding Query, UpdateSourceTrigger=PropertyChanged}" />
+                </Border>
+            </Grid>
+
+            <Grid DockPanel.Dock="Bottom" Margin="2,8,2,0">
+                <TextBlock Text="{Binding StatusText}"
+                           Foreground="{StaticResource MutedBrush}"
+                           FontSize="11"
+                           VerticalAlignment="Center" />
+                <TextBlock Text="Enter — запустить    Ctrl+Enter — папка    Esc — закрыть"
+                           Foreground="{StaticResource MutedBrush}"
+                           FontSize="11"
+                           HorizontalAlignment="Right" />
+            </Grid>
+
+            <ListBox ItemsSource="{Binding Results}"
+                     SelectedIndex="{Binding SelectedIndex}"
+                     ItemContainerStyle="{StaticResource ResultItemStyle}"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     VirtualizingStackPanel.IsVirtualizing="True"
+                     VirtualizingStackPanel.VirtualizationMode="Recycling"
+                     BorderThickness="0"
+                     Background="Transparent"
+                     Margin="0,10,0,0"
+                     ScrollViewer.CanContentScroll="True">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel>
+                            <ContentControl Content="{Binding Highlight, Converter={StaticResource HighlightConverter}}"
+                                            HorizontalAlignment="Stretch" />
+                            <TextBlock Text="{Binding Path}"
+                                       Foreground="{StaticResource MutedBrush}"
+                                       FontSize="10.5"
+                                       TextTrimming="CharacterEllipsis"
+                                       TextWrapping="NoWrap"
+                                       Margin="0,1,0,0" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
     </Border>
 </Window>

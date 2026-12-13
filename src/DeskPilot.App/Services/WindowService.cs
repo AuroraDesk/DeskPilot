@@ -1,6 +1,8 @@
 using System.Windows;
+using DeskPilot.App.ViewModels;
 using DeskPilot.App.Views;
 using DeskPilot.Core.Services;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -14,15 +16,32 @@ public sealed class WindowService : ITrayCommands
 {
     private readonly Dictionary<Type, Window> _windows = [];
     private readonly IHostApplicationLifetime _lifetime;
+    private readonly IServiceProvider _services;
     private readonly ILogger<WindowService>? _logger;
 
-    public WindowService(IHostApplicationLifetime lifetime, ILogger<WindowService>? logger = null)
+    private PaletteWindow? _palette;
+
+    public WindowService(
+        IHostApplicationLifetime lifetime,
+        IServiceProvider services,
+        ILogger<WindowService>? logger = null)
     {
         _lifetime = lifetime;
+        _services = services;
         _logger = logger;
     }
 
-    public void OpenPalette() => Show<PaletteWindow>();
+    public void OpenPalette()
+    {
+        if (_palette is null)
+        {
+            _palette = _services.GetRequiredService<PaletteWindow>();
+            _logger?.LogDebug("Palette window created.");
+        }
+
+        _palette.ShowPalette();
+        _logger?.LogInformation("Palette shown.");
+    }
 
     public void OpenRules() => Show<RulesWindow>();
 
