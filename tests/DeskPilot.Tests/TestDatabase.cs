@@ -20,6 +20,8 @@ internal sealed class TestDatabase : IDisposable
         Items = new ItemsRepository(Database);
         Roots = new RootsRepository(Database);
         Settings = new SettingsRepository(Database);
+        Rules = new RulesRepository(Database);
+        Journal = new JournalRepository(Database);
     }
 
     public string Directory { get; }
@@ -31,6 +33,10 @@ internal sealed class TestDatabase : IDisposable
     public RootsRepository Roots { get; }
 
     public SettingsRepository Settings { get; }
+
+    public RulesRepository Rules { get; }
+
+    public JournalRepository Journal { get; }
 
     public void Dispose()
     {

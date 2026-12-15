@@ -11,6 +11,7 @@ using DeskPilot.Core.Services;
 using DeskPilot.Data;
 using DeskPilot.Data.Repositories;
 using DeskPilot.Indexing;
+using DeskPilot.Rules;
 using DeskPilot.Search;
 using DeskPilot.Search.Providers;
 using DeskPilot.Shell;
@@ -66,6 +67,8 @@ public partial class App : Application
         builder.Services.AddSingleton<ItemsRepository>();
         builder.Services.AddSingleton<SettingsRepository>();
         builder.Services.AddSingleton<RootsRepository>();
+        builder.Services.AddSingleton<RulesRepository>();
+        builder.Services.AddSingleton<JournalRepository>();
 
         // --- Preferences ---
         builder.Services.AddSingleton<AppSettingsService>();
@@ -92,6 +95,12 @@ public partial class App : Application
             sp.GetRequiredService<AppSettingsService>().Current.FileExtensions,
             sp.GetRequiredService<ILogger<FolderIndexer>>()));
 
+        // --- Rules ---
+        builder.Services.AddSingleton<RuleStore>();
+        builder.Services.AddSingleton<RulePlanner>();
+        builder.Services.AddSingleton<RuleExecutor>();
+        builder.Services.AddSingleton<RuleRunner>();
+
         // --- UI ---
         builder.Services.AddSingleton<ITrayCommands, WindowService>();
         builder.Services.AddSingleton(_ => AppIcons.CreateTrayIcon());
@@ -100,6 +109,7 @@ public partial class App : Application
         builder.Services.AddSingleton<PaletteWindow>();
         builder.Services.AddSingleton<SettingsViewModel>();
         builder.Services.AddSingleton<SettingsWindow>();
+        builder.Services.AddSingleton<RulesViewModel>();
         builder.Services.AddSingleton<RulesWindow>();
         builder.Services.AddHostedService<IndexHostedService>();
 
@@ -116,6 +126,9 @@ public partial class App : Application
         // --- Tray and hotkeys, both created on the UI thread ---
         _ = _host.Services.GetRequiredService<TrayIconService>();
         _ = _host.Services.GetRequiredService<HotkeyService>();
+
+        // Resolve the runner early so the executor's whitelist tracks the roots from the start.
+        _ = _host.Services.GetRequiredService<RuleRunner>();
 
         var settingsService = _host.Services.GetRequiredService<AppSettingsService>();
         var themeService = _host.Services.GetRequiredService<ThemeService>();
