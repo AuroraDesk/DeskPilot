@@ -100,6 +100,7 @@ public partial class App : Application
         builder.Services.AddSingleton<RulePlanner>();
         builder.Services.AddSingleton<RuleExecutor>();
         builder.Services.AddSingleton<RuleRunner>();
+        builder.Services.AddSingleton<UndoService>();
 
         // --- UI ---
         builder.Services.AddSingleton<ITrayCommands, WindowService>();
@@ -111,6 +112,8 @@ public partial class App : Application
         builder.Services.AddSingleton<SettingsWindow>();
         builder.Services.AddSingleton<RulesViewModel>();
         builder.Services.AddSingleton<RulesWindow>();
+        builder.Services.AddSingleton<JournalViewModel>();
+        builder.Services.AddSingleton<JournalWindow>();
         builder.Services.AddHostedService<IndexHostedService>();
 
         _host = builder.Build();

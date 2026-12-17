@@ -12,6 +12,9 @@ public interface ITrayCommands
     /// <summary>Shows (or focuses) the rules window.</summary>
     void OpenRules();
 
+    /// <summary>Shows (or focuses) the journal window.</summary>
+    void OpenJournal();
+
     /// <summary>Shows (or focuses) the settings window.</summary>
     void OpenSettings();
 

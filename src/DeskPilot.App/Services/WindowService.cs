@@ -45,6 +45,8 @@ public sealed class WindowService : ITrayCommands
 
     public void OpenRules() => Show<RulesWindow>();
 
+    public void OpenJournal() => Show<JournalWindow>();
+
     public void OpenSettings() => Show<SettingsWindow>();
 
     public void Exit()

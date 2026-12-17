@@ -19,8 +19,8 @@ public sealed class ThemeService
     public const string AccentKey = "AccentBrush";
     public const string HighlightKey = "HighlightBrush";
 
-    private static readonly SolidColorBrush DarkMatch = Create(Color.FromRgb(0xFB, 0xBF, 0x24));
-    private static readonly SolidColorBrush LightMatch = Create(Color.FromRgb(0xB4, 0x53, 0x09));
+    private static readonly SolidColorBrush DarkMatch = Create(Color.FromRgb(0x4A, 0xDE, 0x80));
+    private static readonly SolidColorBrush LightMatch = Create(Color.FromRgb(0x15, 0x80, 0x3D));
     private static readonly SolidColorBrush DarkNormal = Create(Color.FromRgb(0xE2, 0xE8, 0xF0));
     private static readonly SolidColorBrush LightNormal = Create(Color.FromRgb(0x0F, 0x17, 0x2A));
 
