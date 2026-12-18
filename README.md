@@ -2,7 +2,7 @@
 
 Локальный помощник рабочего стола для Windows: командная палитра быстрого запуска и умный органайзер файлов.
 
-**Статус:** 1.0-кандидат (этапы 0–6 завершены). Полностью локально, без телеметрии.
+**Версия:** 1.0.0. Полностью локально, без телеметрии. История изменений — в [CHANGELOG.md](CHANGELOG.md).
 
 ## Возможности
 
@@ -74,7 +74,7 @@ tools\scripts\run.cmd package    # publish + portable-папка + zip
 
 Результат публикации: `src\DeskPilot.App\bin\Release\net8.0-windows\win-x64\publish\`
 (один `DeskPilot.exe` ~66 МБ плюс нативные DLL WPF/SQLite). Portable-архив:
-`artifacts\DeskPilot-0.1.0-win-x64-portable.zip`.
+`artifacts\DeskPilot-1.0.0-win-x64-portable.zip`.
 
 ### Установщик (Inno Setup)
 
