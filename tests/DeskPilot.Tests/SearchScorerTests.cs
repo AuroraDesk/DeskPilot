@@ -164,4 +164,31 @@ public sealed class SearchScorerTests
             SearchScorer.ExactScore + SearchScorer.UsageBonus(10) + SearchScorer.FreshnessToday,
             result!.Score);
     }
+
+    [Fact]
+    public void LatinQuery_MatchesCyrillicName()
+    {
+        var result = SearchScorer.Evaluate("privet", "Привет", 0, null, Now);
+
+        Assert.NotNull(result);
+        Assert.Equal(MatchKind.Substring, result!.Match);
+    }
+
+    [Fact]
+    public void CyrillicQuery_MatchesLatinName()
+    {
+        var result = SearchScorer.Evaluate("привет", "Privet", 0, null, Now);
+
+        Assert.NotNull(result);
+        Assert.Equal(MatchKind.Substring, result!.Match);
+    }
+
+    [Fact]
+    public void TransliterationMatch_ProducesNoHighlights()
+    {
+        var result = SearchScorer.Evaluate("privet", "Привет", 0, null, Now);
+
+        Assert.NotNull(result);
+        Assert.Empty(result!.Highlights);
+    }
 }

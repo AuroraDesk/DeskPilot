@@ -86,7 +86,7 @@
                            Foreground="{DynamicResource MutedBrush}"
                            FontSize="11"
                            VerticalAlignment="Center" />
-                <TextBlock Text="Enter — запустить    Ctrl+Enter — папка    Esc — закрыть"
+                <TextBlock Text="Enter — запустить    Ctrl+Enter — папка    Ctrl+Shift+C — путь    Esc — закрыть"
                            Foreground="{DynamicResource MutedBrush}"
                            FontSize="11"
                            HorizontalAlignment="Right" />
@@ -104,16 +104,29 @@
                      ScrollViewer.CanContentScroll="True">
                 <ListBox.ItemTemplate>
                     <DataTemplate>
-                        <StackPanel>
-                            <ContentControl Content="{Binding Highlight, Converter={StaticResource HighlightConverter}}"
-                                            HorizontalAlignment="Stretch" />
-                            <TextBlock Text="{Binding Path}"
-                                       Foreground="{DynamicResource MutedBrush}"
-                                       FontSize="10.5"
-                                       TextTrimming="CharacterEllipsis"
-                                       TextWrapping="NoWrap"
-                                       Margin="0,1,0,0" />
-                        </StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="24" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Image Grid.Column="0"
+                                   Source="{Binding Icon}"
+                                   Width="16"
+                                   Height="16"
+                                   Stretch="Uniform"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,6,0" />
+                            <StackPanel Grid.Column="1">
+                                <ContentControl Content="{Binding Highlight, Converter={StaticResource HighlightConverter}}"
+                                                HorizontalAlignment="Stretch" />
+                                <TextBlock Text="{Binding Parent}"
+                                           Foreground="{DynamicResource MutedBrush}"
+                                           FontSize="10.5"
+                                           TextTrimming="CharacterEllipsis"
+                                           TextWrapping="NoWrap"
+                                           Margin="0,1,0,0" />
+                            </StackPanel>
+                        </Grid>
                     </DataTemplate>
                 </ListBox.ItemTemplate>
             </ListBox>

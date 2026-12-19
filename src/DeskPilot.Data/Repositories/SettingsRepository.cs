@@ -12,6 +12,8 @@ public sealed class SettingsRepository
     public const string HotkeyKey = "hotkey";
     public const string ThemeKey = "theme";
     public const string FileExtensionsKey = "file_extensions";
+    public const string RuleIntervalKey = "rule_interval_hours";
+    public const string BackupIntervalKey = "backup_interval_days";
 
     private readonly Database _database;
 
@@ -61,6 +63,8 @@ public sealed class SettingsRepository
         var hotkey = TryGetString(stored, HotkeyKey);
         var themeRaw = TryGetString(stored, ThemeKey);
         var extensionsRaw = TryGetString(stored, FileExtensionsKey);
+        var ruleIntervalRaw = TryGetString(stored, RuleIntervalKey);
+        var backupIntervalRaw = TryGetString(stored, BackupIntervalKey);
 
         // The watched folders live in the roots table, not here, so that there is a single
         // source of truth for them.
@@ -68,7 +72,9 @@ public sealed class SettingsRepository
         {
             Hotkey = string.IsNullOrWhiteSpace(hotkey) ? defaults.Hotkey : hotkey!,
             Theme = TryParseTheme(themeRaw, defaults.Theme),
-            FileExtensions = TryParseList(extensionsRaw) ?? defaults.FileExtensions
+            FileExtensions = TryParseList(extensionsRaw) ?? defaults.FileExtensions,
+            RuleIntervalHours = TryParseInt(ruleIntervalRaw, defaults.RuleIntervalHours),
+            BackupIntervalDays = TryParseInt(backupIntervalRaw, defaults.BackupIntervalDays)
         };
     }
 
@@ -83,8 +89,10 @@ public sealed class SettingsRepository
         var parameters = new[]
         {
             new { Key = HotkeyKey, Value = settings.Hotkey },
-            new { Key = ThemeKey, Value = ((int)settings.Theme).ToString() },
-            new { Key = FileExtensionsKey, Value = Serialize(settings.FileExtensions) }
+            new { Key = ThemeKey, Value = ((int)settings.Theme).ToString(System.Globalization.CultureInfo.InvariantCulture) },
+            new { Key = FileExtensionsKey, Value = Serialize(settings.FileExtensions) },
+            new { Key = RuleIntervalKey, Value = settings.RuleIntervalHours.ToString(System.Globalization.CultureInfo.InvariantCulture) },
+            new { Key = BackupIntervalKey, Value = settings.BackupIntervalDays.ToString(System.Globalization.CultureInfo.InvariantCulture) }
         };
 
         foreach (var parameter in parameters)
@@ -101,7 +109,7 @@ public sealed class SettingsRepository
         transaction.Commit();
     }
 
-    private static string? TryGetString(IReadOnlyDictionary<string, string?> stored, string key)
+    private static string? TryGetString(Dictionary<string, string?> stored, string key)
         => stored.TryGetValue(key, out var value) ? value : null;
 
     private static AppTheme TryParseTheme(string? raw, AppTheme fallback)
@@ -109,7 +117,16 @@ public sealed class SettingsRepository
             ? (AppTheme)value
             : fallback;
 
-    private static IReadOnlyList<string>? TryParseList(string? raw)
+    private static int TryParseInt(string? raw, int fallback)
+        => int.TryParse(
+               raw,
+               System.Globalization.NumberStyles.Integer,
+               System.Globalization.CultureInfo.InvariantCulture,
+               out var value) && value > 0
+            ? value
+            : fallback;
+
+    private static List<string>? TryParseList(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
         {

@@ -23,7 +23,7 @@ if not exist "%DOTNET_ROOT%\dotnet.exe" (
 
 set "PUB=%ROOT%\src\DeskPilot.App\bin\Release\net8.0-windows\win-x64\publish"
 set "PKG=%ROOT%\artifacts\portable\DeskPilot"
-set "ZIP=%ROOT%\artifacts\DeskPilot-1.0.0-win-x64-portable.zip"
+set "ZIP=%ROOT%\artifacts\DeskPilot-1.1.0-win-x64-portable.zip"
 
 if "%1"=="build" (
   "%DOTNET_ROOT%\dotnet.exe" build "%ROOT%\DeskPilot.sln" -c Release

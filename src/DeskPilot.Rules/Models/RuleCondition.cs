@@ -17,6 +17,12 @@ public sealed record RuleCondition
     /// <summary>Regular expression matched against the file name.</summary>
     public string? NameRegex { get; init; }
 
+    /// <summary>The file name must begin with this text, case-insensitive.</summary>
+    public string? NameStartsWith { get; init; }
+
+    /// <summary>The file name must end with this text, case-insensitive.</summary>
+    public string? NameEndsWith { get; init; }
+
     /// <summary>Size bounds in bytes.</summary>
     public SizeCondition? SizeBytes { get; init; }
 
@@ -31,6 +37,8 @@ public sealed record RuleCondition
     public bool IsEmpty =>
         (Ext is null or { Count: 0 }) &&
         string.IsNullOrWhiteSpace(NameRegex) &&
+        string.IsNullOrWhiteSpace(NameStartsWith) &&
+        string.IsNullOrWhiteSpace(NameEndsWith) &&
         SizeBytes is null &&
         ModifiedDays is null &&
         (PathUnder is null or { Count: 0 });

@@ -170,6 +170,24 @@ public sealed class RuleExecutor : IDisposable
                 OperationReport.Of(operation, OperationResult.Skipped, "вне белого списка"));
         }
 
+        // A move must stay on the same volume. File.Move would silently copy-and-delete
+        // across volumes, which violates the "never delete" guarantee, so it is rejected
+        // instead of guessed at.
+        if (!OnSameVolume(operation.SourcePath, operation.DestinationPath))
+        {
+            return Task.FromResult(
+                OperationReport.Of(operation, OperationResult.Skipped, "перемещение между дисками запрещено"));
+        }
+
+        // A junction may point a path that *looks* inside a root to a location outside of it.
+        // Resolve the reparse target of the destination folder and re-check it so the move can
+        // not escape the whitelist through a link.
+        if (!ResolvedDestinationStaysAllowed(operation.DestinationPath, roots))
+        {
+            return Task.FromResult(
+                OperationReport.Of(operation, OperationResult.Skipped, "назначение ведёт за пределы белого списка"));
+        }
+
         if (!File.Exists(operation.SourcePath))
         {
             return Task.FromResult(OperationReport.Of(operation, OperationResult.Skipped, "исходный файл исчез"));
@@ -202,6 +220,105 @@ public sealed class RuleExecutor : IDisposable
         }
 
         return Task.FromResult(OperationReport.Of(operation, OperationResult.Applied));
+    }
+
+    private static bool OnSameVolume(string source, string destination)
+    {
+        try
+        {
+            return string.Equals(
+                Path.GetPathRoot(source),
+                Path.GetPathRoot(destination),
+                StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// True when the reparse-target of the destination folder (a junction, symbolic link or
+    /// mount point) still sits inside an allowed root. A destination that does not exist yet
+    /// falls back to its nearest existing ancestor, because the folder being moved into may
+    /// not have been created.
+    /// </summary>
+    private bool ResolvedDestinationStaysAllowed(string destination, IReadOnlyList<string> roots)
+    {
+        var directory = Path.GetDirectoryName(destination);
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            return false;
+        }
+
+        foreach (var candidate in ExistingAncestors(directory))
+        {
+            if (Resolve(candidate, _guard, roots) is { } resolved && _guard.IsAllowed(resolved, roots))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static IEnumerable<string> ExistingAncestors(string directory)
+    {
+        var current = directory;
+        while (!string.IsNullOrWhiteSpace(current))
+        {
+            if (Directory.Exists(current))
+            {
+                yield return current;
+            }
+
+            var parent = Path.GetDirectoryName(current);
+            if (string.Equals(parent, current, StringComparison.OrdinalIgnoreCase))
+            {
+                yield break;
+            }
+
+            current = parent ?? string.Empty;
+        }
+    }
+
+    /// <summary>
+    /// Resolves reparse points in <paramref name="path"/>. Returns the first existing path with
+    /// no link left in it, or the original path when there is no link. Even a methodically
+    /// intermediate chain of links is unwound by repeatedly resolving each remaining link.
+    /// </summary>
+    private static string? Resolve(string path, PathGuard guard, IReadOnlyList<string> roots)
+    {
+        var current = path;
+
+        for (var i = 0; i < 16; i++)
+        {
+            var info = new DirectoryInfo(current);
+            FileSystemInfo? target;
+            try
+            {
+                target = info.LinkTarget is not null ? info.ResolveLinkTarget(returnFinalTarget: false) : null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+
+            if (target is null)
+            {
+                return current;
+            }
+
+            // The link points outside every allowed root: stop and report that.
+            if (!guard.IsAllowed(target.FullName, roots))
+            {
+                return target.FullName;
+            }
+
+            current = target.FullName;
+        }
+
+        return current;
     }
 
     public void Dispose()

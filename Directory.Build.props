@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Product>DeskPilot</Product>
     <Company>NLP-Core-Team</Company>
-    <Version>0.1.0</Version>
+    <Version>1.1.0</Version>
     <NeutralResourcesLanguage>ru</NeutralResourcesLanguage>
     <Deterministic>true</Deterministic>
     <!-- Fully local app: no telemetry, no first-run experience. -->
@@ -21,6 +21,17 @@
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'DeskPilot.Core' Or '$(MSBuildProjectName)' == 'DeskPilot.Search' Or '$(MSBuildProjectName)' == 'DeskPilot.Rules'">
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+  </PropertyGroup>
+
+  <!--
+    Enable the .NET platform analyzers (part of the SDK; no extra package) across the
+    solution. The strict projects already fail on warnings; the rest get the same rules
+    as warnings so nothing is hidden.
+  -->
+  <PropertyGroup>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>latest</AnalysisLevel>
+    <AnalysisMode>Recommended</AnalysisMode>
   </PropertyGroup>
 
 </Project>

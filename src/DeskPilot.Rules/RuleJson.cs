@@ -208,6 +208,10 @@ public sealed class RuleConditionDto
 
     public string? NameRegex { get; set; }
 
+    public string? NameStartsWith { get; set; }
+
+    public string? NameEndsWith { get; set; }
+
     public SizeConditionDto? SizeBytes { get; set; }
 
     public ModifiedDaysConditionDto? ModifiedDays { get; set; }
@@ -218,6 +222,8 @@ public sealed class RuleConditionDto
     {
         Ext = condition.Ext is { Count: > 0 } ? [.. condition.Ext] : null,
         NameRegex = condition.NameRegex,
+        NameStartsWith = condition.NameStartsWith,
+        NameEndsWith = condition.NameEndsWith,
         SizeBytes = condition.SizeBytes is { } size ? new SizeConditionDto { Gt = size.Gt, Lt = size.Lt } : null,
         ModifiedDays = condition.ModifiedDays is { } days
             ? new ModifiedDaysConditionDto { Gt = days.Gt, Lt = days.Lt }
@@ -229,6 +235,8 @@ public sealed class RuleConditionDto
     {
         Ext = Ext is { Count: > 0 } ? Ext : null,
         NameRegex = string.IsNullOrWhiteSpace(NameRegex) ? null : NameRegex,
+        NameStartsWith = string.IsNullOrWhiteSpace(NameStartsWith) ? null : NameStartsWith,
+        NameEndsWith = string.IsNullOrWhiteSpace(NameEndsWith) ? null : NameEndsWith,
         SizeBytes = SizeBytes is null ? null : new SizeCondition { Gt = SizeBytes.Gt, Lt = SizeBytes.Lt },
         ModifiedDays = ModifiedDays is null
             ? null

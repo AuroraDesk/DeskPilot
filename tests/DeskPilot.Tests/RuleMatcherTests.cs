@@ -129,6 +129,32 @@ public sealed class RuleMatcherTests
         Assert.False(RuleMatcher.Matches(rule, Facts(@"C:\Work\report.docx", size: 100, modifiedUtc: Now.AddDays(-2)), Now));
     }
 
+    [Theory]
+    [InlineData("report.txt", "rep", true)]
+    [InlineData("report.txt", "fin", false)]
+    [InlineData("Report.pdf", "REP", true)]
+    public void NameStartsWith_MatchesCaseInsensitively(string file, string prefix, bool expectMatch)
+    {
+        var rule = Rule(
+            new RuleCondition { NameStartsWith = prefix },
+            new RuleAction { Type = RuleActionType.Rename });
+
+        Assert.Equal(expectMatch, RuleMatcher.Matches(rule, Facts("C:\\Work\\" + file), Now));
+    }
+
+    [Theory]
+    [InlineData("report.txt", ".txt", true)]
+    [InlineData("report.docx", ".txt", false)]
+    [InlineData("report.TXT", "txt", true)]
+    public void NameEndsWith_MatchesCaseInsensitively(string file, string suffix, bool expectMatch)
+    {
+        var rule = Rule(
+            new RuleCondition { NameEndsWith = suffix },
+            new RuleAction { Type = RuleActionType.Rename });
+
+        Assert.Equal(expectMatch, RuleMatcher.Matches(rule, Facts("C:\\Work\\" + file), Now));
+    }
+
     private static FileRule Rule(RuleCondition condition, RuleAction action) => new()
     {
         Name = "test",

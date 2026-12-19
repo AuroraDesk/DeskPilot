@@ -18,6 +18,9 @@ public interface ITrayCommands
     /// <summary>Shows (or focuses) the settings window.</summary>
     void OpenSettings();
 
+    /// <summary>Shows (or focuses) the system customization window.</summary>
+    void OpenSystem();
+
     /// <summary>Stops the application.</summary>
     void Exit();
 }

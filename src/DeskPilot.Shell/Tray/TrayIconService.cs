@@ -43,6 +43,7 @@ public sealed class TrayIconService : IDisposable
         menu.Items.Add(new Separator());
         menu.Items.Add(CreateItem("Правила", (_, _) => commands.OpenRules()));
         menu.Items.Add(CreateItem("Журнал", (_, _) => commands.OpenJournal()));
+        menu.Items.Add(CreateItem("Система", (_, _) => commands.OpenSystem()));
         menu.Items.Add(CreateItem("Настройки", (_, _) => commands.OpenSettings()));
         menu.Items.Add(new Separator());
         menu.Items.Add(CreateItem("Выход", (_, _) => commands.Exit()));

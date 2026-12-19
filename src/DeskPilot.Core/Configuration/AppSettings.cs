@@ -18,6 +18,12 @@ public sealed record AppSettings
     /// <summary>Hotkey used to show the palette. Never changes without an explicit consent.</summary>
     public const string DefaultHotkey = "Ctrl+Space";
 
+    /// <summary>Default interval for the automatic rules run, in hours.</summary>
+    public const int DefaultRuleIntervalHours = 1;
+
+    /// <summary>Default interval for the database backup, in days.</summary>
+    public const int DefaultBackupIntervalDays = 1;
+
     /// <summary>
     /// Extensions indexed from the watched folders. Deliberately a small, useful set: the
     /// palette must not turn into a full disk index.
@@ -53,6 +59,12 @@ public sealed record AppSettings
 
     /// <summary>File extensions indexed from <see cref="Roots"/>.</summary>
     public IReadOnlyList<string> FileExtensions { get; init; } = DefaultFileExtensions;
+
+    /// <summary>How often the enabled rules run automatically, in hours.</summary>
+    public int RuleIntervalHours { get; init; } = DefaultRuleIntervalHours;
+
+    /// <summary>How often a database backup is taken, in days.</summary>
+    public int BackupIntervalDays { get; init; } = DefaultBackupIntervalDays;
 
     public static AppSettings Default { get; } = new();
 }

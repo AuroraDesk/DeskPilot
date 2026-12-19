@@ -1,5 +1,3 @@
-using System.Windows;
-using DeskPilot.App.ViewModels;
 using DeskPilot.App.Views;
 using DeskPilot.Core.Services;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,16 +7,17 @@ using Microsoft.Extensions.Logging;
 namespace DeskPilot.App.Services;
 
 /// <summary>
-/// Implements <see cref="ITrayCommands"/>: shows the windows on demand and shuts the app down.
-/// Each window is created lazily and reused while it stays open.
+/// Implements <see cref="ITrayCommands"/>: opens the single main window (with the requested
+/// tab selected) or the command palette, and shuts the app down. Everything except the palette
+/// lives inside <see cref="MainWindow"/>.
 /// </summary>
 public sealed class WindowService : ITrayCommands
 {
-    private readonly Dictionary<Type, Window> _windows = [];
     private readonly IHostApplicationLifetime _lifetime;
     private readonly IServiceProvider _services;
     private readonly ILogger<WindowService>? _logger;
 
+    private MainWindow? _main;
     private PaletteWindow? _palette;
 
     public WindowService(
@@ -33,21 +32,17 @@ public sealed class WindowService : ITrayCommands
 
     public void OpenPalette()
     {
-        if (_palette is null)
-        {
-            _palette = _services.GetRequiredService<PaletteWindow>();
-            _logger?.LogDebug("Palette window created.");
-        }
-
+        _palette ??= _services.GetRequiredService<PaletteWindow>();
         _palette.ShowPalette();
-        _logger?.LogInformation("Palette shown.");
     }
 
-    public void OpenRules() => Show<RulesWindow>();
+    public void OpenSettings() => ShowMain(0);
 
-    public void OpenJournal() => Show<JournalWindow>();
+    public void OpenRules() => ShowMain(1);
 
-    public void OpenSettings() => Show<SettingsWindow>();
+    public void OpenJournal() => ShowMain(2);
+
+    public void OpenSystem() => ShowMain(3);
 
     public void Exit()
     {
@@ -55,37 +50,10 @@ public sealed class WindowService : ITrayCommands
         _lifetime.StopApplication();
     }
 
-    private void Show<TWindow>()
-        where TWindow : Window
+    private void ShowMain(int tab)
     {
-        var key = typeof(TWindow);
-
-        if (!_windows.TryGetValue(key, out var window))
-        {
-            // Resolved from the container so the window can take injected services.
-            window = _services.GetRequiredService<TWindow>();
-            window.Closed += (_, _) => _windows.Remove(key);
-            _windows[key] = window;
-        }
-
-        Activate(window);
-
-        _logger?.LogInformation("Window opened: {Title}", window.Title);
-    }
-
-    private static void Activate(Window window)
-    {
-        if (!window.IsVisible)
-        {
-            window.Show();
-        }
-
-        if (window.WindowState == WindowState.Minimized)
-        {
-            window.WindowState = WindowState.Normal;
-        }
-
-        window.Activate();
-        window.Focus();
+        _main ??= _services.GetRequiredService<MainWindow>();
+        _main.ShowTab(tab);
+        _logger?.LogInformation("Main window opened, tab {Tab}.", tab);
     }
 }

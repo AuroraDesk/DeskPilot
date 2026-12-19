@@ -35,6 +35,18 @@ public static partial class RuleMatcher
             return false;
         }
 
+        if (!string.IsNullOrWhiteSpace(condition.NameStartsWith)
+            && !facts.Name.StartsWith(condition.NameStartsWith!, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(condition.NameEndsWith)
+            && !facts.Name.EndsWith(condition.NameEndsWith!, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
         if (condition.SizeBytes is not null && !MatchesSize(condition.SizeBytes, facts.SizeBytes))
         {
             return false;

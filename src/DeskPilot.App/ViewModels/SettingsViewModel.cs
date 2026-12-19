@@ -11,7 +11,7 @@ using Microsoft.Win32;
 namespace DeskPilot.App.ViewModels;
 
 /// <summary>
-/// Drives the settings window: hotkey, theme, watched folders and the portable flag.
+/// Drives the settings window: hotkey, theme, watched folders, autostart and the portable flag.
 /// Changes take effect immediately, without restarting the application.
 /// </summary>
 public partial class SettingsViewModel : ObservableObject
@@ -21,22 +21,26 @@ public partial class SettingsViewModel : ObservableObject
     private readonly HotkeyController _hotkeys;
     private readonly ThemeService _theme;
     private readonly AppPaths _paths;
+    private readonly Shell.AutoStartService _autoStart;
 
     public SettingsViewModel(
         AppSettingsService settings,
         IRootsProvider roots,
         HotkeyController hotkeys,
         ThemeService theme,
-        AppPaths paths)
+        AppPaths paths,
+        Shell.AutoStartService autoStart)
     {
         _settings = settings;
         _roots = roots;
         _hotkeys = hotkeys;
         _theme = theme;
         _paths = paths;
+        _autoStart = autoStart;
 
         var current = _settings.Current;
         _hotkeyText = current.Hotkey;
+        _autoStartEnabled = _autoStart.IsEnabled();
 
         foreach (var root in _roots.Roots)
         {
@@ -69,6 +73,40 @@ public partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty]
     private int _selectedRootIndex = -1;
+
+    /// <summary>
+    /// Mirrors the "запускать вместе с Windows" checkbox. The registry is written on every
+    /// change, so the setting behaves like the theme: immediate, without a restart.
+    /// </summary>
+    public bool AutoStartEnabled
+    {
+        get => _autoStartEnabled;
+        set
+        {
+            if (_autoStartEnabled == value)
+            {
+                return;
+            }
+
+            _autoStartEnabled = value;
+            OnPropertyChanged();
+
+            if (_autoStart.SetEnabled(value, _paths.IsPortable))
+            {
+                StatusText = value
+                    ? "Автозапуск включён: DeskPilot будет стартовать с Windows."
+                    : "Автозапуск выключен.";
+            }
+            else
+            {
+                _autoStartEnabled = !value;
+                OnPropertyChanged();
+                StatusText = "Не удалось изменить автозапуск (нет прав на запись в реестр).";
+            }
+        }
+    }
+
+    private bool _autoStartEnabled;
 
     /// <summary>Two-way mirror of the theme radio buttons.</summary>
     public bool IsDarkTheme

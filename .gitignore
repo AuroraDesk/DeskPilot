@@ -36,3 +36,6 @@ app.log
 *.tmp
 Thumbs.db
 desktop.ini
+
+# MultiTool internal state (local, never committed)
+.gigatool/

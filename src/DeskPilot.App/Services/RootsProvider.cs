@@ -87,7 +87,7 @@ public sealed class RootsProvider : IRootsProvider
     /// Resolves profile-relative names, drops missing folders, forbidden locations and
     /// duplicates. The order of the input is preserved.
     /// </summary>
-    private IReadOnlyList<string> Clean(IEnumerable<string> paths)
+    private List<string> Clean(IEnumerable<string> paths)
     {
         var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var result = new List<string>();

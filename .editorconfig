@@ -67,3 +67,17 @@ csharp_style_inlined_variable_declaration = true:suggestion
 
 # --- Diagnostics we want to see ---
 dotnet_diagnostic.CA1848.severity = none
+
+# --- Analyzer rules relaxed for the existing public API ---
+# These stylistic rules (namespace/type suffix, reserved-word parameter names, "could be
+# static") already hold across the codebase's public surface. They are kept as suggestions
+# so the strict projects (TreatWarningsAsErrors) do not fail on naming conventions that
+# consumers of the public API rely on. Genuine correctness rules stay at full severity.
+dotnet_diagnostic.CA1711.severity = suggestion
+dotnet_diagnostic.CA1716.severity = suggestion
+dotnet_diagnostic.CA1822.severity = suggestion
+
+[tests/**.cs]
+# xUnit matches the Method_Scenario_Expectation naming convention, which collides with the
+# analyzer's "remove underscores" rule. The convention is deliberate here.
+dotnet_diagnostic.CA1707.severity = none

@@ -162,7 +162,7 @@ public partial class PaletteWindow : Window
         }
 
         var style = GetWindowLong(handle, GwlExstyle) | ExToolwindow;
-        SetWindowLong(handle, GwlExstyle, style);
+        _ = SetWindowLong(handle, GwlExstyle, style);
         SetWindowPos(handle, IntPtr.Zero, 0, 0, 0, 0, SwpNosize | SwpNozorder | SwpNoactivate);
     }
 
@@ -190,6 +190,11 @@ public partial class PaletteWindow : Window
                     _viewModel.ActivateCommand.Execute(null);
                 }
 
+                break;
+
+            case Key.C when Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift):
+                e.Handled = true;
+                _viewModel.CopyPathCommand.Execute(null);
                 break;
 
             case Key.Down:

@@ -350,7 +350,7 @@ public sealed partial class RulesViewModel : ObservableObject
     /// Candidate files: everything inside the watched folders, capped so that the preview
     /// stays responsive.
     /// </summary>
-    private IReadOnlyList<FileFacts> CollectCandidates()
+    private List<FileFacts> CollectCandidates()
     {
         var facts = new List<FileFacts>();
 

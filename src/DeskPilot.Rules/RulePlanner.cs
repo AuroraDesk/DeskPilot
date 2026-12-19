@@ -78,7 +78,7 @@ public sealed class RulePlanner
         }
 
         var destinationFolder = action.Type == RuleActionType.Move
-            ? action.Target!
+            ? ExpandMoveTarget(action.Target!, facts, now)
             : Path.GetDirectoryName(facts.Path) ?? string.Empty;
 
         if (string.IsNullOrWhiteSpace(destinationFolder))
@@ -129,6 +129,17 @@ public sealed class RulePlanner
             SourcePath = facts.Path,
             DestinationPath = destination
         };
+    }
+
+    private static string ExpandMoveTarget(string target, FileFacts facts, DateTimeOffset now)
+    {
+        if (!target.Contains(NameTemplate.YearToken, StringComparison.OrdinalIgnoreCase)
+            && !target.Contains(NameTemplate.MonthToken, StringComparison.OrdinalIgnoreCase))
+        {
+            return target;
+        }
+
+        return NameTemplate.ExpandFolder(target, facts, now) ?? target;
     }
 
     private static PlannedOperation Reject(FileRule rule, FileFacts facts, string destination, string reason) =>

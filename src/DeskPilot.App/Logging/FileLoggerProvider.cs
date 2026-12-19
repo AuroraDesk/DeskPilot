@@ -56,7 +56,9 @@ public sealed class FileLoggerProvider : ILoggerProvider
             }
 
             var builder = new StringBuilder();
-            builder.Append(DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm:ss.fff zzz"));
+            builder.Append(DateTimeOffset.Now.ToString(
+                "yyyy-MM-dd HH:mm:ss.fff zzz",
+                System.Globalization.CultureInfo.InvariantCulture));
             builder.Append(" [").Append(Abbreviate(logLevel)).Append("] ");
             builder.Append(_categoryName);
             builder.Append(" | ").Append(formatter(state, exception));

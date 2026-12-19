@@ -56,37 +56,56 @@ public static class SearchScorer
 
         int baseScore;
         MatchKind kind;
+        IReadOnlyList<MatchRange> highlights;
 
         if (n == q)
         {
             baseScore = ExactScore;
             kind = MatchKind.Exact;
+            highlights = FindAllRanges(n, q);
         }
         else if (n.StartsWith(q, StringComparison.Ordinal))
         {
             baseScore = PrefixScore;
             kind = MatchKind.Prefix;
+            highlights = FindAllRanges(n, q);
         }
         else if (IndexOfWordPrefix(n, q) >= 0)
         {
             baseScore = WordPrefixScore;
             kind = MatchKind.WordPrefix;
+            highlights = FindAllRanges(n, q);
         }
         else if (n.Contains(q, StringComparison.Ordinal))
         {
             baseScore = SubstringScore;
             kind = MatchKind.Substring;
+            highlights = FindAllRanges(n, q);
         }
         else
         {
-            return null;
+            // No direct match: fall back to the transliteration key so a query in the other
+            // script can still match. This is deliberately ranked as a weak substring match
+            // and produces no highlight ranges, because mapping the match back onto the
+            // original script would be ambiguous.
+            var latin = Transliteration.ToLatinKey(name);
+            if (latin.Length > 0 && latin.Contains(Transliteration.ToLatinKey(query), StringComparison.Ordinal))
+            {
+                baseScore = SubstringScore;
+                kind = MatchKind.Substring;
+                highlights = [];
+            }
+            else
+            {
+                return null;
+            }
         }
 
         var score = baseScore
                     + UsageBonus(useCount)
                     + FreshnessBonus(lastUsedUtc, now);
 
-        return new ScoreResult(score, kind, FindAllRanges(n, q));
+        return new ScoreResult(score, kind, highlights);
     }
 
     /// <summary>Bonus for frequently used entries, capped at <see cref="MaxUsageBonus"/>.</summary>

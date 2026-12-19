@@ -31,6 +31,16 @@ public static class RuleConditionText
             parts.Add("имя ~ " + condition.NameRegex);
         }
 
+        if (!string.IsNullOrWhiteSpace(condition.NameStartsWith))
+        {
+            parts.Add("имя начинается с «" + condition.NameStartsWith + "»");
+        }
+
+        if (!string.IsNullOrWhiteSpace(condition.NameEndsWith))
+        {
+            parts.Add("имя заканчивается на «" + condition.NameEndsWith + "»");
+        }
+
         if (condition.SizeBytes is { } size)
         {
             parts.Add("размер: " + FormatSize(size));

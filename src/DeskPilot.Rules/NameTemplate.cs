@@ -18,6 +18,12 @@ public static class NameTemplate
     /// <summary>Placeholder that renders the extension including the dot.</summary>
     public const string ExtToken = "{ext}";
 
+    /// <summary>Placeholder (folder paths only) that renders the file's year.</summary>
+    public const string YearToken = "{year}";
+
+    /// <summary>Placeholder (folder paths only) that renders the file's month, zero-padded.</summary>
+    public const string MonthToken = "{month}";
+
     /// <summary>
     /// Builds the target file name for <paramref name="action"/> from
     /// <paramref name="facts"/>. Returns null when the result would be empty or invalid.
@@ -45,6 +51,27 @@ public static class NameTemplate
         result = result.Trim().TrimStart('.');
 
         return IsValidFileName(result) ? result : null;
+    }
+
+    /// <summary>
+    /// Expands the <c>{year}</c> and <c>{month}</c> placeholders from the file's modified date.
+    /// Used to build date-based archive folders such as <c>Archive\{year}\{month}</c>.
+    /// </summary>
+    public static string? ExpandFolder(string template, FileFacts facts, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(template);
+        ArgumentNullException.ThrowIfNull(facts);
+
+        // The archive bucket follows the file's own date, not "today", so old files land in
+        // the right year even when the rule runs much later.
+        var local = facts.ModifiedUtc.ToLocalTime();
+
+        var result = template
+            .Replace(YearToken, local.Year.ToString(CultureInfo.InvariantCulture), StringComparison.OrdinalIgnoreCase)
+            .Replace(MonthToken, local.ToString("MM", CultureInfo.InvariantCulture), StringComparison.OrdinalIgnoreCase)
+            .Trim();
+
+        return string.IsNullOrWhiteSpace(result) ? null : result;
     }
 
     /// <summary>

@@ -70,6 +70,6 @@ public sealed class UndoService
         return last.Count == 0 ? new UndoReport([]) : UndoSelected(last, roots);
     }
 
-    private IUndoableOperation? CreateOperation(JournalEntry entry, IReadOnlyList<string> roots) =>
+    private FileUndoOperation? CreateOperation(JournalEntry entry, IReadOnlyList<string> roots) =>
         entry.Op is "move" or "rename" ? new FileUndoOperation(entry, _guard, roots) : null;
 }

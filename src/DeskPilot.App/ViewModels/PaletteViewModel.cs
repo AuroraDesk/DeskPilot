@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Windows.Input;
+using DeskPilot.App.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DeskPilot.Core.Search;
@@ -23,11 +25,38 @@ public sealed class ResultRow : ObservableObject
 
     public IReadOnlyList<MatchRange> Highlights => Result.Highlights;
 
+    /// <summary>Native icon for the file/folder, resolved lazily and cached.</summary>
+    public System.Windows.Media.ImageSource? Icon { get; set; }
+
+    /// <summary>Shortened parent folder of the item, for context without a long full path.</summary>
+    public string Parent
+    {
+        get
+        {
+            var dir = System.IO.Path.GetDirectoryName(Result.Item.Path);
+            if (string.IsNullOrWhiteSpace(dir))
+            {
+                return string.Empty;
+            }
+
+            var parts = dir.Split(
+                System.IO.Path.DirectorySeparatorChar,
+                StringSplitOptions.RemoveEmptyEntries);
+            return parts.Length < 2
+                ? dir
+                : string.Join(System.IO.Path.DirectorySeparatorChar, parts[^2..]);
+        }
+    }
+
     /// <summary>Text plus highlight ranges, ready for the XAML converter.</summary>
     public Converters.HighlightRequest Highlight => new(Name, Highlights);
 
     /// <summary>Re-renders the row, e.g. after the colour theme changed.</summary>
-    public void Refresh() => OnPropertyChanged(nameof(Highlight));
+    public void Refresh()
+    {
+        OnPropertyChanged(nameof(Highlight));
+        OnPropertyChanged(nameof(Icon));
+    }
 }
 
 /// <summary>
@@ -41,6 +70,7 @@ public partial class PaletteViewModel : ObservableObject
     private readonly SearchService _search;
     private readonly IProcessLauncher _launcher;
     private readonly ItemsRepository _items;
+    private readonly FileIconProvider _icons;
     private readonly ILogger<PaletteViewModel>? _logger;
     private CancellationTokenSource? _debounce;
 
@@ -48,11 +78,13 @@ public partial class PaletteViewModel : ObservableObject
         SearchService search,
         IProcessLauncher launcher,
         ItemsRepository items,
+        FileIconProvider icons,
         ILogger<PaletteViewModel>? logger = null)
     {
         _search = search;
         _launcher = launcher;
         _items = items;
+        _icons = icons;
         _logger = logger;
     }
 
@@ -119,7 +151,10 @@ public partial class PaletteViewModel : ObservableObject
 
         try
         {
-            var results = await _search.SearchAsync(query, ResultLimit, tokenSource.Token);
+            // No query yet: show recently used items instead of an empty list.
+            IReadOnlyList<SearchResult> results = string.IsNullOrWhiteSpace(query)
+                ? await LoadRecentAsync(tokenSource.Token)
+                : await _search.SearchAsync(query, ResultLimit, tokenSource.Token);
 
             if (!tokenSource.Token.IsCancellationRequested)
             {
@@ -144,13 +179,51 @@ public partial class PaletteViewModel : ObservableObject
         Results.Clear();
         foreach (var result in results)
         {
-            Results.Add(new ResultRow { Result = result });
+            Results.Add(new ResultRow
+            {
+                Result = result,
+                Icon = ResolveIcon(result)
+            });
         }
 
         SelectedIndex = 0;
-        StatusText = results.Count == 0
-            ? "Ничего не найдено"
-            : $"{results.Count} результат(ов)";
+        StatusText = string.IsNullOrWhiteSpace(Query)
+            ? (results.Count == 0 ? "Нет недавних элементов" : "Недавние элементы")
+            : (results.Count == 0 ? "Ничего не найдено" : $"{results.Count} результат(ов)");
+    }
+
+    private System.Windows.Media.ImageSource? ResolveIcon(SearchResult result)
+    {
+        try
+        {
+            var path = result.Item.Path;
+            return Directory.Exists(path) ? _icons.GetFolderIcon() : _icons.GetFileIcon(path);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException)
+        {
+            return null;
+        }
+    }
+
+    private Task<IReadOnlyList<SearchResult>> LoadRecentAsync(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+
+        var now = DateTimeOffset.UtcNow;
+        var items = _items.LoadAll()
+            .Where(i => i.LastUsedUtc is not null)
+            .OrderByDescending(i => i.LastUsedUtc)
+            .Take(ResultLimit)
+            .Select(i => new SearchResult
+            {
+                Item = i,
+                Score = SearchScorer.FreshnessBonus(i.LastUsedUtc, now) + SearchScorer.UsageBonus(i.UseCount),
+                Match = MatchKind.None,
+                Highlights = []
+            })
+            .ToList();
+
+        return Task.FromResult<IReadOnlyList<SearchResult>>(items);
     }
 
     /// <summary>Enter: launch the selected item.</summary>
@@ -192,6 +265,30 @@ public partial class PaletteViewModel : ObservableObject
         if (!_launcher.TryOpenContainingFolder(row.Path, out var error))
         {
             StatusText = error ?? "Не удалось открыть папку";
+        }
+    }
+
+    /// <summary>
+    /// Ctrl+Shift+C: copy the full path of the selected item to the clipboard. Meant for a
+    /// file manager workflow — copying an item's location costs nothing but is very handy.
+    /// </summary>
+    [RelayCommand]
+    private void CopyPath()
+    {
+        var row = Current();
+        if (row is null)
+        {
+            return;
+        }
+
+        try
+        {
+            System.Windows.Clipboard.SetText(row.Path);
+            StatusText = "Путь скопирован в буфер обмена";
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            StatusText = "Буфер обмена занят другим приложением";
         }
     }
 

@@ -40,6 +40,16 @@ public partial class App : Application
 
         var startup = StartupArgumentParser.Parse(e.Args);
 
+        // --- Single instance: a second launch asks the running one to reopen the palette ---
+        using var singleInstance = new SingleInstanceGuard();
+        if (!singleInstance.IsPrimaryInstance)
+        {
+            // The other instance already owns the mutex and has been asked to focus the
+            // palette; there is nothing else to do, so we exit before building a host.
+            Shutdown();
+            return;
+        }
+
         var paths = AppPaths.Resolve(startup);
         paths.EnsureCreated();
 
@@ -63,7 +73,9 @@ public partial class App : Application
 
         // --- Data ---
         builder.Services.AddSingleton(_ => new Database(Path.Combine(paths.DataDirectory, Database.FileName)));
+        builder.Services.AddSingleton<DatabaseBackup>();
         builder.Services.AddSingleton<DatabaseMigrator>();
+        builder.Services.AddSingleton<DatabaseReset>();
         builder.Services.AddSingleton<ItemsRepository>();
         builder.Services.AddSingleton<SettingsRepository>();
         builder.Services.AddSingleton<RootsRepository>();
@@ -79,12 +91,20 @@ public partial class App : Application
         builder.Services.AddSingleton<IProcessLauncher, ProcessLauncher>();
         builder.Services.AddSingleton<HotkeyService>();
         builder.Services.AddSingleton<HotkeyController>();
+        builder.Services.AddSingleton<Shell.AutoStartService>();
+
+        // --- System customization ---
+        builder.Services.AddSingleton<Shell.Customization.SystemThemeService>();
+        builder.Services.AddSingleton<Shell.Customization.SystemInfoService>();
+        builder.Services.AddSingleton<Shell.Customization.SystemCleanupService>();
 
         // --- Search ---
         builder.Services.AddSingleton<AppsSearchProvider>();
         builder.Services.AddSingleton<ISearchProvider>(sp => sp.GetRequiredService<AppsSearchProvider>());
         builder.Services.AddSingleton<FilesSearchProvider>();
         builder.Services.AddSingleton<ISearchProvider>(sp => sp.GetRequiredService<FilesSearchProvider>());
+        builder.Services.AddSingleton<Shell.Search.WindowsSearchProvider>();
+        builder.Services.AddSingleton<ISearchProvider>(sp => sp.GetRequiredService<Shell.Search.WindowsSearchProvider>());
         builder.Services.AddSingleton<SearchService>();
 
         // --- Indexing ---
@@ -104,17 +124,20 @@ public partial class App : Application
 
         // --- UI ---
         builder.Services.AddSingleton<ITrayCommands, WindowService>();
+        builder.Services.AddSingleton<FileIconProvider>();
         builder.Services.AddSingleton(_ => AppIcons.CreateTrayIcon());
         builder.Services.AddSingleton<TrayIconService>();
         builder.Services.AddSingleton<PaletteViewModel>();
         builder.Services.AddSingleton<PaletteWindow>();
         builder.Services.AddSingleton<SettingsViewModel>();
-        builder.Services.AddSingleton<SettingsWindow>();
         builder.Services.AddSingleton<RulesViewModel>();
-        builder.Services.AddSingleton<RulesWindow>();
         builder.Services.AddSingleton<JournalViewModel>();
-        builder.Services.AddSingleton<JournalWindow>();
+        builder.Services.AddSingleton<SystemViewModel>();
+        builder.Services.AddSingleton<ScheduleViewModel>();
+        builder.Services.AddSingleton<MainWindow>();
         builder.Services.AddHostedService<IndexHostedService>();
+        builder.Services.AddHostedService<ScheduledRunService>();
+        builder.Services.AddHostedService<BackupHostedService>();
 
         _host = builder.Build();
 
@@ -124,7 +147,15 @@ public partial class App : Application
         // --- Migrate before anything touches the database ---
         var migrator = _host.Services.GetRequiredService<DatabaseMigrator>();
         var logger = _host.Services.GetRequiredService<ILogger<App>>();
-        var schemaVersion = migrator.Migrate(_host.Services.GetRequiredService<Database>());
+        var db = _host.Services.GetRequiredService<Database>();
+        var schemaVersion = migrator.Migrate(db);
+
+        // --- --reset: wipe settings and the index before anything reads them ---
+        if (startup.Reset)
+        {
+            _host.Services.GetRequiredService<DatabaseReset>().ResetSettingsAndIndex();
+            logger.LogWarning("--reset applied: settings and the search index were cleared.");
+        }
 
         // --- Tray and hotkeys, both created on the UI thread ---
         _ = _host.Services.GetRequiredService<TrayIconService>();
@@ -146,18 +177,20 @@ public partial class App : Application
             hotkeys.TryApply(changed.Hotkey);
         };
 
+        // A second launch asks the primary instance to show the palette.
+        var commands = _host.Services.GetRequiredService<ITrayCommands>();
+        singleInstance.ActivateRequested += (_, _) => Dispatcher.BeginInvoke(commands.OpenPalette);
+
         logger.LogInformation(
             "DeskPilot started. Mode: {Mode}. Data: {Data}. Schema v{Schema}.",
             paths.IsPortable ? "portable" : "installed",
             paths.DataDirectory,
             schemaVersion);
 
-        if (startup.Reset)
-        {
-            logger.LogWarning("--reset was requested, but reset is not implemented yet.");
-        }
-
         _host.Start();
+
+        // Show the single main window on launch; the palette is still opened by the hotkey.
+        _host.Services.GetRequiredService<MainWindow>().ShowTab(0);
     }
 
     private void OnUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)

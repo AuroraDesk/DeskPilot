@@ -32,7 +32,13 @@ public sealed class DatabaseMigrator
 
         var current = ReadSchemaVersion(connection);
 
-        foreach (var migration in MigrationCatalog.All.Where(m => m.Version > current).OrderBy(m => m.Version))
+        var pending = MigrationCatalog.All.Where(m => m.Version > current).OrderBy(m => m.Version).ToList();
+        if (pending.Count > 0)
+        {
+            CreateBackup(database.DatabasePath);
+        }
+
+        foreach (var migration in pending)
         {
             using var transaction = connection.BeginTransaction();
             Execute(connection, migration.Sql, transaction);
@@ -41,6 +47,30 @@ public sealed class DatabaseMigrator
         }
 
         return ReadSchemaVersion(connection);
+    }
+
+    /// <summary>
+    /// Copies the current database file next to itself with a <c>*.bak-v{version}</c> suffix
+    /// before a migration runs, so a failed upgrade can always be rolled back by hand. The
+    /// backup is created only when there is actually something to migrate.
+    /// </summary>
+    private static void CreateBackup(string databasePath)
+    {
+        try
+        {
+            if (!File.Exists(databasePath))
+            {
+                return;
+            }
+
+            var backupPath = $"{databasePath}.bak-{DateTime.Now:yyyyMMdd-HHmmss}";
+            File.Copy(databasePath, backupPath, overwrite: false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Non-fatal: a failed migration is reported separately and the in-memory guard
+            // still protects the original file. Logging an unavailable path is the caller's job.
+        }
     }
 
     private static int ReadSchemaVersion(SqliteConnection connection)

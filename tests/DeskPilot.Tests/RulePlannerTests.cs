@@ -170,6 +170,37 @@ public sealed class RulePlannerTests : IDisposable
         return full;
     }
 
+    [Fact]
+    public void Move_WithYearMonthTemplate_OrganisesIntoDateBuckets()
+    {
+        var file = Write("scan.pdf");
+        var rule = new FileRule
+        {
+            Name = "archive",
+            Condition = new RuleCondition { Ext = ["pdf"] },
+            Action = new RuleAction
+            {
+                Type = RuleActionType.Move,
+                Target = Path.Combine(_root, "Archive", "{year}", "{month}")
+            }
+        };
+
+        // The file is old; the bucket must follow the file's own date, not "today".
+        var facts = Facts(file) with
+        {
+            ModifiedUtc = new DateTimeOffset(2023, 5, 9, 10, 0, 0, TimeSpan.Zero)
+        };
+
+        var plan = _planner.Plan(rule, [facts], _roots, new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+
+        var operation = Assert.Single(plan);
+        Assert.True(operation.IsExecutable, operation.SkipReason);
+        Assert.EndsWith(
+            Path.Combine("Archive", "2023", "05", "scan.pdf"),
+            operation.DestinationPath,
+            StringComparison.OrdinalIgnoreCase);
+    }
+
     private FileRule MoveRule() => new()
     {
         Name = "move",

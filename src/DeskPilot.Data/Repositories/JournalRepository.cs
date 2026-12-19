@@ -139,6 +139,19 @@ public sealed class JournalRepository
             : connection.ExecuteScalar<int>(sql);
     }
 
+    /// <summary>
+    /// Deletes journal rows older than <paramref name="olderThanUnixSeconds"/> that are already
+    /// rolled back (<c>undone = 1</c>). Active rows are never purged, because deleting them
+    /// would make their change impossible to undo.
+    /// </summary>
+    public int PurgeUndoneOlderThan(long olderThanUnixSeconds)
+    {
+        using var connection = _database.Open();
+        return connection.Execute(
+            "DELETE FROM journal WHERE undone = 1 AND ts_utc < @Cutoff;",
+            new { Cutoff = olderThanUnixSeconds });
+    }
+
     /// <summary>Flat row shape for Dapper.</summary>
     private sealed class JournalRow
     {

@@ -8,11 +8,12 @@ namespace DeskPilot.Search.Providers;
 /// Base for providers that search one kind of indexed item. The full item list is cached in
 /// memory after the first query; call <see cref="Invalidate"/> whenever the index changes.
 /// </summary>
-public abstract class CachedSearchProvider : ISearchProvider
+public abstract class CachedSearchProvider : ISearchProvider, IDisposable
 {
     private readonly ItemsRepository _items;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private IReadOnlyList<SearchItem>? _cache;
+    private bool _disposed;
 
     protected CachedSearchProvider(ItemsRepository items)
     {
@@ -93,5 +94,17 @@ public abstract class CachedSearchProvider : ISearchProvider
         {
             _gate.Release();
         }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _gate.Dispose();
+        GC.SuppressFinalize(this);
     }
 }
