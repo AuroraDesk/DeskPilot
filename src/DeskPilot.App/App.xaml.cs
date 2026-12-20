@@ -38,14 +38,24 @@ public partial class App : Application
 
         DispatcherUnhandledException += OnUnhandledException;
 
-        var startup = StartupArgumentParser.Parse(e.Args);
+        var startup = StartupArgumentParser.Parse(e.Args, out var cliTerminated);
+        if (cliTerminated)
+        {
+            // --help / --version / parse error: System.CommandLine already wrote its output
+            // and set the exit code; shut down without starting the host or the tray.
+            Shutdown();
+            return;
+        }
 
         // --- Single instance: a second launch asks the running one to reopen the palette ---
         using var singleInstance = new SingleInstanceGuard();
         if (!singleInstance.IsPrimaryInstance)
         {
-            // The other instance already owns the mutex and has been asked to focus the
-            // palette; there is nothing else to do, so we exit before building a host.
+            // Forward what this launch wanted to the running instance, then exit.
+            var forwardable = startup.Command ?? (startup.CopyPath is { } path
+                ? AppCommand.CopyPath(path)
+                : AppCommand.OpenPalette);
+            singleInstance.ForwardCommand(forwardable);
             Shutdown();
             return;
         }
@@ -92,6 +102,10 @@ public partial class App : Application
         builder.Services.AddSingleton<HotkeyService>();
         builder.Services.AddSingleton<HotkeyController>();
         builder.Services.AddSingleton<Shell.AutoStartService>();
+        builder.Services.AddSingleton<Shell.Integration.ShellIntegrationService>();
+
+        // --- Command handling (CLI flags, deskpilot:// URLs, second instance) ---
+        builder.Services.AddSingleton<AppCommandHandler>();
 
         // --- System customization ---
         builder.Services.AddSingleton<Shell.Customization.SystemThemeService>();
@@ -177,9 +191,12 @@ public partial class App : Application
             hotkeys.TryApply(changed.Hotkey);
         };
 
-        // A second launch asks the primary instance to show the palette.
+        // A second launch asks the primary instance to show the palette or forwards a command.
         var commands = _host.Services.GetRequiredService<ITrayCommands>();
+        var commandHandler = _host.Services.GetRequiredService<AppCommandHandler>();
         singleInstance.ActivateRequested += (_, _) => Dispatcher.BeginInvoke(commands.OpenPalette);
+        singleInstance.CommandReceived += (_, command) =>
+            Dispatcher.BeginInvoke(() => commandHandler.Handle(command));
 
         logger.LogInformation(
             "DeskPilot started. Mode: {Mode}. Data: {Data}. Schema v{Schema}.",
@@ -188,6 +205,20 @@ public partial class App : Application
             schemaVersion);
 
         _host.Start();
+
+        // A command from the command line (deskpilot:// URL or --copy-path) is handled on the
+        // UI thread like a forwarded one; the main window is only shown for a plain launch.
+        if (startup.Command is { } initialCommand)
+        {
+            commandHandler.Handle(initialCommand);
+            return;
+        }
+
+        if (startup.CopyPath is { } pathToCopy)
+        {
+            commandHandler.HandleAndExit(AppCommand.CopyPath(pathToCopy));
+            return;
+        }
 
         // Show the single main window on launch; the palette is still opened by the hotkey.
         _host.Services.GetRequiredService<MainWindow>().ShowTab(0);

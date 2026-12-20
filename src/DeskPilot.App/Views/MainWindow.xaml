@@ -58,7 +58,7 @@
 
     <Border Background="{DynamicResource BackgroundBrush}" Padding="12,10">
         <DockPanel>
-            <TabControl x:Name="Tabs" DockPanel.Dock="Fill" />
+            <TabControl x:Name="Tabs" />
         </DockPanel>
     </Border>
 </Window>

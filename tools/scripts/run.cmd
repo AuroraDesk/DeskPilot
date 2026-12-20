@@ -7,6 +7,7 @@ rem   run.cmd build      build the solution
 rem   run.cmd test       run the tests
 rem   run.cmd publish    publish the single-file self-contained build
 rem   run.cmd package    publish + portable folder + zip archive
+rem   run.cmd setup      publish and build the Inno Setup installer (needs ISCC)
 
 setlocal
 cd /d "%~dp0..\.."
@@ -23,7 +24,7 @@ if not exist "%DOTNET_ROOT%\dotnet.exe" (
 
 set "PUB=%ROOT%\src\DeskPilot.App\bin\Release\net8.0-windows\win-x64\publish"
 set "PKG=%ROOT%\artifacts\portable\DeskPilot"
-set "ZIP=%ROOT%\artifacts\DeskPilot-1.1.0-win-x64-portable.zip"
+set "ZIP=%ROOT%\artifacts\DeskPilot-1.2.0-win-x64-portable.zip"
 
 if "%1"=="build" (
   "%DOTNET_ROOT%\dotnet.exe" build "%ROOT%\DeskPilot.sln" -c Release
@@ -46,12 +47,33 @@ if "%1"=="package" (
   exit /b %ERRORLEVEL%
 )
 
+if "%1"=="setup" (
+  call :publish || exit /b 1
+  call :setup
+  exit /b %ERRORLEVEL%
+)
+
 "%DOTNET_ROOT%\dotnet.exe" run --project "%ROOT%\src\DeskPilot.App" -c Release -- --portable
+exit /b %ERRORLEVEL%
+
+:setup
+echo === inno setup installer ===
+set "ISCC="
+set "PF86=%ProgramFiles(x86)%"
+if exist "%PF86%\Inno Setup 6\ISCC.exe" set "ISCC=%PF86%\Inno Setup 6\ISCC.exe"
+if exist "%ProgramFiles%\Inno Setup 6\ISCC.exe" set "ISCC=%ProgramFiles%\Inno Setup 6\ISCC.exe"
+if defined ISCC goto run_iscc
+echo [ERROR] ISCC.exe (Inno Setup 6) not found.
+echo Install Inno Setup 6, then run:
+echo   "%PF86%\Inno Setup 6\ISCC.exe" "%ROOT%\tools\scripts\DeskPilot.iss"
+exit /b 1
+:run_iscc
+"%ISCC%" "%ROOT%\tools\scripts\DeskPilot.iss"
 exit /b %ERRORLEVEL%
 
 :publish
 echo === publish ===
-"%DOTNET_ROOT%\dotnet.exe" publish "%ROOT%\src\DeskPilot.App\DeskPilot.App.csproj" -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true /p:EnableCompressionInSingleFile=true /p:DebugType=none
+"%DOTNET_ROOT%\dotnet.exe" publish "%ROOT%\src\DeskPilot.App\DeskPilot.App.csproj" -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true /p:EnableCompressionInSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true /p:DebugType=none
 exit /b %ERRORLEVEL%
 
 :package

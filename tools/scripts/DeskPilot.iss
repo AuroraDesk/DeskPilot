@@ -6,7 +6,7 @@
 ;       --self-contained true /p:PublishSingleFile=true /p:EnableCompressionInSingleFile=true
 
 #define MyAppName "DeskPilot"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.2.0"
 #define MyAppPublisher "NLP-Core-Team"
 #define MyAppURL "https://github.com/nlp-core-team/deskpilot"
 #define MyAppExeName "DeskPilot.exe"

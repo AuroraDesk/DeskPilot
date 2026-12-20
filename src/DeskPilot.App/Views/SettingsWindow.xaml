@@ -96,6 +96,12 @@
                     <TextBlock Style="{StaticResource Caption}"
                                Text="Пишет запись в реестр текущего пользователя; права администратора не нужны." />
 
+                    <TextBlock Text="Интеграция с Windows" Style="{StaticResource Section}" />
+                    <CheckBox Content="Контекстное меню, deskpilot:// и «Отправить»"
+                              IsChecked="{Binding ShellIntegrationEnabled, Mode=TwoWay}" />
+                    <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap"
+                               Text="Добавляет «Скопировать путь с DeskPilot» в меню файлов и папок, регистрирует протокол deskpilot:// и ярлык в «Отправить». Всё под HKCU, без прав администратора." />
+
                     <TextBlock Text="Индексируемые папки" Style="{StaticResource Section}" />
                     <ListBox ItemsSource="{Binding Roots}"
                              SelectedIndex="{Binding SelectedRootIndex}"

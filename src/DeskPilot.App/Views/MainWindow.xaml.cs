@@ -20,6 +20,7 @@ public partial class MainWindow : Window
         JournalViewModel journal,
         SystemViewModel system,
         ScheduleViewModel schedule,
+        PaletteViewModel palette,
         ThemeService theme)
     {
         InitializeComponent();
@@ -29,6 +30,7 @@ public partial class MainWindow : Window
         _theme.Apply(this);
 
         Tabs.Items.Clear();
+        Tabs.Items.Add(new TabItem { Header = "Поиск", Content = new SearchView(palette) });
         Tabs.Items.Add(new TabItem { Header = "Настройки", Content = new SettingsWindow(settings) });
         Tabs.Items.Add(new TabItem { Header = "Правила", Content = new RulesWindow(rules) });
         Tabs.Items.Add(new TabItem { Header = "Журнал", Content = new JournalWindow(journal) });
@@ -52,7 +54,7 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Shows the window (focusing it) and selects the given tab by index:
-    /// 0 — Настройки, 1 — Правила, 2 — Журнал, 3 — Система, 4 — Расписание.
+    /// 0 — Поиск, 1 — Настройки, 2 — Правила, 3 — Журнал, 4 — Система, 5 — Расписание.
     /// </summary>
     public void ShowTab(int index)
     {

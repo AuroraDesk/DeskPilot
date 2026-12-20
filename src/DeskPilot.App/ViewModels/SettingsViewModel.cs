@@ -6,13 +6,14 @@ using DeskPilot.App.Services;
 using DeskPilot.Core.Configuration;
 using DeskPilot.Core.Services;
 using DeskPilot.Shell.Hotkeys;
+using DeskPilot.Shell.Integration;
 using Microsoft.Win32;
 
 namespace DeskPilot.App.ViewModels;
 
 /// <summary>
-/// Drives the settings window: hotkey, theme, watched folders, autostart and the portable flag.
-/// Changes take effect immediately, without restarting the application.
+/// Drives the settings window: hotkey, theme, watched folders, autostart, Windows integration
+/// and the portable flag. Changes take effect immediately, without restarting the application.
 /// </summary>
 public partial class SettingsViewModel : ObservableObject
 {
@@ -22,6 +23,7 @@ public partial class SettingsViewModel : ObservableObject
     private readonly ThemeService _theme;
     private readonly AppPaths _paths;
     private readonly Shell.AutoStartService _autoStart;
+    private readonly ShellIntegrationService _shellIntegration;
 
     public SettingsViewModel(
         AppSettingsService settings,
@@ -29,7 +31,8 @@ public partial class SettingsViewModel : ObservableObject
         HotkeyController hotkeys,
         ThemeService theme,
         AppPaths paths,
-        Shell.AutoStartService autoStart)
+        Shell.AutoStartService autoStart,
+        ShellIntegrationService shellIntegration)
     {
         _settings = settings;
         _roots = roots;
@@ -37,10 +40,12 @@ public partial class SettingsViewModel : ObservableObject
         _theme = theme;
         _paths = paths;
         _autoStart = autoStart;
+        _shellIntegration = shellIntegration;
 
         var current = _settings.Current;
         _hotkeyText = current.Hotkey;
         _autoStartEnabled = _autoStart.IsEnabled();
+        _shellIntegrationEnabled = _shellIntegration.IsInstalled;
 
         foreach (var root in _roots.Roots)
         {
@@ -107,6 +112,54 @@ public partial class SettingsViewModel : ObservableObject
     }
 
     private bool _autoStartEnabled;
+
+    /// <summary>
+    /// Mirrors the "интеграция с Windows" checkbox. Installing writes the deskpilot:// URL
+    /// protocol and the context menu entries under HKCU; uninstalling removes them (and the
+    /// SendTo shortcut). No admin rights are needed.
+    /// </summary>
+    public bool ShellIntegrationEnabled
+    {
+        get => _shellIntegrationEnabled;
+        set
+        {
+            if (_shellIntegrationEnabled == value)
+            {
+                return;
+            }
+
+            _shellIntegrationEnabled = value;
+            OnPropertyChanged();
+
+            bool ok;
+            if (value)
+            {
+                ok = _shellIntegration.Install()
+                     && _shellIntegration.CreateSendToShortcut() is not null;
+            }
+            else
+            {
+                _shellIntegration.Uninstall();
+                _shellIntegration.RemoveSendToShortcut();
+                ok = true;
+            }
+
+            if (ok)
+            {
+                StatusText = value
+                    ? "Интеграция включена: контекстное меню, deskpilot:// и SendTo."
+                    : "Интеграция выключена.";
+            }
+            else
+            {
+                _shellIntegrationEnabled = !value;
+                OnPropertyChanged();
+                StatusText = "Не удалось изменить интеграцию (нет прав на запись в реестр).";
+            }
+        }
+    }
+
+    private bool _shellIntegrationEnabled;
 
     /// <summary>Two-way mirror of the theme radio buttons.</summary>
     public bool IsDarkTheme
