@@ -2,11 +2,11 @@
 
 Локальный помощник рабочего стола для Windows: командная палитра быстрого запуска и умный органайзер файлов.
 
-**Версия:** 1.1.0. Полностью локально, без телеметрии. История изменений — в [CHANGELOG.md](CHANGELOG.md).
+**Версия:** 2.0.0. Полностью локально, без телеметрии. История изменений — в [CHANGELOG.md](CHANGELOG.md).
 
 ## Возможности
 
-**A. Палитра.** Глобальный хоткей (по умолчанию `Ctrl+Space`, запасной `Alt+Space`) открывает поисковую строку. Ищет по ярлыкам меню «Пуск», по файлам из выбранных папок и по индексу Windows Search — это позволяет находить файлы по всей системе, не нагружая диск. `Enter` — запуск, `Ctrl+Enter` — открыть папку, `Esc` — закрыть, стрелки/`PgUp`/`PgDn` — выбор. Совпадения подсвечиваются зелёным.
+**A. Палитра.** Глобальный хоткей (по умолчанию `Ctrl+Space`, запасной `Alt+Space`) открывает поисковую строку. Ищет по ярлыкам меню «Пуск» и по файлам из выбранных папок. `Enter` — запуск, `Ctrl+Enter` — открыть папку, `Esc` — закрыть, стрелки/`PgUp`/`PgDn` — выбор. Совпадения подсвечиваются.
 
 **B. Органайзер.** Следит за выбранными папками (Downloads, Desktop, Documents по умолчанию) и применяет правила вида «условие → действие»: переместить в папку, переименовать по шаблону `{date}/{name}/{ext}`. Есть dry-run («прогнать без применения»), импорт/экспорт правил в JSON, журнал изменений и откат — последнего изменения или выбранных записей.
 
@@ -30,85 +30,55 @@
 ## Структура решения
 
 ```
-DeskPilot.sln
-src/
-  DeskPilot.Core/       модели, конфигурация, PathGuard, интерфейсы
-  DeskPilot.Data/       SQLite, репозитории, миграции
-  DeskPilot.Indexing/   индексатор меню «Пуск» и папок, FileSystemWatcher
-  DeskPilot.Search/     провайдеры результатов, ранжирование
-  DeskPilot.Rules/      движок правил, исполнитель (Channel<RuleJob>), откат
-  DeskPilot.Shell/      хоткеи, трей, запуск процессов, работа с ярлыками
-  DeskPilot.App/        WPF: палитра, настройки, правила, журнал
-tests/
-  DeskPilot.Tests/      xUnit
-tools/
-  scripts/              run.cmd (сборка/запуск/упаковка), DeskPilot.iss (Inno Setup)
+Cargo.toml                 workspace (профиль release)
+src-tauri/
+  Cargo.toml               крейт DeskPilot
+  tauri.conf.json          конфигурация Tauri 2 (окна, bundle)
+  capabilities/            права для webview
+  icons/                   иконки приложения
+  src/
+    main.rs                точка входа
+    lib.rs                 Tauri builder, команды, setup
+    core/                  конфиг, пути, PathGuard, транслитерация, скоринг, url
+    data/                  SQLite: БД, настройки, корни, журнал, индекс
+    rules/                 движок правил, планировщик, исполнитель, откат
+    search/                провайдеры поиска (меню «Пуск», файлы)
+    shell/                 хоткеи, трей, автозапуск, интеграция, процессы
+  ui/                      фронтенд Tauri (HTML/CSS/JS, без Node-сборки)
 ```
 
 ## Требования
 
-- Windows 10 22H2 или новее, x64.
-- .NET 8 SDK — только для сборки из исходников.
-- Готовая сборка не требует установленного .NET (self-contained).
+- Windows 10 22H2 или новее, x64 (используется системный WebView2).
+- Rust (stable, MSVC-тулчейн) + Visual Studio Build Tools с C++ workload — только для сборки из исходников.
+- Готовая сборка не требует установленного тулчейна (WebView2 поставляется с Windows 11 / активируется автоматически).
 
 ## Как собрать
 
 ```
-dotnet build DeskPilot.sln -c Release
-dotnet test DeskPilot.sln -c Release
+cargo build
+cargo test
+cargo build --release
 ```
 
-### Portable-тулчейн (текущее окружение)
-
-На этой машине .NET SDK и git не установлены глобально. Они лежат в папке проекта:
-
-| Папка | Что |
-|---|---|
-| `.dotnet\` | .NET SDK 8.0.404 (не в git) |
-| `.mingit\` | MinGit 2.47.1 (не в git) |
-
-Поэтому используй `tools\scripts\run.cmd` — он выставляет `DOTNET_ROOT` сам. Или запускай `.dotnet\dotnet.exe` напрямую.
-
-### Публикация и упаковка
+### Установщик (NSIS)
 
 ```
-tools\scripts\run.cmd build      # сборка
-tools\scripts\run.cmd test       # тесты
-tools\scripts\run.cmd publish    # single-file self-contained
-tools\scripts\run.cmd package    # publish + portable-папка + zip
+cd src-tauri
+cargo tauri build --bundles nsis
 ```
 
-Результат публикации: `src\DeskPilot.App\bin\Release\net8.0-windows\win-x64\publish\`
-(один `DeskPilot.exe` ~66 МБ плюс нативные DLL WPF/SQLite). Portable-архив:
-`artifacts\DeskPilot-1.1.0-win-x64-portable.zip`.
-
-### Установщик (Inno Setup)
-
-Скрипт `tools\scripts\DeskPilot.iss` готов; скомпилировать его можно только при установленном
-Inno Setup 6 (на машине сборки его нет, поэтому установщик не собран):
-
-```
-"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" tools\scripts\DeskPilot.iss
-```
-
-Установщик ставит приложение в `%LocalAppData%\Programs\DeskPilot` без админ-прав,
-предлагает ярлык на рабочем столе и задачу «portable-режим» (создаёт `portable.flag`).
+Результат: `target/release/bundle/nsis/DeskPilot_2.0.0_x64-setup.exe`.
 
 ## Как запустить
 
 Из корня репозитория:
 
 ```
-tools\scripts\run.cmd          # запуск в portable-режиме
+cargo run
 ```
 
-Или напрямую, если .NET 8 установлен в систему:
-
-```
-dotnet run --project src\DeskPilot.App
-```
-
-После публикации — запустить `DeskPilot.exe`.
+Или запустить `target\release\deskpilot.exe`.
 
 ### Что умеет приложение
 
@@ -127,15 +97,6 @@ dotnet run --project src\DeskPilot.App
 ### Где искать иконку
 
 Если область уведомлений свёрнута (стрелка `^` на панели задач), иконка DeskPilot будет внутри неё.
-
-### CLI-флаги
-
-| Флаг | Назначение |
-|---|---|
-| `--portable` | принудительный portable-режим (данные в `.\data\`) |
-| `--reset` | сброс настроек и индекса при запуске (реализовано с v1.1.0) |
-| `--copy-path <путь>` | скопировать путь в буфер обмена и выйти (для скриптов) |
-| `--url <deskpilot://…>` | обработать URL в уже запущенном экземпляре |
 
 ### URL-протокол `deskpilot://`
 

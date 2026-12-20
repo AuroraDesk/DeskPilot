@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DeskPilot</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell" id="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">DP</div>
+        <span class="brand-name">DeskPilot</span>
+      </div>
+      <nav class="tabs" id="tabs">
+        <button class="tab active" data-tab="palette">Палитра</button>
+        <button class="tab" data-tab="settings">Настройки</button>
+        <button class="tab" data-tab="rules">Правила</button>
+        <button class="tab" data-tab="journal">Журнал</button>
+        <button class="tab" data-tab="system">Система</button>
+        <button class="tab" data-tab="schedule">Расписание</button>
+      </nav>
+      <div class="top-actions">
+        <span class="pill" id="version">v…</span>
+        <button class="icon-btn" id="close-btn" title="Закрыть">✕</button>
+      </div>
+    </header>
+
+    <main class="content">
+      <!-- ===== ПАЛИТРА ===== -->
+      <section id="view-palette" class="view active">
+        <div class="search-card" id="search-card">
+          <div class="search-input-wrap">
+            <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+            <input id="search-input" class="search-input" placeholder="Что ищем?" autocomplete="off" spellcheck="false" />
+            <kbd class="kbd" id="search-kbd">Ctrl+Space</kbd>
+          </div>
+          <div id="search-status" class="search-status">Начните вводить, чтобы найти приложения и файлы</div>
+          <ul id="search-results" class="results-list"></ul>
+        </div>
+      </section>
+
+      <!-- ===== НАСТРОЙКИ ===== -->
+      <section id="view-settings" class="view">
+        <div class="card">
+          <div class="card-head"><h2>Настройки</h2><span class="chip chip-teal" id="settings-status"></span></div>
+
+          <h3>Горячая клавиша палитры</h3>
+          <div class="row">
+            <input id="hotkey-input" class="text-input" value="Ctrl+Space" />
+            <button class="btn btn-primary" id="save-hotkey">Сохранить</button>
+          </div>
+          <p class="caption">Пример: Ctrl+Space, Alt+Space, Ctrl+Alt+P.</p>
+
+          <h3>Тема</h3>
+          <div class="segmented">
+            <button class="seg active" data-theme="dark">Тёмная</button>
+            <button class="seg" data-theme="light">Светлая</button>
+          </div>
+
+          <h3>Автозапуск</h3>
+          <label class="switch-row">
+            <span>Запускать вместе с Windows</span>
+            <input type="checkbox" id="autostart-toggle" class="switch" />
+          </label>
+
+          <h3>Интеграция с Windows</h3>
+          <label class="switch-row">
+            <span>Контекстное меню, deskpilot:// и «Отправить»</span>
+            <input type="checkbox" id="integration-toggle" class="switch" />
+          </label>
+          <p class="caption">Добавляет «Скопировать путь с DeskPilot» в меню файлов и папок, протокол deskpilot:// и ярлык в «Отправить». Без прав администратора.</p>
+
+          <h3>Индексируемые папки</h3>
+          <ul id="roots-list" class="plain-list"></ul>
+          <div class="row">
+            <input id="new-root" class="text-input" placeholder="Путь к папке…" />
+            <button class="btn" id="add-root">Добавить</button>
+          </div>
+
+          <h3>Хранилище</h3>
+          <p class="caption" id="storage-info">—</p>
+        </div>
+      </section>
+
+      <!-- ===== ПРАВИЛА ===== -->
+      <section id="view-rules" class="view">
+        <div class="card">
+          <div class="card-head"><h2>Правила</h2><span class="chip" id="rules-status"></span></div>
+          <ul id="rules-list" class="plain-list"></ul>
+          <div class="row">
+            <button class="btn" id="add-rule">Добавить правило</button>
+            <button class="btn" id="run-rules">Применить (dry-run)</button>
+          </div>
+
+          <h3>Предпросмотр</h3>
+          <ul id="rules-preview" class="plain-list small"></ul>
+          <p class="caption" id="rules-preview-status"></p>
+        </div>
+      </section>
+
+      <!-- ===== ЖУРНАЛ ===== -->
+      <section id="view-journal" class="view">
+        <div class="card">
+          <div class="card-head"><h2>Журнал</h2>
+            <span class="row">
+              <button class="btn" id="undo-last">Откатить последнее</button>
+              <label class="check-row"><input type="checkbox" id="journal-active" /> только активные</label>
+            </span>
+          </div>
+          <ul id="journal-list" class="plain-list small"></ul>
+        </div>
+      </section>
+
+      <!-- ===== СИСТЕМА ===== -->
+      <section id="view-system" class="view">
+        <div class="card">
+          <div class="card-head"><h2>Система</h2><span class="chip chip-green" id="system-status"></span></div>
+          <h3>О Windows</h3>
+          <dl id="system-info" class="dl"></dl>
+          <h3>Тема Windows</h3>
+          <div class="row">
+            <button class="btn" id="set-windows-theme" data-theme="dark">Тёмная Windows</button>
+            <button class="btn" id="set-windows-theme" data-theme="light">Светлая Windows</button>
+          </div>
+          <h3>Очистка</h3>
+          <div class="row">
+            <button class="btn btn-danger" id="clean-temp">Очистить временные файлы</button>
+          </div>
+          <p class="caption" id="clean-result"></p>
+        </div>
+      </section>
+
+      <!-- ===== РАСПИСАНИЕ ===== -->
+      <section id="view-schedule" class="view">
+        <div class="card">
+          <div class="card-head"><h2>Расписание</h2></div>
+          <h3>Автопрогон правил</h3>
+          <div class="row">
+            <input id="interval-hours" class="text-input small-input" type="number" min="1" value="1" />
+            <span class="caption">часов</span>
+            <button class="btn btn-primary" id="save-interval">Сохранить</button>
+          </div>
+          <h3>Резервное копирование базы</h3>
+          <div class="row">
+            <input id="backup-days" class="text-input small-input" type="number" min="1" value="1" />
+            <span class="caption">дней</span>
+            <button class="btn btn-primary" id="save-backup">Сохранить</button>
+          </div>
+          <p class="caption" id="schedule-status"></p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Палитра-оверлей (второе окно) -->
+  <div class="palette-overlay" id="palette-overlay" hidden>
+    <div class="search-card palette-card">
+      <div class="search-input-wrap">
+        <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="palette-input" class="search-input" placeholder="Что ищем?" autocomplete="off" spellcheck="false" />
+        <kbd class="kbd">Esc</kbd>
+      </div>
+      <ul id="palette-results" class="results-list"></ul>
+    </div>
+  </div>
+
+  <script src="main.js"></script>
+</body>
+</html>

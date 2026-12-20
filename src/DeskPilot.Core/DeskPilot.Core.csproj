@@ -1,8 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-
-  <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
-    <Description>DeskPilot core: models, contracts and the event bus. No UI and no I/O dependencies.</Description>
-  </PropertyGroup>
-
-</Project>

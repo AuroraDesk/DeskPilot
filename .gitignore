@@ -1,41 +1,24 @@
-# Build output
-bin/
-obj/
-[Dd]ebug/
-[Rr]elease/
-artifacts/
-publish/
+# Rust / Cargo
+/target/
 
-# Visual Studio / Rider
-.vs/
-.idea/
-*.user
-*.suo
-*.userprefs
-
-# Test results
-TestResults/
-*.trx
-*.coverage
-coverage*.json
-coverage*.xml
-
-# Portable toolchain (downloaded locally, never committed)
-.dotnet/
-.mingit/
-.tools/
+# Tauri
+/src-tauri/gen/schemas/
+/src-tauri/target/
 
 # Runtime data (portable mode data folder)
 data/
-*.db
-*.db-shm
-*.db-wal
-app.log
+
+# Portable toolchain (downloaded locally, never committed)
+.mingit/
 
 # Misc
 *.tmp
 Thumbs.db
 desktop.ini
+*.log
+
+# Reference materials extracted from git history (working notes)
+_reference/
 
 # MultiTool internal state (local, never committed)
 .gigatool/
