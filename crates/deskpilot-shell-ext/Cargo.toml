@@ -2,6 +2,7 @@
 name = "deskpilot-shell-ext"
 version = "0.1.0"
 edition = "2021"
+authors = ["Aurora Desk"]
 license = "MIT"
 description = "COM-расширение проводника DeskPilot: пункт «Отправить в DeskPilot» (IExplorerCommand)."
 

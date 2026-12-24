@@ -2,7 +2,7 @@
 name = "deskpilot"
 version = "2.0.0"
 description = "Локальный помощник рабочего стола для Windows: командная палитра и умный органайзер файлов."
-authors = ["DeskPilot Dev <dev@localhost>"]
+authors = ["Aurora Desk"]
 edition = "2021"
 license-file = "../LICENSE"
 

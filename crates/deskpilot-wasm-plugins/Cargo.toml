@@ -2,6 +2,7 @@
 name = "deskpilot-wasm-plugins"
 version = "0.1.0"
 edition = "2021"
+authors = ["Aurora Desk"]
 license = "MIT"
 description = "Песочница WASM-плагинов DeskPilot (wasmtime): ограниченный host-API, лимиты памяти и времени."
 

@@ -134,7 +134,13 @@ body.maximized #win-max .ico-restore { display: block; }
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
   box-shadow: 0 4px 14px rgba(45, 212, 191, 0.35);
 }
+.brand-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.15; }
 .brand-name { font-weight: 600; font-size: 15px; }
+.brand-sub {
+  margin-top: 2px;
+  font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--text-dim);
+}
 
 .nav { display: flex; flex-direction: column; gap: 4px; flex: 1; }
 
@@ -474,7 +480,7 @@ body.mini-window .titlebar { display: none; }
 body.mini-window .app-body { flex: 1; min-height: 0; }
 body.mini-window .rail { width: 150px; padding: 8px 6px; gap: 4px; }
 body.mini-window .brand { padding: 2px 4px 8px; }
-body.mini-window .brand-name { display: none; }
+body.mini-window .brand-name, body.mini-window .brand-sub { display: none; }
 body.mini-window .nav-item { padding: 7px 8px; font-size: 12.5px; gap: 7px; }
 body.mini-window .nav-ico { width: 18px; font-size: 14px; }
 body.mini-window .content { padding: 10px 10px 12px; }
@@ -663,6 +669,7 @@ body.mini-window .search-reveal, body.palette-window .search-reveal { display: n
   display: flex; flex-direction: column; gap: 10px;
 }
 .onboarding-brand { font-size: 13px; letter-spacing: 1px; color: var(--accent); font-weight: 700; }
+.onboarding-team { margin-left: 6px; font-size: 11px; letter-spacing: 0.4px; color: var(--text-dim); font-weight: 600; }
 .onboarding-card h2 { margin: 0; font-size: 22px; }
 .onboarding-list { margin: 4px 0 2px; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .onboarding-list b { color: var(--text); }

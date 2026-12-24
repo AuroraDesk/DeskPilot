@@ -778,7 +778,11 @@ async function initMain() {
   }
 
   const info = await invoke("cmd_app_info");
-  if (info) $("#version").textContent = "v" + info.version;
+  if (info) {
+    $("#version").textContent = "v" + info.version;
+    const aboutVersion = $("#about-version");
+    if (aboutVersion) aboutVersion.textContent = info.version;
+  }
 
   initAmbientGlow();
   installHelp();

@@ -59,6 +59,8 @@
   },
   "bundle": {
     "active": true,
+    "publisher": "Aurora Desk",
+    "copyright": "© 2026 Aurora Desk",
     "targets": "all",
     "icon": [
       "icons/deskpilot.ico",
