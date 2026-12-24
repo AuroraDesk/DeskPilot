@@ -1,5 +1,9 @@
 use serde::{Deserialize, Serialize};
 
+/// Адрес JSON-манифеста обновлений по умолчанию (GitHub Releases).
+pub const DEFAULT_UPDATE_FEED_URL: &str =
+    "https://github.com/AuroraDesk/DeskPilot/releases/latest/download/latest.json";
+
 /// Цветовая схема окон.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize, Default)]
 pub enum AppTheme {
@@ -95,6 +99,12 @@ pub struct AppSettings {
     pub vt_api_key: String,
     /// Предлагать проверку нового файла в «Загрузках» на VirusTotal.
     pub vt_prompt_downloads: bool,
+
+    // --- Автообновление ---
+    /// URL JSON-манифеста обновлений (latest.json на GitHub Releases или своём сервере).
+    pub update_feed_url: String,
+    /// Автоматически проверять обновления при запуске и периодически.
+    pub update_auto_check: bool,
 }
 
 impl Default for AppSettings {
@@ -153,6 +163,8 @@ impl Default for AppSettings {
             hotkey_win_v: "Super+V".into(),
             vt_api_key: String::new(),
             vt_prompt_downloads: true,
+            update_feed_url: DEFAULT_UPDATE_FEED_URL.into(),
+            update_auto_check: true,
         }
     }
 }
@@ -225,6 +237,7 @@ impl AppSettings {
         self.hotkey_passwords = self.hotkey_passwords.trim().to_string();
         self.hotkey_win_v = self.hotkey_win_v.trim().to_string();
         self.vt_api_key = self.vt_api_key.trim().to_string();
+        self.update_feed_url = self.update_feed_url.trim().chars().take(500).collect();
         self
     }
 }

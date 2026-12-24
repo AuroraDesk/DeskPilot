@@ -252,6 +252,8 @@ pub fn run() {
             shell::desktop_sort::cmd_desktop_sort_apply,
             shell::desktop_sort::cmd_desktop_sort_undo,
             shell::security::cmd_security_check_file,
+            shell::updater::cmd_updater_check,
+            shell::updater::cmd_updater_install,
             shell::passwords::cmd_pm_status,
             shell::passwords::cmd_pm_create,
             shell::passwords::cmd_pm_unlock,

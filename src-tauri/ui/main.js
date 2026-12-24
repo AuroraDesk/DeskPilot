@@ -799,6 +799,7 @@ async function initMain() {
   initPasswords();
   initDesktopSort();
   initSecurity();
+  initUpdater();
 }
 
 // ======== Лицензия: статус, активация ключа ========
@@ -2316,7 +2317,7 @@ async function initSecurity() {
   const skip = $("#vt-download-skip");
   if (skip) skip.addEventListener("click", hide);
   const check = $("#vt-download-check");
-  if (check) check.addEventListener("click", async () => {
+  if (check)   check.addEventListener("click", async () => {
     const f = current;
     hide();
     if (!f) return;
@@ -2324,4 +2325,158 @@ async function initSecurity() {
     const res = await invoke("cmd_security_check_file", { path: f.path });
     if (status) status.textContent = res && res.message ? res.message : "Не удалось выполнить проверку";
   });
+}
+
+// ======== Автообновления ========
+async function initUpdater() {
+  const feedInput = $("#update-feed-url");
+  if (!feedInput) return;
+  const autoCb = $("#update-auto-toggle");
+  const status = $("#update-status");
+  const notes = $("#update-notes");
+  const checkBtn = $("#update-check-btn");
+  const installBtn = $("#update-install-btn");
+  const banner = $("#update-banner");
+  const bannerText = $("#update-banner-text");
+  const bannerInstall = $("#update-banner-install");
+  const bannerLater = $("#update-banner-later");
+  const curVersion = $("#update-current-version");
+  const appInfo = await invoke("cmd_app_info");
+  if (appInfo && curVersion) curVersion.textContent = appInfo.version;
+  const info = await invoke("cmd_get_settings");
+  const s0 = (info && info.settings) || {};
+  feedInput.value = s0.update_feed_url || "";
+  if (autoCb) autoCb.checked = s0.update_auto_check !== false;
+
+  let pending = null;
+  let checking = false;
+  let installing = false;
+  let dismissedVersion = "";
+
+  async function saveUpdater(patch, msg) {
+    const c = await invoke("cmd_get_settings");
+    if (!c || !c.settings) return;
+    const settings = c.settings;
+    Object.assign(settings, patch);
+    const res = await invoke("cmd_save_settings", { settings });
+    if (res && res.ok) window.__settings = settings;
+    if (status) status.textContent = res && res.ok ? (msg || "Сохранено") : "Ошибка сохранения";
+  }
+
+  function setNotes(text) {
+    if (!notes) return;
+    if (text && text.trim()) {
+      notes.textContent = text.trim();
+      notes.hidden = false;
+    } else {
+      notes.textContent = "";
+      notes.hidden = true;
+    }
+  }
+
+  function hideBanner() {
+    if (banner) banner.hidden = true;
+  }
+
+  function showBanner(res) {
+    pending = res;
+    if (dismissedVersion && dismissedVersion === res.latest_version) return;
+    if (bannerText) bannerText.textContent = "Доступно обновление DeskPilot v" + res.latest_version;
+    if (banner) banner.hidden = false;
+  }
+
+  async function doCheck(manual) {
+    if (checking || installing) return;
+    checking = true;
+    if (manual && status) status.textContent = "Проверяю обновления…";
+    if (manual && checkBtn) checkBtn.disabled = true;
+    try {
+      const u = feedInput.value.trim();
+      const res = await invoke("cmd_updater_check", { url: u || null });
+      if (res && res.available) {
+        pending = res;
+        setNotes(res.notes || "");
+        if (status) status.textContent = "Доступна версия v" + res.latest_version + " (текущая v" + res.current_version + ").";
+        if (installBtn) installBtn.hidden = false;
+        showBanner(res);
+      } else {
+        pending = null;
+        setNotes("");
+        if (status) status.textContent = "Установлена последняя версия" + (res && res.current_version ? " (v" + res.current_version + ")" : "") + ".";
+        if (installBtn) installBtn.hidden = true;
+        hideBanner();
+      }
+    } catch (e) {
+      if (manual) {
+        if (status) status.textContent = "Не удалось проверить обновления: " + String(e);
+      }
+      if (installBtn) installBtn.hidden = true;
+    } finally {
+      checking = false;
+      if (checkBtn) checkBtn.disabled = false;
+    }
+  }
+
+  async function doInstall() {
+    if (installing) return;
+    if (!pending) {
+      await doCheck(true);
+      if (!pending) return;
+    }
+    installing = true;
+    const label = "Скачиваю обновление… Приложение перезапустится автоматически.";
+    if (status) status.textContent = label;
+    if (bannerText) bannerText.textContent = "Скачиваю обновление…";
+    if (installBtn) {
+      installBtn.disabled = true;
+      installBtn.textContent = "Скачивание…";
+    }
+    if (bannerInstall) {
+      bannerInstall.disabled = true;
+      bannerInstall.textContent = "Скачивание…";
+    }
+    try {
+      const res = await invoke("cmd_updater_install", { url: feedInput.value.trim() || null });
+      const msg = res && res.message ? res.message : "Обновление установлено. Перезапуск…";
+      if (status) status.textContent = msg;
+      if (bannerText) bannerText.textContent = msg;
+    } catch (e) {
+      installing = false;
+      if (status) status.textContent = "Не удалось установить обновление: " + String(e);
+      if (bannerText) bannerText.textContent = "Ошибка обновления";
+      if (installBtn) {
+        installBtn.disabled = false;
+        installBtn.textContent = "Обновить сейчас";
+      }
+      if (bannerInstall) {
+        bannerInstall.disabled = false;
+        bannerInstall.textContent = "Обновить";
+      }
+    }
+  }
+
+  if (autoCb) autoCb.addEventListener("change", () => {
+    saveUpdater(
+      { update_auto_check: autoCb.checked },
+      autoCb.checked ? "Автопроверка обновлений включена" : "Автопроверка обновлений отключена"
+    );
+  });
+  const saveFeed = $("#update-save-feed");
+  if (saveFeed) saveFeed.addEventListener("click", () => {
+    const u = feedInput.value.trim();
+    feedInput.value = u;
+    saveUpdater({ update_feed_url: u }, "Адрес манифеста обновлений сохранён");
+  });
+  if (checkBtn) checkBtn.addEventListener("click", () => doCheck(true));
+  if (installBtn) installBtn.addEventListener("click", doInstall);
+  if (bannerInstall) bannerInstall.addEventListener("click", doInstall);
+  if (bannerLater) bannerLater.addEventListener("click", () => {
+    dismissedVersion = pending && pending.latest_version ? pending.latest_version : "";
+    hideBanner();
+  });
+
+  if (s0.update_auto_check !== false) {
+    setTimeout(() => doCheck(false), 4000);
+    setInterval(() => doCheck(false), 6 * 60 * 60 * 1000);
+  }
 }

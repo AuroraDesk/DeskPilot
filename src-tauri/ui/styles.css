@@ -686,3 +686,17 @@ body.mini-window .search-reveal, body.palette-window .search-reveal { display: n
 .pm-save-banner { position: fixed; right: 18px; bottom: 76px; z-index: 800; display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 12px; background: var(--surface-solid); border: 1px solid var(--border-hover); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45); font-size: 13px; }
 .pm-save-banner[hidden] { display: none; }
 .vt-banner { bottom: 140px; }
+.update-banner { bottom: 204px; border-color: var(--accent); }
+.update-notes {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(6, 10, 22, 0.5);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  font: 12px/1.45 var(--font);
+  white-space: pre-wrap;
+  max-height: 180px;
+  overflow: auto;
+}
+.update-notes[hidden] { display: none; }

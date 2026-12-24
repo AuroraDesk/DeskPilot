@@ -492,6 +492,23 @@
           </label>
           <p class="caption" id="vt-status"></p>
 
+          <h3>Обновления</h3>
+          <p class="caption">Текущая версия: <b id="update-current-version">2.0.0</b>. Приложение проверяет JSON-манифест <code>latest.json</code> по HTTPS и при наличии новой версии предлагает обновить файл без переустановки — после установки приложение перезапустится само.</p>
+          <label class="switch-row">
+            <span>Проверять обновления автоматически</span>
+            <input type="checkbox" id="update-auto-toggle" class="switch" checked />
+          </label>
+          <div class="row">
+            <input id="update-feed-url" class="text-input" placeholder="https://…/latest.json" autocomplete="off" spellcheck="false" />
+            <button class="btn" id="update-save-feed">Сохранить адрес</button>
+          </div>
+          <div class="row">
+            <button class="btn btn-primary" id="update-check-btn">Проверить обновления</button>
+            <button class="btn" id="update-install-btn" hidden>Обновить сейчас</button>
+          </div>
+          <p class="caption" id="update-status"></p>
+          <pre id="update-notes" class="update-notes" hidden></pre>
+
           <h3>Настройки: экспорт / импорт</h3>
           <div class="row">
             <button class="btn" id="export-settings">Экспорт в JSON</button>
@@ -574,6 +591,13 @@
       </div>
       <ul id="palette-results" class="results-list"></ul>
     </div>
+  </div>
+
+  <!-- Предложение установить доступное обновление -->
+  <div class="pm-save-banner update-banner" id="update-banner" hidden>
+    <span id="update-banner-text">Доступно обновление</span>
+    <button class="btn btn-primary btn-mini" id="update-banner-install">Обновить</button>
+    <button class="btn btn-mini" id="update-banner-later">Позже</button>
   </div>
 
   <!-- Предложение проверить скачанный файл на VirusTotal -->

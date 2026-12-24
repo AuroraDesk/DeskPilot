@@ -11,4 +11,5 @@ pub mod passwords;
 pub mod process;
 pub mod security;
 pub mod tray;
+pub mod updater;
 pub mod watcher;
