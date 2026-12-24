@@ -1,0 +1,73 @@
+{
+  "products": [
+    {
+      "id": "deskpilot-pro",
+      "name": "DeskPilot Pro",
+      "tagline": "Локальный помощник рабочего стола для Windows",
+      "description": "Поиск файлов и приложений, буфер обмена с историей, правила порядка в файлах, OCR скриншотов, менеджер паролей, умная сортировка рабочего стола и кастомизация интерфейса. Полностью локально, без телеметрии и облака.",
+      "price_rub": 990,
+      "currency": "RUB",
+      "license_kind": "deskpilot",
+      "plan": "pro",
+      "days": 0,
+      "key_prefix": "DP",
+      "download_url": "/downloads/DeskPilot-2.0.0-windows-x64.zip",
+      "eula_url": "/legal/eula",
+      "instructions": "1. Скачайте архив и распакуйте его в удобную папку. 2. Запустите deskpilot.exe. 3. Откройте «Настройки → Лицензия», вставьте ключ и нажмите «Активировать». Ключ проверяется офлайн.",
+      "features": [
+        "Палитра поиска и запуск приложений",
+        "История буфера обмена",
+        "Правила и журнал с откатом",
+        "OCR скриншотов и менеджер паролей",
+        "Автообновления без переустановки"
+      ],
+      "badge": "Хит",
+      "active": true
+    },
+    {
+      "id": "deskpilot-pro-family",
+      "name": "DeskPilot Pro Family",
+      "tagline": "Pro-лицензия для семьи — до 3 компьютеров",
+      "description": "Та же полная Pro-версия DeskPilot для трёх домашних компьютеров. Один ключ, бессрочное использование, все обновления 2.x включены.",
+      "price_rub": 1790,
+      "currency": "RUB",
+      "license_kind": "deskpilot",
+      "plan": "pro-family",
+      "days": 0,
+      "key_prefix": "DP",
+      "download_url": "/downloads/DeskPilot-2.0.0-windows-x64.zip",
+      "eula_url": "/legal/eula",
+      "instructions": "1. Скачайте архив и распакуйте его в удобную папку. 2. Запустите deskpilot.exe. 3. Откройте «Настройки → Лицензия», вставьте ключ и нажмите «Активировать». Ключ проверяется офлайн.",
+      "features": [
+        "Все возможности DeskPilot Pro",
+        "Лицензия на 3 компьютера",
+        "Бессрочный ключ",
+        "Обновления 2.x включены"
+      ],
+      "badge": "Для семьи",
+      "active": true
+    },
+    {
+      "id": "deskpilot-pro-year",
+      "name": "DeskPilot Pro на 1 год",
+      "tagline": "Годовая Pro-подписка для одного ПК",
+      "description": "Полный набор Pro-функций DeskPilot на 12 месяцев. По окончании срока ключ можно продлить новым ключом без переустановки приложения.",
+      "price_rub": 590,
+      "currency": "RUB",
+      "license_kind": "deskpilot",
+      "plan": "pro-year",
+      "days": 365,
+      "key_prefix": "DP",
+      "download_url": "/downloads/DeskPilot-2.0.0-windows-x64.zip",
+      "eula_url": "/legal/eula",
+      "instructions": "1. Скачайте архив и распакуйте его в удобную папку. 2. Запустите deskpilot.exe. 3. Откройте «Настройки → Лицензия», вставьте ключ и нажмите «Активировать». Ключ действует 365 дней с момента покупки и проверяется офлайн.",
+      "features": [
+        "Все возможности DeskPilot Pro",
+        "Срок действия 365 дней",
+        "Обновления включены на срок подписки"
+      ],
+      "badge": "Выгодный старт",
+      "active": true
+    }
+  ]
+}

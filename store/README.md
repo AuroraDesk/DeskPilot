@@ -1,0 +1,140 @@
+# Aurora Desk Store
+
+Мультитоварный магазин цифровых лицензий для приложений Aurora Desk: витрина, приём оплаты, автоматическая выдача Ed25519-ключей, письмо покупателю и Telegram-бот в одном Rust-сервисе.
+
+## Что входит
+
+- **Витрина** `store/web/` — каталог всех товаров из `store/products.json`, карточки, модальное окно покупки, страница успешной оплаты с ключом и инструкцией.
+- **Backend** `store/src/` — Rust + SQLite (`rusqlite`), один бинарник `aurora-store`:
+  - `POST /api/orders` — создаёт заказ и платёж;
+  - `GET /api/orders/{id}` — статус заказа, ключ и ссылки после оплаты;
+  - webhook-и: `/api/payments/webhook/yookassa`, `/api/payments/webhook/generic` (HMAC-SHA256), `/api/payments/webhook/mock` (только для локального теста);
+  - `GET /api/products` — активный каталог;
+  - `GET /api/admin/orders` — список заказов (заголовок `X-Admin-Token` или `?token=`);
+  - `/downloads/*` — раздача сборок приложений с этого же сервера;
+  - `/legal/eula` — текст EULA;
+  - `/healthz` — проверка живости.
+- **Лицензии** — сервер подписывает ключи приватным ключом Ed25519 из переменной окружения `LICENSE_PRIVATE_KEY_B64`:
+  - товар с `license_kind: "deskpilot"` получает ключ формата `DP1.<payload>.<signature>` — полностью совместимый с DeskPilot (проверка офлайн, как раньше);
+  - товар с `license_kind: "generic"` получает `<KEY_PREFIX>1.<payload>.<signature>` — формат для будущих приложений Aurora Desk.
+- **Письма** — `EMAIL_PROVIDER=resend` (Resend API) или `log` (сохраняет `.eml` в `data/outbox` для локального теста).
+- **Telegram-бот** — long polling или webhook, регистрируется автоматически при старте:
+  - `/start` / `/products` — каталог всех товаров;
+  - карточка товара, кнопка «Купить»;
+  - запрос email → создание заказа → ссылка на оплату;
+  - после оплаты webhook присылает ключ, ссылки и инструкцию в чат;
+  - `/order <номер>` — статус заказа/ключ, `/cancel` — отмена ввода.
+- **Мультитоварность** — витрина и бот читают `products.json`; чтобы добавить новое приложение, добавьте объект в массив `products`.
+
+## Локальный запуск
+
+Из корня репозитория (PowerShell):
+
+```powershell
+$env:LICENSE_PRIVATE_KEY_B64 = (Get-Content .secrets\license_key.txt -Raw).Trim()
+$env:PAYMENT_PROVIDER = "mock"
+$env:EMAIL_PROVIDER = "log"
+$env:PUBLIC_BASE_URL = "http://localhost:8080"
+$env:ADMIN_TOKEN = "dev-admin-token"
+Copy-Item dist\DeskPilot-2.0.0-windows-x64.zip store\downloads\DeskPilot-2.0.0-windows-x64.zip -Force
+cargo run --manifest-path store\Cargo.toml
+```
+
+Откройте `http://localhost:8080`, выберите товар, введите email, нажмите «Купить» → откроется тестовая страница оплаты → «Оплатить (тест)». После этого откроется страница заказа с ключом; письмо появится в `store/data/outbox/*.eml`. Скопируйте ключ в DeskPilot («Настройки → Лицензия»).
+
+Проверка API:
+
+```powershell
+Invoke-RestMethod http://localhost:8080/api/products
+$order = Invoke-RestMethod -Method Post -Uri http://localhost:8080/api/orders -ContentType 'application/json' -Body '{"product_id":"deskpilot-pro","email":"buyer@example.ru","name":"Иван"}'
+Invoke-RestMethod -Method Post -Uri http://localhost:8080/api/payments/webhook/mock -ContentType 'application/json' -Body (@{order_id=$order.order_id} | ConvertTo-Json)
+Invoke-RestMethod http://localhost:8080/api/orders/$($order.order_id)
+```
+
+## Переменные окружения
+
+См. `.env.example`. Ключевые:
+
+| Переменная | Назначение |
+|---|---|
+| `PUBLIC_BASE_URL` | Публичный HTTPS-адрес магазина (для ссылок в письмах/чеках и возврата после оплаты) |
+| `PAYMENT_PROVIDER` | `mock` (локально), `yookassa`, `generic` |
+| `YOOKASSA_SHOP_ID`, `YOOKASSA_SECRET_KEY` | Реквизиты магазина ЮKassa |
+| `GENERIC_WEBHOOK_SECRET` | Секрет HMAC для `/api/payments/webhook/generic` |
+| `EMAIL_PROVIDER`, `RESEND_API_KEY`, `EMAIL_FROM` | Отправка писем |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_MODE`, `TELEGRAM_WEBHOOK_URL`, `TELEGRAM_WEBHOOK_SECRET` | Telegram-бот |
+| `LICENSE_PRIVATE_KEY_B64` | Приватный ключ Ed25519 (32 байта base64), **только в секретах хостинга** |
+| `ADMIN_TOKEN` | Доступ к `/api/admin/orders` |
+| `STORE_DATA_DIR`, `STORE_DOWNLOADS_DIR` | Папка БД/outbox и папка сборок |
+
+Приватный ключ не коммитьте и не кладите в сборку. Для локального теста он читается из `.secrets/license_key.txt`, который уже в `.gitignore`.
+
+## Платежи
+
+### ЮKassa (рекомендуется для РФ)
+
+1. Зарегистрируйте магазин в ЮKassa и получите `shop_id` и секретный ключ.
+2. В настройках магазина укажите HTTP-уведомления на `https://<ваш-домен>/api/payments/webhook/yookassa` (события `payment.succeeded`, `payment.canceled`).
+3. Установите `PAYMENT_PROVIDER=yookassa`, `YOOKASSA_SHOP_ID`, `YOOKASSA_SECRET_KEY`.
+4. Сервер создаёт платёж через `/v3/payments` и возвращает `confirmation_url`; при webhook он **перечитывает платёж через API** и сверяет статус, `metadata.order_id` и сумму, поэтому подделка webhook невозможна.
+
+### Generic webhook
+
+Для другого платёжного сервиса: `PAYMENT_PROVIDER=generic`, задайте `GENERIC_WEBHOOK_SECRET` и отправляйте на `/api/payments/webhook/generic` JSON:
+
+```json
+{"order_id":"...","payment_id":"...","status":"paid","amount_kopecks":99000}
+```
+
+с заголовком `X-Signature: sha256=<hex HMAC-SHA256(raw_body, secret)>`.
+
+## Telegram-бот
+
+1. Создайте бота у [@BotFather](https://t.me/BotFather), получите токен и задайте `TELEGRAM_BOT_TOKEN`.
+2. Для локального запуска: `TELEGRAM_MODE=polling` — бот сам забирает обновления, публичный HTTPS для него не нужен.
+3. На хостинге: `TELEGRAM_MODE=webhook`, `TELEGRAM_WEBHOOK_URL=https://<ваш-домен>/api/telegram/webhook`, `TELEGRAM_WEBHOOK_SECRET=<случайная строка>`. При старте сервер вызовет `setWebhook`.
+4. Бот использует тот же каталог и ту же БД, что и сайт. Если заказ создан в боте, после оплаты ключ автоматически приходит в чат.
+
+## Бесплатный хостинг
+
+В репозитории есть `render.yaml` и `store/Dockerfile` для [Render](https://render.com) (бесплатный тариф: 750 часов/мес, засыпает после 15 минут простоя, просыпается по HTTP-запросу; есть бесплатный PostgreSQL/Key Value, но **локальный SQLite на бесплатном тарифе без постоянного диска теряет данные при перезапуске/редеплое**).
+
+Важно:
+- Для реальных продаж подключите постоянный диск Render (платно) либо разместите сервис на VPS/хостинге с volume; иначе заказы в SQLite могут пропасть после рестарта. Для теста бесплатного тарифа достаточно.
+- Деплой на Render требует вашего аккаунта: зайдите в Render → **New → Blueprint** → выберите репозиторий `AuroraDesk/DeskPilot` → Render прочитает `render.yaml` → заполните секретные переменные (`LICENSE_PRIVATE_KEY_B64`, `TELEGRAM_BOT_TOKEN`, `PUBLIC_BASE_URL` после получения домена, данные ЮKassa/Resend).
+- После деплоя укажите `PUBLIC_BASE_URL=https://<выданный-домен>` и перезапустите сервис.
+- Если Render недоступен из РФ, тот же Docker-образ (`store/Dockerfile`) разворачивается на любом VPS/хостинге с Docker: достаточно пробросить порт 8080 и задать переменные окружения.
+
+## Как добавить ещё одно приложение
+
+Добавьте в `store/products.json` новый объект:
+
+```json
+{
+  "id": "my-app-pro",
+  "name": "My App Pro",
+  "tagline": "Короткое описание",
+  "description": "Подробное описание",
+  "price_rub": 1490,
+  "currency": "RUB",
+  "license_kind": "generic",
+  "plan": "pro",
+  "days": 0,
+  "key_prefix": "MYAPP",
+  "download_url": "/downloads/MyApp-1.0.0.zip",
+  "eula_url": "/legal/eula",
+  "instructions": "Инструкция по активации",
+  "features": ["Функция 1", "Функция 2"],
+  "badge": "",
+  "active": true
+}
+```
+
+Для DeskPilot-совместимых приложений используйте `"license_kind": "deskpilot"` — ключ `DP1...` подойдёт любому приложению с тем же публичным ключом. Для остальных — `"license_kind": "generic"`, ключ будет `<KEY_PREFIX>1.<payload>.<sig>` (payload — JSON с `product_id`, `product_name`, `name`, `email`, `plan`, `exp`, `issued`, подпись Ed25519).
+
+## Безопасность
+
+- Не публикуйте `.env`, `.secrets/`, `LICENSE_PRIVATE_KEY_B64`, токены ботов и платёжных сервисов.
+- В продакшене используйте только HTTPS (`PUBLIC_BASE_URL` с `https://`).
+- После настройки Telegram webhook удалите `TELEGRAM_BOT_TOKEN` из публичных обсуждений/логов; при утечке перевыпустите токен через BotFather.
+- SQLite-файл `store/data/store.db` содержит email покупателей и выданные ключи — ограничьте к нему доступ.

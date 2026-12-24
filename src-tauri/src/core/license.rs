@@ -1,4 +1,4 @@
-//! Лицензирование DeskPilot: 14-дневный пробный период и офлайн-ключи Ed25519.
+//! Лицензирование DeskPilot: 7-дневный пробный период и офлайн-ключи Ed25519.
 //!
 //! Ключ выглядит так: `DP1.<payload_base64url>.<signature_base64url>`,
 //! где payload — JSON `LicensePayload`, подписанный приватным ключом продавца
@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Длительность пробного периода, дней.
-pub const TRIAL_DAYS: i64 = 14;
+pub const TRIAL_DAYS: i64 = 7;
 const KEY_PREFIX: &str = "DP1";
 
 /// Публичный ключ Ed25519 продавца (32 байта, base64). Приватный ключ — `.secrets/license_key.txt`.

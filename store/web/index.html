@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Aurora Desk — приложения для продуктивной работы</title>
+  <meta name="description" content="Aurora Desk — магазин локальных приложений для Windows. DeskPilot Pro, лицензии, моментальная доставка ключа." />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/"><span class="logo-mark">AD</span><span class="logo-text">Aurora Desk</span></a>
+    <nav class="nav">
+      <a href="#products">Приложения</a>
+      <a href="#how">Как это работает</a>
+      <a href="/legal/eula">EULA</a>
+      <a class="tg-link" href="https://t.me/" target="_blank" rel="noopener" id="tg-link">Telegram-бот</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="hero-glow"></div>
+      <div class="eyebrow">Aurora Desk Store</div>
+      <h1>Приложения, которые делают компьютер удобнее</h1>
+      <p class="hero-text">Локальные инструменты для Windows от команды Aurora Desk. Оплата онлайн, лицензионный ключ приходит на email и в Telegram сразу после оплаты.</p>
+      <div class="hero-actions">
+        <a class="btn primary" href="#products">Выбрать приложение</a>
+        <a class="btn ghost" href="#how">Как проходит покупка</a>
+      </div>
+      <div class="trust-row">
+        <span>Оплата через защищённый сервис</span>
+        <span>Моментальная выдача ключа</span>
+        <span>Проверка лицензии офлайн</span>
+      </div>
+    </section>
+
+    <section id="products" class="section">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">Каталог</div>
+          <h2>Наши приложения и лицензии</h2>
+        </div>
+        <div class="catalog-note">Все товары Aurora Desk в одном месте — список пополняется.</div>
+      </div>
+      <div id="products-grid" class="products-grid">
+        <div class="loading">Загружаем каталог…</div>
+      </div>
+      <p id="catalog-error" class="error" hidden></p>
+    </section>
+
+    <section id="how" class="section how">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">Как это работает</div>
+          <h2>От оплаты до ключа — автоматически</h2>
+        </div>
+      </div>
+      <div class="steps">
+        <div class="step"><b>01</b><h3>Выбираете приложение</h3><p>Нажимаете «Купить» и указываете email для чека и доставки ключа.</p></div>
+        <div class="step"><b>02</b><h3>Оплачиваете</h3><p>Платёжный сервис принимает оплату и отправляет webhook на наш сервер.</p></div>
+        <div class="step"><b>03</b><h3>Получаете ключ</h3><p>Сервер подписывает Ed25519-лицензию и сразу отправляет ключ, ссылку и EULA на email и в Telegram.</p></div>
+        <div class="step"><b>04</b><h3>Активируете офлайн</h3><p>Вставляете ключ в «Настройки → Лицензия» приложения. Интернет для проверки не нужен.</p></div>
+      </div>
+    </section>
+
+    <section class="section faq">
+      <div class="section-head"><div><div class="eyebrow">Вопросы</div><h2>Коротко о важном</h2></div></div>
+      <div class="faq-grid">
+        <div class="faq-item"><h3>Ключ придёт сразу?</h3><p>Да, как только платёжный сервис подтвердит оплату, ключ появится на странице заказа и придёт на email (и в Telegram, если покупали через бота).</p></div>
+        <div class="faq-item"><h3>Нужен ли интернет для работы?</h3><p>Нет. Лицензия проверяется офлайн встроенным публичным ключом. Интернет нужен только для покупки и обновлений.</p></div>
+        <div class="faq-item"><h3>Можно продавать другие приложения?</h3><p>Да. Каталог хранится в <code>products.json</code> и поддерживает несколько товаров: витрина и Telegram-бот показывают их все.</p></div>
+        <div class="faq-item"><h3>Что с данными?</h3><p>Приложение DeskPilot работает локально. Для доставки заказа магазин хранит email и номер заказа.</p></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div>© 2026 Aurora Desk. Все права защищены.</div>
+    <div class="footer-links"><a href="/legal/eula">Лицензионное соглашение</a><a href="#products">Приложения</a></div>
+  </footer>
+
+  <div class="modal-backdrop" id="buy-modal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <button class="modal-close" id="modal-close" aria-label="Закрыть">×</button>
+      <div class="eyebrow">Покупка</div>
+      <h2 id="modal-title">Оформление заказа</h2>
+      <div class="modal-product">
+        <div><div class="modal-name" id="modal-product-name"></div><div class="muted" id="modal-product-tagline"></div></div>
+        <div class="modal-price" id="modal-product-price"></div>
+      </div>
+      <form id="order-form">
+        <input type="hidden" id="order-product-id" />
+        <label class="field"><span>Email для чека и ключа</span><input type="email" id="order-email" required placeholder="you@example.ru" autocomplete="email" /></label>
+        <label class="field"><span>Имя (необязательно)</span><input type="text" id="order-name" placeholder="Как к вам обращаться" autocomplete="name" /></label>
+        <button class="btn primary full" type="submit" id="order-submit">Перейти к оплате</button>
+        <p class="caption">Нажимая кнопку, вы соглашаетесь с <a href="/legal/eula" target="_blank" rel="noopener">лицензионным соглашением</a>. Ключ будет выдан автоматически после оплаты.</p>
+        <p class="error" id="order-error" hidden></p>
+      </form>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

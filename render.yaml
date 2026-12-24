@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: aurora-desk-store
+    runtime: docker
+    plan: free
+    dockerfilePath: ./store/Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    envVars:
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: STORE_BIND
+        value: 0.0.0.0:8080
+      - key: PAYMENT_PROVIDER
+        value: mock
+      - key: EMAIL_PROVIDER
+        value: log
+      - key: EMAIL_FROM
+        value: Aurora Desk <onboarding@resend.dev>
+      - key: LICENSE_PRIVATE_KEY_B64
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_MODE
+        value: webhook
+      - key: TELEGRAM_WEBHOOK_URL
+        sync: false
+      - key: TELEGRAM_WEBHOOK_SECRET
+        sync: false
+      - key: ADMIN_TOKEN
+        sync: false

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Заказ — Aurora Desk</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body class="checkout-body">
+  <main class="checkout-card success-card">
+    <div class="eyebrow">Aurora Desk Store</div>
+    <h1 id="title">Проверяем оплату…</h1>
+    <p class="muted" id="subtitle">Не закрывайте страницу — ключ появится здесь сразу после подтверждения платежа.</p>
+    <div id="status-wrap"><span class="status-pill" id="status-pill">Ожидание оплаты</span></div>
+    <div id="paid-block" hidden>
+      <div class="order-meta" id="order-meta"></div>
+      <div class="eyebrow" style="margin-top:16px">Лицензионный ключ</div>
+      <div class="key-box" id="key-box"></div>
+      <div class="actions">
+        <button class="btn primary" id="copy-key">Скопировать ключ <span class="copy-hint" id="copy-hint"></span></button>
+        <a class="btn" id="download-link" href="#" target="_blank" rel="noopener">Скачать приложение</a>
+        <a class="btn ghost" id="eula-link" href="/legal/eula" target="_blank" rel="noopener">EULA</a>
+      </div>
+      <div class="eyebrow" style="margin-top:20px">Инструкция по активации</div>
+      <div class="instructions" id="instructions"></div>
+      <p class="caption">Копия письма с ключом отправлена на email. Ключ проверяется офлайн в «Настройки → Лицензия».</p>
+    </div>
+    <p class="error" id="error" hidden></p>
+    <p class="caption" id="order-id-line"></p>
+    <a class="btn ghost" href="/" style="margin-top:16px">← Вернуться в магазин</a>
+  </main>
+  <script src="/success.js"></script>
+</body>
+</html>
