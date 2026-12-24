@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 
-/// Адрес JSON-манифеста обновлений по умолчанию (GitHub Releases).
+/// Адрес GitHub API последнего релиза по умолчанию (работает и с приватным репозиторием при наличии токена).
 pub const DEFAULT_UPDATE_FEED_URL: &str =
+    "https://api.github.com/repos/AuroraDesk/DeskPilot/releases/latest";
+/// Старый адрес по умолчанию — мигрируем на GitHub API.
+const LEGACY_UPDATE_FEED_URL: &str =
     "https://github.com/AuroraDesk/DeskPilot/releases/latest/download/latest.json";
 
 /// Цветовая схема окон.
@@ -101,8 +104,10 @@ pub struct AppSettings {
     pub vt_prompt_downloads: bool,
 
     // --- Автообновление ---
-    /// URL JSON-манифеста обновлений (latest.json на GitHub Releases или своём сервере).
+    /// URL JSON-манифеста обновлений или GitHub API последнего релиза.
     pub update_feed_url: String,
+    /// Токен GitHub для чтения приватного репозитория (хранится локально, необязательно).
+    pub update_token: String,
     /// Автоматически проверять обновления при запуске и периодически.
     pub update_auto_check: bool,
 }
@@ -164,6 +169,7 @@ impl Default for AppSettings {
             vt_api_key: String::new(),
             vt_prompt_downloads: true,
             update_feed_url: DEFAULT_UPDATE_FEED_URL.into(),
+            update_token: String::new(),
             update_auto_check: true,
         }
     }
@@ -238,6 +244,10 @@ impl AppSettings {
         self.hotkey_win_v = self.hotkey_win_v.trim().to_string();
         self.vt_api_key = self.vt_api_key.trim().to_string();
         self.update_feed_url = self.update_feed_url.trim().chars().take(500).collect();
+        if self.update_feed_url == LEGACY_UPDATE_FEED_URL {
+            self.update_feed_url = DEFAULT_UPDATE_FEED_URL.into();
+        }
+        self.update_token = self.update_token.trim().chars().take(500).collect();
         self
     }
 }

@@ -1,6 +1,7 @@
 //! Автообновление приложения.
 //!
-//! Проверяет JSON-манифест (`latest.json`) по HTTPS, сравнивает версию,
+//! Проверяет JSON-манифест (`latest.json`) или GitHub API последнего релиза
+//! (в том числе приватного репозитория — с токеном доступа), сравнивает версию,
 //! скачивает новый `deskpilot.exe`, проверяет SHA-256 и заменяет текущий
 //! исполняемый файл через PowerShell-скрипт после выхода приложения.
 //! Переустановка не требуется; приложение автоматически перезапускается.
@@ -82,47 +83,78 @@ fn valid_feed_url(url: &str) -> bool {
         || u.starts_with("http://localhost")
 }
 
+fn github_hint(url: &str, token: &str) -> &'static str {
+    if token.trim().is_empty()
+        && (url.contains("github.com") || url.contains("githubusercontent.com"))
+    {
+        " (для приватного репозитория укажите токен GitHub в настройках обновлений)"
+    } else {
+        ""
+    }
+}
+
+fn fetch_bytes(
+    url: &str,
+    token: &str,
+    accept: Option<&str>,
+    max_time: &str,
+) -> Result<Vec<u8>, String> {
+    let mut cmd = std::process::Command::new(curl_bin());
+    cmd.args([
+        "-fsSL",
+        "--max-time",
+        max_time,
+        "--connect-timeout",
+        "10",
+        "-A",
+        "DeskPilot-Updater",
+    ]);
+    let tok = token.trim();
+    if !tok.is_empty() {
+        cmd.arg("-H").arg(format!("Authorization: Bearer {tok}"));
+    }
+    if let Some(acc) = accept {
+        cmd.arg("-H").arg(format!("Accept: {acc}"));
+    }
+    cmd.arg(url);
+    let out = cmd
+        .output()
+        .map_err(|e| format!("Не удалось запустить curl: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let raw = err.lines().last().unwrap_or("").trim();
+        let msg = if raw.is_empty() {
+            "Не удалось загрузить данные обновления".to_string()
+        } else if raw.contains("401") || raw.contains("403") {
+            format!("Доступ запрещён ({raw}). Проверьте токен GitHub и права на чтение репозитория")
+        } else if raw.contains("404") {
+            format!("Ресурс не найден ({raw}){}", github_hint(url, token))
+        } else {
+            format!("Ошибка загрузки обновления: {raw}{}", github_hint(url, token))
+        };
+        return Err(msg);
+    }
+    Ok(out.stdout)
+}
+
+fn fetch_json(url: &str, token: &str, accept: Option<&str>) -> Result<Value, String> {
+    let body = fetch_bytes(url, token, accept, "25")?;
+    serde_json::from_slice::<Value>(&body)
+        .map_err(|e| format!("Некорректный JSON манифеста обновлений: {e}"))
+}
+
 struct UpdateInfo {
     latest: String,
     notes: String,
     pub_date: String,
     url: String,
     sha256: String,
+    /// URL — это API-ассет GitHub (нужен Accept: application/octet-stream).
+    api_asset: bool,
 }
 
-fn fetch_manifest(url: &str) -> Result<Value, String> {
-    let out = std::process::Command::new(curl_bin())
-        .args([
-            "-fsSL",
-            "--max-time",
-            "25",
-            "--connect-timeout",
-            "10",
-            "-A",
-            "DeskPilot-Updater",
-        ])
-        .arg(url)
-        .output()
-        .map_err(|e| format!("Не удалось запустить curl: {e}"))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let msg = err.lines().last().unwrap_or("").trim();
-        return Err(if msg.is_empty() {
-            "Не удалось загрузить манифест обновлений".to_string()
-        } else {
-            format!("Не удалось загрузить манифест обновлений: {msg}")
-        });
-    }
-    serde_json::from_slice::<Value>(&out.stdout)
-        .map_err(|e| format!("Некорректный JSON манифеста обновлений: {e}"))
-}
-
-fn check_update_for(url: &str) -> Result<(UpdateInfo, bool), String> {
-    if !valid_feed_url(url) {
-        return Err("Адрес обновлений должен начинаться с https:// (или http://localhost для теста)".into());
-    }
-    let v = fetch_manifest(url)?;
-    let latest = v
+fn parse_manifest(manifest: &Value) -> Result<(UpdateInfo, bool), String> {
+    let latest = manifest
         .get("version")
         .and_then(|x| x.as_str())
         .unwrap_or("")
@@ -133,13 +165,13 @@ fn check_update_for(url: &str) -> Result<(UpdateInfo, bool), String> {
         return Err("В манифесте обновлений не указана версия (version)".into());
     }
     let available = is_newer(&latest, CURRENT_VERSION)?;
-    let url_asset = v
+    let url_asset = manifest
         .get("url")
         .and_then(|x| x.as_str())
         .unwrap_or("")
         .trim()
         .to_string();
-    let sha256 = v
+    let sha256 = manifest
         .get("sha256")
         .and_then(|x| x.as_str())
         .unwrap_or("")
@@ -156,21 +188,69 @@ fn check_update_for(url: &str) -> Result<(UpdateInfo, bool), String> {
     Ok((
         UpdateInfo {
             latest,
-            notes: v
+            notes: manifest
                 .get("notes")
                 .and_then(|x| x.as_str())
                 .unwrap_or("")
                 .to_string(),
-            pub_date: v
+            pub_date: manifest
                 .get("pub_date")
                 .and_then(|x| x.as_str())
                 .unwrap_or("")
                 .to_string(),
             url: url_asset,
             sha256,
+            api_asset: false,
         },
         available,
     ))
+}
+
+/// Поддерживает два формата ответа:
+/// 1) напрямую `latest.json` (`version`, `notes`, `url`, `sha256`);
+/// 2) GitHub API `GET /repos/{owner}/{repo}/releases/latest` — тогда `latest.json`
+///    берётся из ассетов релиза, а `deskpilot.exe` скачивается через API-ассет.
+fn check_update_for(url: &str, token: &str) -> Result<(UpdateInfo, bool), String> {
+    if !valid_feed_url(url) {
+        return Err("Адрес обновлений должен начинаться с https:// (или http://localhost для теста)".into());
+    }
+    let root = fetch_json(url, token, Some("application/vnd.github+json"))?;
+    let is_github_release = root.get("tag_name").is_some() && root.get("assets").is_some();
+    if !is_github_release {
+        return parse_manifest(&root);
+    }
+
+    let assets = root
+        .get("assets")
+        .and_then(|a| a.as_array())
+        .ok_or_else(|| "В ответе GitHub нет списка ассетов релиза".to_string())?;
+    let manifest_asset = assets
+        .iter()
+        .find(|a| a.get("name").and_then(|n| n.as_str()) == Some("latest.json"))
+        .ok_or_else(|| "В последнем релизе GitHub нет ассета latest.json — добавьте его в релиз".to_string())?;
+    let manifest_api_url = manifest_asset
+        .get("url")
+        .and_then(|u| u.as_str())
+        .ok_or_else(|| "У ассета latest.json нет URL в GitHub API".to_string())?;
+    let manifest = fetch_json(manifest_api_url, token, Some("application/octet-stream"))?;
+    let (mut info, available) = parse_manifest(&manifest)?;
+    if !available {
+        return Ok((info, false));
+    }
+
+    // В приватном репозитории надёжнее скачивать exe через API-ассет,
+    // а не по публичной ссылке releases/download (она требует авторизации).
+    let exe_asset = assets
+        .iter()
+        .find(|a| a.get("name").and_then(|n| n.as_str()) == Some("deskpilot.exe"))
+        .ok_or_else(|| "В релизе GitHub нет ассета deskpilot.exe".to_string())?;
+    let exe_api_url = exe_asset
+        .get("url")
+        .and_then(|u| u.as_str())
+        .ok_or_else(|| "У ассета deskpilot.exe нет URL в GitHub API".to_string())?;
+    info.url = exe_api_url.to_string();
+    info.api_asset = true;
+    Ok((info, true))
 }
 
 fn resolve_feed_url(state: &State<'_, Arc<AppState>>, override_url: Option<String>) -> String {
@@ -186,18 +266,33 @@ fn resolve_feed_url(state: &State<'_, Arc<AppState>>, override_url: Option<Strin
     }
 }
 
+fn resolve_token(state: &State<'_, Arc<AppState>>, override_token: Option<String>) -> String {
+    match override_token {
+        Some(t) => t.trim().to_string(),
+        None => state
+            .settings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .update_token
+            .trim()
+            .to_string(),
+    }
+}
+
 /// Проверка обновлений. Возвращает `available`, версии, заметки и параметры файла.
 #[tauri::command]
 pub async fn cmd_updater_check(
     state: State<'_, Arc<AppState>>,
     url: Option<String>,
+    token: Option<String>,
 ) -> Result<Value, String> {
     let feed = resolve_feed_url(&state, url);
     if feed.is_empty() {
         return Err("Не задан адрес манифеста обновлений".into());
     }
+    let tok = resolve_token(&state, token);
     let feed_for_result = feed.clone();
-    let res = tauri::async_runtime::spawn_blocking(move || check_update_for(&feed))
+    let res = tauri::async_runtime::spawn_blocking(move || check_update_for(&feed, &tok))
         .await
         .map_err(|e| format!("Ошибка проверки обновлений: {e}"))??;
     let (info, available) = res;
@@ -281,12 +376,63 @@ fn spawn_updater_script(
     Err("Автообновление пока поддерживается только в Windows".into())
 }
 
-fn do_install(app: &AppHandle, data_dir: &str, feed_url: &str) -> Result<Value, String> {
+fn download_to_file(
+    url: &str,
+    dest: &Path,
+    token: &str,
+    api_asset: bool,
+) -> Result<(), String> {
+    let mut cmd = std::process::Command::new(curl_bin());
+    cmd.args([
+        "-fsSL",
+        "--max-time",
+        "600",
+        "--connect-timeout",
+        "15",
+        "--retry",
+        "2",
+        "-A",
+        "DeskPilot-Updater",
+    ]);
+    let tok = token.trim();
+    if !tok.is_empty() {
+        cmd.arg("-H").arg(format!("Authorization: Bearer {tok}"));
+    }
+    if api_asset {
+        cmd.arg("-H").arg("Accept: application/octet-stream");
+    }
+    cmd.arg("-o").arg(dest).arg(url);
+    let out = cmd
+        .output()
+        .map_err(|e| format!("Не удалось запустить curl: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let raw = err.lines().last().unwrap_or("").trim();
+        let msg = if raw.is_empty() {
+            "Не удалось скачать файл обновления".to_string()
+        } else if raw.contains("401") || raw.contains("403") {
+            format!("Доступ запрещён ({raw}). Проверьте токен GitHub и права на чтение репозитория")
+        } else if raw.contains("404") {
+            format!("Файл обновления не найден ({raw}){}", github_hint(url, token))
+        } else {
+            format!("Не удалось скачать файл обновления: {raw}")
+        };
+        return Err(msg);
+    }
+    Ok(())
+}
+
+fn do_install(
+    app: &AppHandle,
+    data_dir: &str,
+    feed_url: &str,
+    token: &str,
+) -> Result<Value, String> {
     if APPLYING.swap(true, Ordering::SeqCst) {
         return Err("Обновление уже устанавливается".into());
     }
     let result = (|| -> Result<Value, String> {
-        let (info, available) = check_update_for(feed_url)?;
+        let (info, available) = check_update_for(feed_url, token)?;
         if !available {
             return Err(format!(
                 "Установлена актуальная версия v{CURRENT_VERSION} — обновление не требуется"
@@ -307,32 +453,9 @@ fn do_install(app: &AppHandle, data_dir: &str, feed_url: &str) -> Result<Value, 
         ));
         let _ = std::fs::remove_file(&tmp);
 
-        let out = std::process::Command::new(curl_bin())
-            .args([
-                "-fsSL",
-                "--max-time",
-                "600",
-                "--connect-timeout",
-                "15",
-                "--retry",
-                "2",
-                "-A",
-                "DeskPilot-Updater",
-                "-o",
-            ])
-            .arg(&tmp)
-            .arg(&info.url)
-            .output()
-            .map_err(|e| format!("Не удалось запустить curl: {e}"))?;
-        if !out.status.success() {
+        if let Err(e) = download_to_file(&info.url, &tmp, token, info.api_asset) {
             let _ = std::fs::remove_file(&tmp);
-            let err = String::from_utf8_lossy(&out.stderr);
-            let msg = err.lines().last().unwrap_or("").trim();
-            return Err(if msg.is_empty() {
-                "Не удалось скачать файл обновления".into()
-            } else {
-                format!("Не удалось скачать файл обновления: {msg}")
-            });
+            return Err(e);
         }
 
         let actual = sha256_file(&tmp)?;
@@ -401,14 +524,16 @@ pub async fn cmd_updater_install(
     app: AppHandle,
     state: State<'_, Arc<AppState>>,
     url: Option<String>,
+    token: Option<String>,
 ) -> Result<Value, String> {
     let data_dir = state.paths.data_directory.clone();
     let feed = resolve_feed_url(&state, url);
     if feed.is_empty() {
         return Err("Не задан адрес манифеста обновлений".into());
     }
+    let tok = resolve_token(&state, token);
     let app_for_task = app.clone();
-    tauri::async_runtime::spawn_blocking(move || do_install(&app_for_task, &data_dir, &feed))
+    tauri::async_runtime::spawn_blocking(move || do_install(&app_for_task, &data_dir, &feed, &tok))
         .await
         .map_err(|e| format!("Ошибка установки обновления: {e}"))?
 }

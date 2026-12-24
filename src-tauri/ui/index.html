@@ -493,15 +493,19 @@
           <p class="caption" id="vt-status"></p>
 
           <h3>Обновления</h3>
-          <p class="caption">Текущая версия: <b id="update-current-version">2.0.0</b>. Приложение проверяет JSON-манифест <code>latest.json</code> по HTTPS и при наличии новой версии предлагает обновить файл без переустановки — после установки приложение перезапустится само.</p>
+          <p class="caption">Текущая версия: <b id="update-current-version">2.0.0</b>. Приложение проверяет JSON-манифест <code>latest.json</code> или GitHub API последнего релиза и предлагает обновить файл без переустановки — после установки приложение перезапустится само. Для приватного репозитория укажите токен GitHub с доступом на чтение.</p>
           <label class="switch-row">
             <span>Проверять обновления автоматически</span>
             <input type="checkbox" id="update-auto-toggle" class="switch" checked />
           </label>
           <div class="row">
-            <input id="update-feed-url" class="text-input" placeholder="https://…/latest.json" autocomplete="off" spellcheck="false" />
-            <button class="btn" id="update-save-feed">Сохранить адрес</button>
+            <input id="update-feed-url" class="text-input" placeholder="https://api.github.com/repos/AuroraDesk/DeskPilot/releases/latest" autocomplete="off" spellcheck="false" />
           </div>
+          <div class="row">
+            <input id="update-token" type="password" class="text-input" placeholder="Токен GitHub (для приватного репозитория, необязательно)" autocomplete="off" />
+            <button class="btn" id="update-save-feed">Сохранить настройки</button>
+          </div>
+          <p class="caption">Токен хранится локально на этом компьютере и используется только для запроса обновлений. Для покупателей не встраивайте личный токен в сборку — используйте собственный HTTPS-прокси.</p>
           <div class="row">
             <button class="btn btn-primary" id="update-check-btn">Проверить обновления</button>
             <button class="btn" id="update-install-btn" hidden>Обновить сейчас</button>

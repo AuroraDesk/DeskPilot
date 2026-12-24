@@ -2331,6 +2331,7 @@ async function initSecurity() {
 async function initUpdater() {
   const feedInput = $("#update-feed-url");
   if (!feedInput) return;
+  const tokenInput = $("#update-token");
   const autoCb = $("#update-auto-toggle");
   const status = $("#update-status");
   const notes = $("#update-notes");
@@ -2346,6 +2347,7 @@ async function initUpdater() {
   const info = await invoke("cmd_get_settings");
   const s0 = (info && info.settings) || {};
   feedInput.value = s0.update_feed_url || "";
+  if (tokenInput) tokenInput.value = s0.update_token || "";
   if (autoCb) autoCb.checked = s0.update_auto_check !== false;
 
   let pending = null;
@@ -2392,7 +2394,8 @@ async function initUpdater() {
     if (manual && checkBtn) checkBtn.disabled = true;
     try {
       const u = feedInput.value.trim();
-      const res = await invoke("cmd_updater_check", { url: u || null });
+      const t = tokenInput ? tokenInput.value.trim() : "";
+      const res = await invoke("cmd_updater_check", { url: u || null, token: t });
       if (res && res.available) {
         pending = res;
         setNotes(res.notes || "");
@@ -2436,7 +2439,10 @@ async function initUpdater() {
       bannerInstall.textContent = "Скачивание…";
     }
     try {
-      const res = await invoke("cmd_updater_install", { url: feedInput.value.trim() || null });
+      const res = await invoke("cmd_updater_install", {
+        url: feedInput.value.trim() || null,
+        token: tokenInput ? tokenInput.value.trim() : "",
+      });
       const msg = res && res.message ? res.message : "Обновление установлено. Перезапуск…";
       if (status) status.textContent = msg;
       if (bannerText) bannerText.textContent = msg;
@@ -2464,8 +2470,10 @@ async function initUpdater() {
   const saveFeed = $("#update-save-feed");
   if (saveFeed) saveFeed.addEventListener("click", () => {
     const u = feedInput.value.trim();
+    const t = tokenInput ? tokenInput.value.trim() : "";
     feedInput.value = u;
-    saveUpdater({ update_feed_url: u }, "Адрес манифеста обновлений сохранён");
+    if (tokenInput) tokenInput.value = t;
+    saveUpdater({ update_feed_url: u, update_token: t }, "Настройки обновлений сохранены");
   });
   if (checkBtn) checkBtn.addEventListener("click", () => doCheck(true));
   if (installBtn) installBtn.addEventListener("click", doInstall);
