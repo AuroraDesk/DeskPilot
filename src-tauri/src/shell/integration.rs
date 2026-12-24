@@ -78,7 +78,67 @@ pub fn install() -> bool {
     // SendTo: ярлык.
     let _ = create_sendto_shortcut(&exe);
 
+    // COM shell-расширение (IExplorerCommand) — если DLL лежит рядом с exe.
+    let _ = install_shell_ext(&exe);
+
     is_installed()
+}
+
+/// CLSID COM-расширения (совпадает с crates/deskpilot-shell-ext).
+const SHELL_EXT_CLSID: &str = "{8F2E7C31-51A4-4B0D-9D3E-2B6A7C1F4E90}";
+const SHELL_EXT_DLL: &str = "deskpilot_shell_ext.dll";
+
+/// Регистрирует COM shell-расширение (IExplorerCommand) и путь к exe для него.
+fn install_shell_ext(exe: &str) -> bool {
+    let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    else {
+        return false;
+    };
+    let dll = dir.join(SHELL_EXT_DLL);
+    if !dll.is_file() {
+        return false;
+    }
+    let dll = dll.to_string_lossy().to_string();
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+
+    // Путь к exe, который читает расширение при Invoke.
+    if let Ok((k, _)) = hkcu.create_subkey(r"Software\DeskPilot") {
+        let _ = k.set_value("ExePath", &exe);
+    }
+
+    // CLSID: InprocServer32.
+    let inproc = format!(r"{CLASSES}\CLSID\{SHELL_EXT_CLSID}\InprocServer32");
+    match hkcu.create_subkey(&inproc) {
+        Ok((k, _)) => {
+            let _ = k.set_value("", &dll);
+            let _ = k.set_value("ThreadingModel", &"Apartment");
+        }
+        Err(_) => return false,
+    }
+
+    // Пункт меню для файлов и папок (IExplorerCommand).
+    for target in ["*", "Directory"] {
+        let path = format!(r"{CLASSES}\{target}\shellex\ContextMenuHandlers\DeskPilot");
+        if let Ok((k, _)) = hkcu.create_subkey(&path) {
+            let _ = k.set_value("", &SHELL_EXT_CLSID);
+        }
+    }
+
+    true
+}
+
+/// Удаляет регистрацию COM shell-расширения.
+fn uninstall_shell_ext() {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let _ = hkcu.delete_subkey_all(format!(r"{CLASSES}\CLSID\{SHELL_EXT_CLSID}"));
+    for target in ["*", "Directory"] {
+        let _ = hkcu.delete_subkey_all(format!(
+            r"{CLASSES}\{target}\shellex\ContextMenuHandlers\DeskPilot"
+        ));
+    }
 }
 
 /// Удаляет все записи интеграции.
@@ -97,6 +157,7 @@ pub fn uninstall() {
     }
 
     remove_sendto_shortcut();
+    uninstall_shell_ext();
 }
 
 /// Ярлык в папке SendTo (через COM ShellLink — реализация упрощённая: .url вместо .lnk).

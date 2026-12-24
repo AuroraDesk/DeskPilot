@@ -1,5 +1,14 @@
 pub mod autostart;
+pub mod cleanup;
+pub mod clipboard;
+pub mod commands;
+pub mod desktop_sort;
 pub mod hotkey;
 pub mod integration;
+pub mod jumplist;
+pub mod panel;
+pub mod passwords;
 pub mod process;
+pub mod security;
 pub mod tray;
+pub mod watcher;

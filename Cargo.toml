@@ -1,10 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["src-tauri"]
+members = ["src-tauri", "crates/deskpilot-wasm-plugins", "crates/deskpilot-shell-ext"]
 
 [profile.release]
 codegen-units = 1
 lto = true
 strip = true
 opt-level = "s"
-panic = "abort"

@@ -8,84 +8,63 @@
 </head>
 <body>
   <div class="app-shell" id="app-shell">
-    <header class="topbar">
+    <!-- Собственная шапка окна (окно без стандартной рамки) -->
+    <header class="titlebar" id="titlebar">
+      <div class="titlebar-drag" id="titlebar-drag"></div>
+      <div class="win-controls">
+        <button class="win-btn" id="win-min" title="Свернуть" aria-label="Свернуть">
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 6h9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+        </button>
+        <button class="win-btn" id="win-max" title="Развернуть" aria-label="Развернуть">
+          <svg class="ico-max" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.8" y="1.8" width="8.4" height="8.4" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+          <svg class="ico-restore" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.4" y="3.4" width="7.2" height="7.2" rx="1" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M3.8 3.2V2.2a1 1 0 0 1 1-1h4.8a1 1 0 0 1 1 1v4.8a1 1 0 0 1-1 1H8.8" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>
+        </button>
+        <button class="win-btn win-close" id="win-close" title="Свернуть в трей" aria-label="Закрыть">
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="ambient-glow" id="ambient-glow" aria-hidden="true"></div>
+
+    <div class="app-body">
+    <!-- Левая навигация в едином стиле -->
+    <aside class="rail" id="rail">
       <div class="brand">
         <div class="brand-mark">DP</div>
         <span class="brand-name">DeskPilot</span>
       </div>
-      <nav class="tabs" id="tabs">
-        <button class="tab active" data-tab="palette">Палитра</button>
-        <button class="tab" data-tab="settings">Настройки</button>
-        <button class="tab" data-tab="rules">Правила</button>
-        <button class="tab" data-tab="journal">Журнал</button>
-        <button class="tab" data-tab="system">Система</button>
-        <button class="tab" data-tab="schedule">Расписание</button>
+
+      <nav class="nav" id="tabs">
+        <button class="nav-item active" data-tab="rules">
+          <span class="nav-ico">≣</span><span>Правила</span>
+        </button>
+        <button class="nav-item" data-tab="journal">
+          <span class="nav-ico">◷</span><span>Журнал</span>
+        </button>
+        <button class="nav-item" data-tab="clipboard">
+          <span class="nav-ico">📋</span><span>Буфер</span>
+        </button>
+        <button class="nav-item" data-tab="schedule">
+          <span class="nav-ico">◔</span><span>Расписание</span>
+        </button>
+        <button class="nav-item" data-tab="system">
+          <span class="nav-ico">◈</span><span>Система</span>
+        </button>
+        <button class="nav-item" data-tab="settings">
+          <span class="nav-ico">⚙</span><span>Настройки</span>
+        </button>
       </nav>
-      <div class="top-actions">
+
+      <div class="rail-foot">
         <span class="pill" id="version">v…</span>
-        <button class="icon-btn" id="close-btn" title="Закрыть">✕</button>
       </div>
-    </header>
+    </aside>
 
-    <main class="content">
-      <!-- ===== ПАЛИТРА ===== -->
-      <section id="view-palette" class="view active">
-        <div class="search-card" id="search-card">
-          <div class="search-input-wrap">
-            <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-            <input id="search-input" class="search-input" placeholder="Что ищем?" autocomplete="off" spellcheck="false" />
-            <kbd class="kbd" id="search-kbd">Ctrl+Space</kbd>
-          </div>
-          <div id="search-status" class="search-status">Начните вводить, чтобы найти приложения и файлы</div>
-          <ul id="search-results" class="results-list"></ul>
-        </div>
-      </section>
-
-      <!-- ===== НАСТРОЙКИ ===== -->
-      <section id="view-settings" class="view">
-        <div class="card">
-          <div class="card-head"><h2>Настройки</h2><span class="chip chip-teal" id="settings-status"></span></div>
-
-          <h3>Горячая клавиша палитры</h3>
-          <div class="row">
-            <input id="hotkey-input" class="text-input" value="Ctrl+Space" />
-            <button class="btn btn-primary" id="save-hotkey">Сохранить</button>
-          </div>
-          <p class="caption">Пример: Ctrl+Space, Alt+Space, Ctrl+Alt+P.</p>
-
-          <h3>Тема</h3>
-          <div class="segmented">
-            <button class="seg active" data-theme="dark">Тёмная</button>
-            <button class="seg" data-theme="light">Светлая</button>
-          </div>
-
-          <h3>Автозапуск</h3>
-          <label class="switch-row">
-            <span>Запускать вместе с Windows</span>
-            <input type="checkbox" id="autostart-toggle" class="switch" />
-          </label>
-
-          <h3>Интеграция с Windows</h3>
-          <label class="switch-row">
-            <span>Контекстное меню, deskpilot:// и «Отправить»</span>
-            <input type="checkbox" id="integration-toggle" class="switch" />
-          </label>
-          <p class="caption">Добавляет «Скопировать путь с DeskPilot» в меню файлов и папок, протокол deskpilot:// и ярлык в «Отправить». Без прав администратора.</p>
-
-          <h3>Индексируемые папки</h3>
-          <ul id="roots-list" class="plain-list"></ul>
-          <div class="row">
-            <input id="new-root" class="text-input" placeholder="Путь к папке…" />
-            <button class="btn" id="add-root">Добавить</button>
-          </div>
-
-          <h3>Хранилище</h3>
-          <p class="caption" id="storage-info">—</p>
-        </div>
-      </section>
-
+    <!-- Контент -->
+    <main class="content" id="content">
       <!-- ===== ПРАВИЛА ===== -->
-      <section id="view-rules" class="view">
+      <section id="view-rules" class="view active">
         <div class="card">
           <div class="card-head"><h2>Правила</h2><span class="chip" id="rules-status"></span></div>
           <ul id="rules-list" class="plain-list"></ul>
@@ -106,10 +85,28 @@
           <div class="card-head"><h2>Журнал</h2>
             <span class="row">
               <button class="btn" id="undo-last">Откатить последнее</button>
+              <button class="btn" id="undo-selected">Откатить выбранные</button>
               <label class="check-row"><input type="checkbox" id="journal-active" /> только активные</label>
             </span>
           </div>
           <ul id="journal-list" class="plain-list small"></ul>
+        </div>
+      </section>
+
+      <!-- ===== БУФЕР ОБМЕНА ===== -->
+      <section id="view-clipboard" class="view">
+        <div class="card">
+          <div class="card-head"><h2>Буфер обмена</h2>
+            <span class="row">
+              <button class="btn btn-danger" id="clip-clear">Очистить (кроме закреплённых)</button>
+            </span>
+          </div>
+          <div class="row">
+            <input id="clip-search" class="text-input" placeholder="Поиск по истории…" autocomplete="off" spellcheck="false" />
+            <button class="btn btn-primary" id="clip-add-snippet">Добавить сниппет</button>
+          </div>
+          <p class="caption">История копирования хранится локально. Ctrl+Shift+V — быстрый вызов в палитре: Enter — скопировать, Alt+Enter — вставить в активное окно.</p>
+          <ul id="clip-list" class="plain-list small"></ul>
         </div>
       </section>
 
@@ -151,7 +148,408 @@
           <p class="caption" id="schedule-status"></p>
         </div>
       </section>
+
+      <!-- ===== НАСТРОЙКИ ===== -->
+      <section id="view-settings" class="view">
+        <div class="card">
+          <div class="card-head"><h2>Настройки</h2><span class="chip chip-teal" id="settings-status"></span></div>
+
+          <nav class="settings-tabs" id="settings-tabs">
+            <button class="settings-tab active" data-page="look">Оформление</button>
+            <button class="settings-tab" data-page="ui">Интерфейс</button>
+            <button class="settings-tab" data-page="clip">Буфер</button>
+            <button class="settings-tab" data-page="search">Поиск</button>
+            <button class="settings-tab" data-page="keys">Клавиши</button>
+            <button class="settings-tab" data-page="passwords">Пароли</button>
+            <button class="settings-tab" data-page="license">Лицензия</button>
+            <button class="settings-tab" data-page="system">Система</button>
+          </nav>
+
+          <div class="settings-page active" data-page="look">
+          <h3>Профили оформления</h3>
+          <div class="segmented" id="profile-seg">
+            <button class="seg2" data-profile="dark">Тёмный</button>
+            <button class="seg2" data-profile="light">Светлый</button>
+            <button class="seg2" data-profile="neon">Неон</button>
+            <button class="seg2" data-profile="forest">Лес</button>
+          </div>
+          <p class="caption">Быстрое применение набора темы и цветов. Экспорт/импорт — внизу страницы.</p>
+
+          <h3>Оформление</h3>
+          <div class="row">
+            <div class="opt">
+              <div class="opt-label">Тема</div>
+              <div class="segmented" id="theme-seg">
+                <button class="seg active" data-theme="dark">Тёмная</button>
+                <button class="seg" data-theme="light">Светлая</button>
+                <button class="seg" data-theme="system">Системная</button>
+              </div>
+            </div>
+            <div class="opt">
+              <div class="opt-label">Масштаб интерфейса</div>
+              <div class="segmented" id="zoom-seg">
+                <button class="seg2" data-zoom="90">90%</button>
+                <button class="seg2 active" data-zoom="100">100%</button>
+                <button class="seg2" data-zoom="110">110%</button>
+                <button class="seg2" data-zoom="125">125%</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="opt" style="margin-top:12px">
+            <div class="opt-label">Акцентный цвет (пресеты)</div>
+            <div class="swatches" id="accent-seg">
+              <button class="swatch" data-accent="teal" style="--sw:#2dd4bf" title="Бирюзовый" aria-label="Бирюзовый"></button>
+              <button class="swatch" data-accent="blue" style="--sw:#60a5fa" title="Синий" aria-label="Синий"></button>
+              <button class="swatch" data-accent="violet" style="--sw:#a78bfa" title="Фиолетовый" aria-label="Фиолетовый"></button>
+              <button class="swatch" data-accent="green" style="--sw:#4ade80" title="Зелёный" aria-label="Зелёный"></button>
+              <button class="swatch" data-accent="amber" style="--sw:#fbbf24" title="Янтарный" aria-label="Янтарный"></button>
+              <button class="swatch" data-accent="rose" style="--sw:#fb7185" title="Розовый" aria-label="Розовый"></button>
+            </div>
+          </div>
+
+          <h3>Свои цвета</h3>
+          <div class="color-grid">
+            <div class="color-row">
+              <span class="color-name">Акцент</span>
+              <input type="color" class="color-pick" id="pick-accent" value="#2dd4bf" />
+              <input type="text" class="text-input hex-input" id="hex-accent" placeholder="авто" maxlength="7" spellcheck="false" />
+              <button class="btn btn-mini" id="reset-accent">Сброс</button>
+            </div>
+            <div class="color-row">
+              <span class="color-name">Акцент 2 (градиент)</span>
+              <input type="color" class="color-pick" id="pick-accent2" value="#38bdf8" />
+              <input type="text" class="text-input hex-input" id="hex-accent2" placeholder="авто" maxlength="7" spellcheck="false" />
+              <button class="btn btn-mini" id="reset-accent2">Сброс</button>
+            </div>
+            <div class="color-row">
+              <span class="color-name">Текст</span>
+              <input type="color" class="color-pick" id="pick-text" value="#eef2ff" />
+              <input type="text" class="text-input hex-input" id="hex-text" placeholder="авто" maxlength="7" spellcheck="false" />
+              <button class="btn btn-mini" id="reset-text">Сброс</button>
+            </div>
+            <div class="color-row">
+              <span class="color-name">Фон окна</span>
+              <input type="color" class="color-pick" id="pick-bg" value="#0a0f1f" />
+              <input type="text" class="text-input hex-input" id="hex-bg" placeholder="авто" maxlength="7" spellcheck="false" />
+              <button class="btn btn-mini" id="reset-bg">Сброс</button>
+            </div>
+            <div class="color-row">
+              <span class="color-name">Фон окна 2</span>
+              <input type="color" class="color-pick" id="pick-bg2" value="#04060d" />
+              <input type="text" class="text-input hex-input" id="hex-bg2" placeholder="авто" maxlength="7" spellcheck="false" />
+              <button class="btn btn-mini" id="reset-bg2">Сброс</button>
+            </div>
+          </div>
+
+          <label class="switch-row">
+            <span>Градиент фона</span>
+            <input type="checkbox" id="bg-gradient-toggle" class="switch" checked />
+          </label>
+          <div class="row">
+            <span class="color-name">Угол градиента</span>
+            <input type="range" id="bg-angle" class="range" min="0" max="360" step="15" value="180" />
+            <span class="opt-label" id="bg-angle-val">180°</span>
+          </div>
+
+          <h3>Свечение за курсором</h3>
+          <div class="color-row">
+            <span class="color-name">Цвет свечения</span>
+            <input type="color" class="color-pick" id="pick-glow" value="#38bdf8" />
+            <input type="text" class="text-input hex-input" id="hex-glow" placeholder="авто" maxlength="7" spellcheck="false" />
+            <button class="btn btn-mini" id="reset-glow">Сброс</button>
+          </div>
+          <div class="row">
+            <span class="color-name">Яркость</span>
+            <input type="range" id="glow-strength" class="range" min="0" max="100" step="5" value="45" />
+            <span class="opt-label" id="glow-strength-val">45%</span>
+          </div>
+
+          <h3>Курсор</h3>
+          <div class="segmented" id="cursor-seg">
+            <button class="seg2 active" data-cursor="system">Системный</button>
+            <button class="seg2" data-cursor="dot">Точка</button>
+            <button class="seg2" data-cursor="ring">Кольцо</button>
+            <button class="seg2" data-cursor="arrow">Стрелка</button>
+          </div>
+          <div class="color-row" style="margin-top:10px">
+            <span class="color-name">Цвет курсора</span>
+            <input type="color" class="color-pick" id="pick-cursor" value="#2dd4bf" />
+            <input type="text" class="text-input hex-input" id="hex-cursor" placeholder="авто" maxlength="7" spellcheck="false" />
+            <button class="btn btn-mini" id="reset-cursor">Сброс</button>
+          </div>
+          <div class="row">
+            <span class="color-name">Размер</span>
+            <input type="range" id="cursor-size" class="range" min="8" max="40" step="2" value="18" />
+            <span class="opt-label" id="cursor-size-val">18px</span>
+          </div>
+
+          <h3>Фон окна (Mica / Acrylic)</h3>
+          <div class="segmented" id="backdrop-seg">
+            <button class="seg2 active" data-backdrop="off">Обычный</button>
+            <button class="seg2" data-backdrop="mica">Mica</button>
+            <button class="seg2" data-backdrop="acrylic">Acrylic</button>
+          </div>
+          <p class="caption" id="backdrop-hint">Mica и Acrylic — Windows 11 (22H2+). На Windows 10 остаётся обычный фон (работает быстрее).</p>
+
+          <h3>Эффекты</h3>
+          <label class="switch-row">
+            <span>Анимации, свет за курсором и размытие</span>
+            <input type="checkbox" id="animations-toggle" class="switch" checked />
+          </label>
+          <p class="caption">Выключите для максимальной отзывчивости: убирает фоновые эффекты и переходы.</p>
+
+          </div>
+          <div class="settings-page" data-page="ui">
+          <h3>Мини-панель</h3>
+          <div class="segmented" id="panel-size-seg">
+            <button class="seg2" data-panel="360x520">Компактная</button>
+            <button class="seg2 active" data-panel="400x600">Обычная</button>
+            <button class="seg2" data-panel="460x700">Крупная</button>
+          </div>
+          <p class="caption">Размер окна мини-панели при открытии из трея.</p>
+
+          <h3>Интерфейс</h3>
+          <div class="row">
+            <div class="opt">
+              <div class="opt-label">Плотность</div>
+              <div class="segmented" id="density-seg">
+                <button class="seg2 active" data-density="normal">Обычная</button>
+                <button class="seg2" data-density="compact">Компактная</button>
+              </div>
+            </div>
+          </div>
+          <div class="row">
+            <span class="color-name">Прозрачность панели</span>
+            <input type="range" id="panel-opacity" class="range" min="60" max="100" step="2" value="94" />
+            <span class="opt-label" id="panel-opacity-val">94%</span>
+          </div>
+          <div class="row">
+            <div class="opt">
+              <div class="opt-label">Позиция мини-панели</div>
+              <div class="segmented" id="panel-pos-seg">
+                <button class="seg2 active" data-pos="auto">Авто</button>
+                <button class="seg2" data-pos="above">Над иконкой</button>
+                <button class="seg2" data-pos="below">Под иконкой</button>
+              </div>
+            </div>
+          </div>
+
+          <h3>Авто-тема по времени</h3>
+          <label class="switch-row">
+            <span>Днём светлая, ночью тёмная</span>
+            <input type="checkbox" id="auto-theme-toggle" class="switch" />
+          </label>
+          <div class="row">
+            <span class="color-name">День с</span>
+            <input id="auto-theme-day" class="text-input small-input" type="number" min="0" max="23" value="8" />
+            <span class="color-name">Ночь с</span>
+            <input id="auto-theme-night" class="text-input small-input" type="number" min="0" max="23" value="20" />
+            <button class="btn btn-primary" id="save-auto-theme">Сохранить</button>
+          </div>
+
+          <h3>Интеграция с Windows</h3>
+          <label class="switch-row">
+            <span>Использовать акцентный цвет Windows</span>
+            <input type="checkbox" id="win-accent-toggle" class="switch" />
+          </label>
+          <p class="caption">Берёт цвет акцента из темы Windows.</p>
+
+          </div>
+          <div class="settings-page" data-page="clip">
+          <h3>Буфер обмена</h3>
+          <div class="row">
+            <span class="color-name">Максимум записей</span>
+            <input id="clip-limit" class="text-input small-input" type="number" min="50" max="2000" value="500" />
+            <button class="btn btn-primary" id="save-clip-limit">Сохранить</button>
+          </div>
+          <p class="caption">Вся история буфера (текст, ссылки, файлы, картинки) хранится в базе приложения и не пропадает после перезагрузки компьютера.</p>
+          <label class="switch-row">
+            <span>Win+V открывает историю DeskPilot</span>
+            <input type="checkbox" id="win-v-toggle" class="switch" checked />
+          </label>
+          <p class="caption">Ctrl+Shift+V — надёжная альтернатива, если Win+V занят системой.</p>
+          </div>
+          <div class="settings-page" data-page="search">
+          <h3>Поиск</h3>
+          <div class="row">
+            <div class="opt-label" style="flex:1">Максимум результатов</div>
+            <input id="search-limit" class="text-input small-input" type="number" min="5" max="50" value="30" />
+            <button class="btn btn-primary" id="save-search-limit">Сохранить</button>
+          </div>
+          <label class="switch-row">
+            <span>Строка поиска скрывается вниз</span>
+            <input type="checkbox" id="search-autohide-toggle" class="switch" checked />
+          </label>
+          <h3>Автозапуск</h3>
+          <label class="switch-row">
+            <span>Запускать вместе с Windows</span>
+            <input type="checkbox" id="autostart-toggle" class="switch" />
+          </label>
+
+          </div>
+          <div class="settings-page" data-page="keys" id="keys-page">
+          <h3>Горячие клавиши</h3>
+          <p class="caption">У каждого действия своё сочетание. Формат: Ctrl+Alt+P, Alt+Space, Super+V. Пустое поле — действие отключено.</p>
+          <div class="hk-row"><span>Палитра поиска</span><input id="hk-palette" class="text-input hk-input" autocomplete="off" spellcheck="false" /></div>
+          <div class="hk-row"><span>История буфера</span><input id="hk-clipboard" class="text-input hk-input" autocomplete="off" spellcheck="false" /></div>
+          <div class="hk-row"><span>Быстрая вставка пароля</span><input id="hk-passwords" class="text-input hk-input" autocomplete="off" spellcheck="false" /></div>
+          <div class="hk-row"><span>Мини-панель у трея</span><input id="hk-minipanel" class="text-input hk-input" autocomplete="off" spellcheck="false" /></div>
+          <div class="hk-row"><span>Закрепить окно поверх</span><input id="hk-topmost" class="text-input hk-input" autocomplete="off" spellcheck="false" /></div>
+          <div class="hk-row"><span>Скриншот + OCR</span><input id="hk-screenshot" class="text-input hk-input" autocomplete="off" spellcheck="false" /></div>
+          <div class="hk-row"><span>История буфера по Win+V <small class="caption">(при включённой галочке в «Буфер»)</small></span><input id="hk-win_v" class="text-input hk-input" autocomplete="off" spellcheck="false" /></div>
+          <div class="hk-row"><span></span><span class="caption hk-status" id="hk-status-palette"></span></div>
+          <div class="row">
+            <button class="btn btn-primary" id="hk-save">Сохранить клавиши</button>
+            <button class="btn" id="hk-reset">Сбросить по умолчанию</button>
+          </div>
+          <p class="caption" id="hk-msg"></p>
+          </div>
+          <div class="settings-page" data-page="passwords">
+          <h3>Менеджер паролей</h3>
+          <p class="caption">Локальный зашифрованный сейф (Argon2id + AES-256-GCM). Мастер-пароль не хранится; для просмотра и копирования пароля он запрашивается каждый раз. Автоблокировка — через 5 минут бездействия.</p>
+          <div id="pm-setup" hidden>
+            <input id="pm-new-master" type="password" class="text-input" placeholder="Мастер-пароль (минимум 8 символов)" autocomplete="new-password" />
+            <input id="pm-new-master2" type="password" class="text-input" placeholder="Повторите мастер-пароль" autocomplete="new-password" />
+            <button class="btn btn-primary" id="pm-create-btn">Создать сейф</button>
+            <p class="caption" id="pm-setup-msg"></p>
+          </div>
+          <div id="pm-locked" hidden>
+            <div class="row">
+              <input id="pm-unlock-master" type="password" class="text-input" placeholder="Мастер-пароль" autocomplete="off" />
+              <button class="btn btn-primary" id="pm-unlock-btn">Разблокировать</button>
+            </div>
+            <p class="caption" id="pm-unlock-msg"></p>
+          </div>
+          <div id="pm-open" hidden>
+            <div class="row"><span class="caption" id="pm-open-info"></span><button class="btn" id="pm-lock-btn">Заблокировать</button></div>
+            <h3>Добавить / изменить запись</h3>
+            <input id="pm-service" class="text-input" placeholder="Сервис или сайт" autocomplete="off" />
+            <input id="pm-login" class="text-input" placeholder="Логин / email" autocomplete="off" />
+            <input id="pm-password" type="password" class="text-input" placeholder="Пароль" autocomplete="new-password" />
+            <input id="pm-notes" class="text-input" placeholder="Заметка (необязательно)" autocomplete="off" />
+            <div class="row">
+              <button class="btn btn-primary" id="pm-save-btn">Сохранить запись</button>
+              <button class="btn" id="pm-cancel-btn" hidden>Отмена</button>
+            </div>
+            <p class="caption" id="pm-form-msg"></p>
+            <h3>Сохранённые записи</h3>
+            <ul id="pm-list" class="plain-list small"></ul>
+          </div>
+          </div>
+          <div class="settings-page" data-page="license">
+          <h3>Лицензия DeskPilot</h3>
+          <div class="license-card">
+            <div class="license-line"><span>Статус:</span><b id="license-state">…</b></div>
+            <p class="caption" id="license-message"></p>
+            <div class="license-line"><span>ID компьютера:</span><code id="license-machine">…</code></div>
+          </div>
+          <h3>Активация ключа</h3>
+          <div class="row">
+            <input id="license-key" class="text-input" placeholder="DP1.…" autocomplete="off" spellcheck="false" />
+            <button class="btn btn-primary" id="license-activate">Активировать</button>
+            <button class="btn" id="license-deactivate">Убрать ключ</button>
+          </div>
+          <p class="caption" id="license-activate-status"></p>
+          <p class="caption">После установки 14 дней действует пробный период со всеми Pro-функциями: OCR, автозапуск правил по расписанию, история буфера до 2000 записей. После него бесплатно остаются поиск, палитра, правила вручную и буфер до 100 записей. Ключ проверяется офлайн и не требует подключения к интернету.</p>
+          </div>
+          <div class="settings-page" data-page="system">
+          <h3>Интеграция с Windows</h3>
+          <label class="switch-row">
+            <span>Контекстное меню, deskpilot:// и «Отправить»</span>
+            <input type="checkbox" id="integration-toggle" class="switch" />
+          </label>
+          <p class="caption">Добавляет «Скопировать путь с DeskPilot» в меню файлов и папок, протокол deskpilot:// и ярлык в «Отправить». Без прав администратора.</p>
+
+          <h3>Умная сортировка рабочего стола</h3>
+          <p class="caption">Раскладывает файлы с рабочего стола по папкам: Документы, Изображения, Видео, Музыка, Архивы, Установщики, Ярлыки, Прочее. Сначала показывает список, затем переносит; последнюю сортировку можно отменить.</p>
+          <div class="row">
+            <button class="btn" id="desk-sort-preview">Предпросмотр</button>
+            <button class="btn btn-primary" id="desk-sort-apply">Сортировать</button>
+            <button class="btn" id="desk-sort-undo">Отменить сортировку</button>
+          </div>
+          <p class="caption" id="desk-sort-status"></p>
+          <ul id="desk-sort-list" class="plain-list small"></ul>
+
+          <h3>Проверка скачанных файлов (VirusTotal)</h3>
+          <p class="caption">При появлении нового файла в «Загрузках» приложение предложит проверить его на VirusTotal. Нужен бесплатный API-ключ VirusTotal (Профиль → API key); с ключом файл загружается через официальный API и открывается отчёт в браузере. Без ключа открывается страница загрузки VirusTotal, а путь к файлу копируется в буфер. Данные отправляются в интернет только после вашего согласия.</p>
+          <div class="row">
+            <input id="vt-api-key" type="password" class="text-input" placeholder="API-ключ VirusTotal (необязательно)" autocomplete="off" />
+            <button class="btn btn-primary" id="vt-save-key">Сохранить ключ</button>
+          </div>
+          <label class="switch-row">
+            <span>Предлагать проверку новых файлов в «Загрузках»</span>
+            <input type="checkbox" id="vt-prompt-toggle" class="switch" checked />
+          </label>
+          <p class="caption" id="vt-status"></p>
+
+          <h3>Настройки: экспорт / импорт</h3>
+          <div class="row">
+            <button class="btn" id="export-settings">Экспорт в JSON</button>
+            <button class="btn" id="import-settings">Импорт из JSON</button>
+            <input type="file" id="import-settings-file" accept=".json,application/json" hidden />
+          </div>
+          <p class="caption" id="export-status"></p>
+
+          <h3>Индексируемые папки</h3>
+          <ul id="roots-list" class="plain-list"></ul>
+          <div class="row">
+            <input id="new-root" class="text-input" placeholder="Путь к папке…" />
+            <button class="btn" id="add-root">Добавить</button>
+            <button class="btn btn-primary" id="reindex">Переиндексировать</button>
+          </div>
+          <p class="caption" id="reindex-status">Индекс строится автоматически при запуске. Пусто — ищет по профилю и общим папкам.</p>
+
+          <h3>Хранилище</h3>
+          <p class="caption" id="storage-info">—</p>
+          </div>
+        </div>
+      </section>
     </main>
+
+    <!-- Строка поиска: скрыта внизу и всплывает при наведении на нижний край -->
+    <div class="search-reveal" id="search-reveal" aria-hidden="true"><span>Поиск</span></div>
+    <footer class="searchbar" id="searchbar">
+      <div class="search-input-wrap">
+        <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="search-input" class="search-input" placeholder="Что ищем? (поиск всегда под рукой)" autocomplete="off" spellcheck="false" />
+        <kbd class="kbd" id="search-kbd">Ctrl+Space</kbd>
+      </div>
+      <div class="searchbar-results" id="searchbar-results"></div>
+    </footer>
+    </div>
+  </div>
+
+  <!-- Мини-панель (клик по трею, в стиле OneDrive) -->
+  <div class="mini-panel" id="mini-panel" hidden>
+    <div class="mini-head">
+      <div class="brand">
+        <div class="brand-mark">DP</div>
+        <span class="brand-name">DeskPilot</span>
+      </div>
+      <div class="mini-head-actions">
+        <button class="mini-ico" id="mini-back" title="К поиску" aria-label="Назад к поиску" hidden>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>
+        </button>
+        <button class="mini-ico" id="mini-open-full" title="Открыть в окне" aria-label="Открыть в окне">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="mini-search" id="mini-search">
+      <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+      <input id="mini-input" class="search-input" placeholder="Поиск файлов и приложений…" autocomplete="off" spellcheck="false" />
+    </div>
+    <ul id="mini-results" class="mini-results"></ul>
+
+    <div class="mini-quick" id="mini-quick">
+      <button class="mini-q" data-tab="rules"><span>≣</span>Правила</button>
+      <button class="mini-q" data-tab="journal"><span>◷</span>Журнал</button>
+      <button class="mini-q" data-tab="schedule"><span>◔</span>Расписание</button>
+      <button class="mini-q" data-tab="system"><span>◈</span>Система</button>
+      <button class="mini-q" data-tab="settings"><span>⚙</span>Настройки</button>
+    </div>
   </div>
 
   <!-- Палитра-оверлей (второе окно) -->
@@ -163,6 +561,50 @@
         <kbd class="kbd">Esc</kbd>
       </div>
       <ul id="palette-results" class="results-list"></ul>
+    </div>
+  </div>
+
+  <!-- Предложение проверить скачанный файл на VirusTotal -->
+  <div class="pm-save-banner vt-banner" id="vt-download-banner" hidden>
+    <span id="vt-download-text">Скачан новый файл. Проверить на VirusTotal?</span>
+    <button class="btn btn-primary btn-mini" id="vt-download-check">Проверить</button>
+    <button class="btn btn-mini" id="vt-download-skip">Пропустить</button>
+  </div>
+
+  <!-- Предложение сохранить скопированный пароль -->
+  <div class="pm-save-banner" id="pm-save-banner" hidden>
+    <span>Похоже, скопирован пароль.</span>
+    <button class="btn btn-primary btn-mini" id="pm-save-banner-save">Сохранить</button>
+    <button class="btn btn-mini" id="pm-save-banner-close">×</button>
+  </div>
+
+  <!-- Подтверждение мастер-пароля -->
+  <div class="onboarding-overlay" id="pm-auth-overlay" hidden>
+    <div class="onboarding-card" style="width:min(380px, calc(100vw - 48px)); padding:20px 22px;">
+      <h3 style="margin:0;font-size:16px" id="pm-auth-title">Подтвердите мастер-пароль</h3>
+      <input id="pm-auth-input" class="text-input" type="password" placeholder="Мастер-пароль" autocomplete="off" />
+      <p class="caption" id="pm-auth-msg"></p>
+      <div class="row" style="justify-content:flex-end">
+        <button class="btn" id="pm-auth-cancel">Отмена</button>
+        <button class="btn btn-primary" id="pm-auth-ok">Подтвердить</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Приветственный экран при первом запуске -->
+  <div class="onboarding-overlay" id="onboarding" hidden>
+    <div class="onboarding-card">
+      <div class="onboarding-brand">✦ DeskPilot</div>
+      <h2>Добро пожаловать!</h2>
+      <p class="caption">Локальный помощник рабочего стола: всё под рукой, ничего не уходит в интернет.</p>
+      <ul class="onboarding-list">
+        <li><b>Ctrl+Space</b> — палитра поиска: файлы, программы, буфер, команды, калькулятор</li>
+        <li><b>Ctrl+Shift+V</b> — история буфера обмена</li>
+        <li><b>Ctrl+Shift+S</b> — скриншот с распознаванием текста (OCR)</li>
+        <li><b>Правила</b> — наведение порядка в файлах с журналом и откатом</li>
+      </ul>
+      <p class="caption" id="onboarding-trial">Запускается пробный период на 14 дней со всеми Pro-функциями.</p>
+      <button class="btn btn-primary onboarding-start" id="onboarding-start">Начать работу</button>
     </div>
   </div>
 

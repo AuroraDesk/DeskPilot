@@ -3,6 +3,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, Runtime};
 
 use super::hotkey;
+use super::panel;
 
 const TRAY_ICON: &[u8] = include_bytes!("../../icons/deskpilot.png");
 
@@ -23,6 +24,17 @@ pub fn init_tray<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
         .menu(&menu)
         .tooltip("DeskPilot — локальный помощник рабочего стола")
         .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| {
+            if let tauri::tray::TrayIconEvent::Click {
+                button: tauri::tray::MouseButton::Left,
+                button_state: tauri::tray::MouseButtonState::Up,
+                rect,
+                ..
+            } = event
+            {
+                panel::toggle(tray.app_handle(), Some(panel::TrayRect::from_tauri(&rect)));
+            }
+        })
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open_palette" => hotkey::show_palette(app),
             "show_window" => show_main(app),

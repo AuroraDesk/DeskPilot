@@ -47,6 +47,9 @@ pub struct RuleCondition {
     pub size_bytes: Option<SizeCondition>,
     pub modified_days: Option<ModifiedDaysCondition>,
     pub path_under: Vec<String>,
+    /// Доп. параметры плагинов: ключ → значение (например, "content_contains").
+    #[serde(default)]
+    pub plugin: std::collections::BTreeMap<String, String>,
 }
 
 impl RuleCondition {
@@ -58,6 +61,7 @@ impl RuleCondition {
             && self.size_bytes.is_none()
             && self.modified_days.is_none()
             && self.path_under.is_empty()
+            && self.plugin.is_empty()
     }
 }
 

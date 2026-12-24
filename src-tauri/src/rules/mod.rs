@@ -1,10 +1,14 @@
 pub mod engine;
+pub mod engine_core;
 pub mod models;
 pub mod planner;
+pub mod plugins;
 pub mod undo;
+pub mod wasm_plugins;
 
 use std::sync::Arc;
 
+use deskpilot_wasm_plugins::PluginEvent;
 use serde::Serialize;
 use tauri::State;
 
@@ -12,7 +16,6 @@ use crate::data::repos::{self, JournalEntry};
 use crate::data::AppState;
 use crate::rules::engine::{OperationResult, RuleExecutor};
 use crate::rules::models::{FileFacts, FileRule, PlannedOperation};
-use crate::rules::planner::RulePlanner;
 
 #[derive(Serialize)]
 pub struct RulesResult {
@@ -48,7 +51,7 @@ pub struct SaveRuleResult {
 pub fn cmd_save_rule(state: State<'_, std::sync::Arc<AppState>>, rule: FileRule) -> SaveRuleResult {
     match repos::rules_save(&state, &rule) {
         Some(id) => SaveRuleResult { ok: true, id: Some(id), error: None },
-        None => SaveRuleResult { ok: false, id: None, error: Some("�� ������� ��������� �������".into()) },
+        None => SaveRuleResult { ok: false, id: None, error: Some("Не удалось сохранить правило".into()) },
     }
 }
 
@@ -144,9 +147,10 @@ pub fn run_rules(state: &AppState, executor: &RuleExecutor, dry_run: bool) -> Jo
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
 
+    let engine = plugins::engine_with_plugins();
     let mut operations: Vec<PlannedOperation> = Vec::new();
     for rule in &rules {
-        operations.extend(RulePlanner::plan(rule, &candidates, &roots, now));
+        operations.extend(engine.plan_rule(rule, &candidates, &roots, now));
     }
 
     let executable = operations.iter().filter(|o| o.is_executable()).count();
@@ -162,6 +166,25 @@ pub fn run_rules(state: &AppState, executor: &RuleExecutor, dry_run: bool) -> Jo
             blocked: !o.is_executable(),
         })
         .collect();
+
+    // WASM-плагины: события «файл найден» (ограниченно) и «правило сработало».
+    if wasm_plugins::has_plugins(state) {
+        let mut events: Vec<PluginEvent> = candidates
+            .iter()
+            .take(200)
+            .map(|c| PluginEvent::file_found(c.path.clone()))
+            .collect();
+        if !dry_run {
+            for op in operations.iter().filter(|o| o.is_executable()) {
+                events.push(PluginEvent::rule_fired(
+                    op.rule.name.clone(),
+                    op.source_path.clone(),
+                    op.destination_path.clone(),
+                ));
+            }
+        }
+        let _ = wasm_plugins::dispatch(state, &events);
+    }
 
     if dry_run {
         return JobsResult {
@@ -287,6 +310,36 @@ pub fn cmd_undo(
 pub struct UndoCommandResult {
     pub undone: usize,
     pub total: usize,
+}
+
+#[derive(Serialize)]
+pub struct PluginDto {
+    pub id: String,
+    pub title: String,
+}
+
+#[derive(Serialize)]
+pub struct PluginsResult {
+    pub plugins: Vec<PluginDto>,
+    pub conditions: Vec<String>,
+    pub actions: Vec<String>,
+}
+
+/// Список Rust-плагинов и возможностей движка правил.
+#[tauri::command]
+pub fn cmd_plugins() -> PluginsResult {
+    let engine = plugins::engine_with_plugins();
+    PluginsResult {
+        plugins: plugins::default_plugins()
+            .iter()
+            .map(|p| PluginDto {
+                id: p.id().to_string(),
+                title: p.title().to_string(),
+            })
+            .collect(),
+        conditions: engine.condition_ids().into_iter().map(String::from).collect(),
+        actions: engine.action_ids().into_iter().map(String::from).collect(),
+    }
 }
 
 /// Отчёт о фоновом завершении задачи (передаётся во фронтенд через событие).

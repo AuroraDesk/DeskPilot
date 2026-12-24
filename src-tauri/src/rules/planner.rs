@@ -1,125 +1,13 @@
-use crate::core::path_guard::PathGuard;
+//! Шаблоны имён и планировщик правил. Вся логика условий и действий живёт в
+//! `rules::engine_core::OrganizerEngine`; здесь — тонкие обёртки для совместимости.
+
+use crate::rules::engine_core::OrganizerEngine;
 use crate::rules::models::*;
 
 /// Совпадает ли правило с файлом. Пустое условие не совпадает ни с чем.
+#[allow(dead_code)]
 pub fn matches(rule: &FileRule, facts: &FileFacts, now_unix: i64) -> bool {
-    let condition = &rule.condition;
-
-    if condition.is_empty() {
-        return false;
-    }
-
-    if !condition.ext.is_empty() && !matches_extensions(&condition.ext, &facts.ext) {
-        return false;
-    }
-
-    if let Some(regex) = condition.name_regex.as_deref() {
-        if !regex.trim().is_empty() && !matches_name_regex(regex, &facts.name) {
-            return false;
-        }
-    }
-
-    if let Some(starts) = condition.name_starts_with.as_deref() {
-        if !starts.trim().is_empty() && !facts.name.to_lowercase().starts_with(&starts.to_lowercase()) {
-            return false;
-        }
-    }
-
-    if let Some(ends) = condition.name_ends_with.as_deref() {
-        if !ends.trim().is_empty() && !facts.name.to_lowercase().ends_with(&ends.to_lowercase()) {
-            return false;
-        }
-    }
-
-    if let Some(size) = &condition.size_bytes {
-        if !matches_size(size, facts.size_bytes as i64) {
-            return false;
-        }
-    }
-
-    if let Some(days) = &condition.modified_days {
-        if !matches_age(days, facts.age_in_days(now_unix) as i32) {
-            return false;
-        }
-    }
-
-    if !condition.path_under.is_empty() && !matches_path_under(&condition.path_under, &facts.path) {
-        return false;
-    }
-
-    true
-}
-
-fn matches_extensions(configured: &[String], ext: &str) -> bool {
-    configured.iter().any(|raw| {
-        let raw = raw.trim();
-        if raw.is_empty() {
-            return false;
-        }
-        let mut wanted = raw.to_lowercase();
-        if !wanted.starts_with('.') {
-            wanted.insert(0, '.');
-        }
-        wanted == ext
-    })
-}
-
-fn matches_name_regex(pattern: &str, name: &str) -> bool {
-    regex::Regex::new(pattern)
-        .map(|re| re.is_match(name))
-        .unwrap_or(false)
-}
-
-fn matches_size(condition: &SizeCondition, size: i64) -> bool {
-    if let Some(gt) = condition.gt {
-        if size <= gt {
-            return false;
-        }
-    }
-    if let Some(lt) = condition.lt {
-        if size >= lt {
-            return false;
-        }
-    }
-    true
-}
-
-fn matches_age(condition: &ModifiedDaysCondition, age: i32) -> bool {
-    if let Some(gt) = condition.gt {
-        if age <= gt {
-            return false;
-        }
-    }
-    if let Some(lt) = condition.lt {
-        if age >= lt {
-            return false;
-        }
-    }
-    true
-}
-
-fn matches_path_under(roots: &[String], path: &str) -> bool {
-    roots.iter().any(|raw| {
-        let raw = raw.trim();
-        !raw.is_empty() && starts_with_directory(path, raw)
-    })
-}
-
-fn starts_with_directory(path: &str, directory: &str) -> bool {
-    let normalized_path = path.trim_end_matches(['\\', '/']);
-    let normalized_root = directory.trim_end_matches(['\\', '/']);
-
-    if normalized_path.len() < normalized_root.len() {
-        return false;
-    }
-
-    if !normalized_path.to_lowercase().starts_with(&normalized_root.to_lowercase()) {
-        return false;
-    }
-
-    normalized_path.len() == normalized_root.len()
-        || normalized_path.as_bytes().get(normalized_root.len()) == Some(&b'\\')
-        || normalized_path.as_bytes().get(normalized_root.len()) == Some(&b'/')
+    OrganizerEngine::default_engine().matches(rule, facts, now_unix)
 }
 
 /// Шаблон имени: раскрывает {date}, {name}, {ext}.
@@ -206,14 +94,12 @@ fn is_valid_file_name(value: &str) -> bool {
     value.chars().any(|c| (c as u32) < 32 || INVALID.contains(&c)) == false
 }
 
-/// Локальная дата (год, месяц, день) из unix-времени. Упрощённо: UTC+сдвиг локального TZ.
+/// Локальная дата (год, месяц, день) из unix-времени. Упрощённо: UTC.
 fn unix_to_local(unix: i64) -> (i32, u32, u32) {
-    // Используем системное локальное время через std (независимо от TZ).
     let secs = unix.unsigned_abs();
     let days = secs / 86_400;
     let day_secs = secs % 86_400;
 
-    // Эпоха 1970-01-01 (четверг). Простой григорианский счёт.
     let (y, m, d) = civil_from_days(days as i64);
     let _ = day_secs;
     (y, m, d)
@@ -239,122 +125,19 @@ fn format_local_date(unix: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-/// Планировщик: превращает правила + файлы в операции с проверками PathGuard.
+/// Планировщик: тонкая обёртка над `OrganizerEngine`.
+#[allow(dead_code)]
 pub struct RulePlanner;
 
 impl RulePlanner {
-    /// Планирует правило для файлов. Каждая операция проверяется дважды:
-    /// источник и назначение должны быть внутри разрешённых корней.
+    /// Планирует правило для файлов через движок органайзера.
+    #[allow(dead_code)]
     pub fn plan(
         rule: &FileRule,
         files: &[FileFacts],
         allowed_roots: &[String],
         now_unix: i64,
     ) -> Vec<PlannedOperation> {
-        let mut operations = Vec::new();
-        let mut taken_destinations: std::collections::HashSet<String> = Default::default();
-
-        for facts in files {
-            if !matches(rule, facts, now_unix) {
-                continue;
-            }
-
-            operations.push(plan_one(
-                rule, facts, allowed_roots, now_unix, &mut taken_destinations,
-            ));
-        }
-
-        operations
+        OrganizerEngine::default_engine().plan_rule(rule, files, allowed_roots, now_unix)
     }
-}
-
-fn plan_one(
-    rule: &FileRule,
-    facts: &FileFacts,
-    allowed_roots: &[String],
-    now_unix: i64,
-    taken_destinations: &mut std::collections::HashSet<String>,
-) -> PlannedOperation {
-    let reject = |reason: &str| PlannedOperation {
-        rule: rule.clone(),
-        facts: facts.clone(),
-        source_path: facts.path.clone(),
-        destination_path: facts.path.clone(),
-        skip_reason: Some(reason.to_string()),
-    };
-
-    if !PathGuard::is_allowed(&facts.path, allowed_roots) {
-        return reject("файл вне разрешённых корней");
-    }
-
-    let action = &rule.action;
-
-    if action.action_type == RuleActionType::Move && action.target.as_deref().map_or(true, |t| t.trim().is_empty()) {
-        return reject("не задана целевая папка");
-    }
-
-    let file_name = match NameTemplate::build(action, facts, now_unix) {
-        Some(n) => n,
-        None => return reject("шаблон имени дал недопустимое имя"),
-    };
-
-    let destination_folder = match action.action_type {
-        RuleActionType::Move => expand_move_target(action.target.as_deref().unwrap_or(""), facts),
-        RuleActionType::Rename => facts
-            .path
-            .rsplit(['\\', '/'])
-            .nth(1)
-            .map(|p| p.to_string())
-            .unwrap_or_default(),
-    };
-
-    if destination_folder.trim().is_empty() {
-        return reject("не удалось определить папку назначения");
-    }
-
-    let folder = destination_folder.trim_end_matches(['\\', '/']).to_string();
-    if folder.is_empty() {
-        return reject("некорректный путь назначения");
-    }
-
-    if !PathGuard::is_allowed(&folder, allowed_roots) {
-        return reject("папка назначения вне разрешённых корней");
-    }
-
-    let destination = format!("{}\\{}", folder, file_name);
-
-    // Переименование, дающее тот же путь — no-op, не конфликт.
-    if destination.eq_ignore_ascii_case(&facts.path) {
-        return reject("имя не изменится");
-    }
-
-    let owned_folder = folder.clone();
-    let unique = match NameTemplate::resolve_conflict(&file_name, |candidate| {
-        let full = format!("{}\\{}", owned_folder, candidate);
-        std::path::Path::new(&full).exists() || taken_destinations.contains(&full)
-    }, 999) {
-        Some(u) => u,
-        None => return reject("не удалось подобрать свободное имя"),
-    };
-
-    let destination = format!("{}\\{}", folder, unique);
-    taken_destinations.insert(destination.clone());
-
-    PlannedOperation {
-        rule: rule.clone(),
-        facts: facts.clone(),
-        source_path: facts.path.clone(),
-        destination_path: destination,
-        skip_reason: None,
-    }
-}
-
-fn expand_move_target(target: &str, facts: &FileFacts) -> String {
-    if !target.to_lowercase().contains(&NameTemplate::YEAR.to_lowercase())
-        && !target.to_lowercase().contains(&NameTemplate::MONTH.to_lowercase())
-    {
-        return target.to_string();
-    }
-
-    NameTemplate::expand_folder(target, facts).unwrap_or_else(|| target.to_string())
 }

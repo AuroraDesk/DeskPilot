@@ -11,6 +11,7 @@ pub enum MatchKind {
     Prefix,
     WordPrefix,
     Substring,
+    Fuzzy,
 }
 
 /// Диапазон подсветки в имени.
@@ -35,9 +36,10 @@ impl Scorer {
     pub const PREFIX: i32 = 500;
     pub const WORD_PREFIX: i32 = 300;
     pub const SUBSTRING: i32 = 100;
+    pub const FUZZY: i32 = 40;
 
     /// Оценивает имя по запросу. Запрос и имя сравниваются в нижнем регистре,
-    /// с учётом транслитерации кириллицы в латиницу.
+    /// с учётом транслитерации. Многословный запрос: все слова должны найтись.
     pub fn evaluate(query: &str, name: &str, use_count: u32, last_used_days_ago: Option<u64>) -> Option<MatchResult> {
         let query = query.trim();
         if query.is_empty() {
@@ -45,15 +47,33 @@ impl Scorer {
         }
 
         let name_lower = name.to_lowercase();
-        let query_lower = query.to_lowercase();
-
-        // Транслитерация: латинский запрос может находить кириллическое имя и наоборот.
         let name_translit = cyrillic_to_latin(&name_lower);
-        let query_translit = cyrillic_to_latin(&query_lower);
 
-        let (kind, score, highlights) = classify(&query_lower, &name_lower, &name_translit, &query_translit)?;
+        let tokens: Vec<&str> = query.split_whitespace().collect();
+        let (kind, base_score, highlights) = if tokens.len() <= 1 {
+            let q = query.to_lowercase();
+            let qt = cyrillic_to_latin(&q);
+            classify(&q, &name_lower, &name_translit, &qt)?
+        } else {
+            let mut worst = MatchKind::Exact;
+            let mut min_score = i32::MAX;
+            let mut all: Vec<MatchRange> = Vec::new();
+            for tok in &tokens {
+                let q = tok.to_lowercase();
+                let qt = cyrillic_to_latin(&q);
+                let (k, s, hl) = classify(&q, &name_lower, &name_translit, &qt)?;
+                if kind_rank(k) < kind_rank(worst) {
+                    worst = k;
+                }
+                if s < min_score {
+                    min_score = s;
+                }
+                all.extend(hl);
+            }
+            (worst, min_score, merge_highlights(all))
+        };
 
-        let mut score = score;
+        let mut score = base_score;
         score += Scorer::usage_bonus(use_count);
         score += Scorer::freshness_bonus(last_used_days_ago);
 
@@ -136,7 +156,63 @@ fn classify(
         return Some((MatchKind::Substring, Scorer::SUBSTRING, vec![]));
     }
 
+    // Нечёткое совпадение (подпоследовательность): "rdme" → "README.md".
+    // Только для запросов от 3 символов, чтобы не ловить всё подряд.
+    if query.chars().count() >= 3 && is_subsequence(query, name) {
+        return Some((MatchKind::Fuzzy, Scorer::FUZZY, vec![]));
+    }
+    if query_translit.chars().count() >= 3 && is_subsequence(query_translit, name_translit) {
+        return Some((MatchKind::Fuzzy, Scorer::FUZZY, vec![]));
+    }
+
     None
+}
+
+/// Ранг вида совпадения: чем выше, тем «сильнее» совпадение.
+fn kind_rank(kind: MatchKind) -> u8 {
+    match kind {
+        MatchKind::Exact => 5,
+        MatchKind::Prefix => 4,
+        MatchKind::WordPrefix => 3,
+        MatchKind::Substring => 2,
+        MatchKind::Fuzzy => 1,
+        MatchKind::None => 0,
+    }
+}
+
+/// Все ли символы `needle` идут в `haystack` по порядку (нечёткое совпадение).
+fn is_subsequence(needle: &str, haystack: &str) -> bool {
+    let mut hay = haystack.chars();
+    for nc in needle.chars() {
+        let mut found = false;
+        for hc in hay.by_ref() {
+            if hc == nc {
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            return false;
+        }
+    }
+    true
+}
+
+/// Объединяет пересекающиеся диапазоны подсветки.
+fn merge_highlights(mut v: Vec<MatchRange>) -> Vec<MatchRange> {
+    v.sort_by_key(|r| r.start);
+    let mut out: Vec<MatchRange> = Vec::new();
+    for r in v {
+        if let Some(last) = out.last_mut() {
+            if r.start <= last.start + last.length {
+                let end = (last.start + last.length).max(r.start + r.length);
+                last.length = end - last.start;
+                continue;
+            }
+        }
+        out.push(r);
+    }
+    out
 }
 
 fn word_prefix_start(name: &str, query: &str) -> Option<usize> {
@@ -209,5 +285,24 @@ mod tests {
         assert_eq!(Scorer::freshness_bonus(Some(20)), 25);
         assert_eq!(Scorer::freshness_bonus(Some(200)), 0);
         assert_eq!(Scorer::freshness_bonus(None), 0);
+    }
+
+    #[test]
+    fn multi_token_requires_all_words() {
+        let r = Scorer::evaluate("отчет pdf", "Отчет.pdf", 0, None).unwrap();
+        assert_eq!(r.kind, MatchKind::WordPrefix);
+        assert!(Scorer::evaluate("отчет zzz", "Отчет.pdf", 0, None).is_none());
+    }
+
+    #[test]
+    fn fuzzy_subsequence_matches() {
+        let r = Scorer::evaluate("rdme", "README.md", 0, None).unwrap();
+        assert_eq!(r.kind, MatchKind::Fuzzy);
+        assert_eq!(r.score, Scorer::FUZZY);
+    }
+
+    #[test]
+    fn fuzzy_requires_three_chars() {
+        assert!(Scorer::evaluate("zz", "README.md", 0, None).is_none());
     }
 }

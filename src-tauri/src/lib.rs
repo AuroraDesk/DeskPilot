@@ -1,21 +1,68 @@
-mod core;
+pub mod core;
 mod data;
 mod rules;
 mod search;
 mod shell;
 
+pub mod cli;
+
 use std::sync::Arc;
 
 use tauri::Manager;
+use tauri::State;
 
 use data::AppState;
+
+/// Пишет падения в `%LOCALAPPDATA%\DeskPilot\app.log` (локально, никуда не отправляется).
+fn install_panic_logger() {
+    let path = std::env::var("LOCALAPPDATA")
+        .map(|p| std::path::PathBuf::from(p).join("DeskPilot").join("app.log"))
+        .unwrap_or_else(|_| std::path::PathBuf::from("app.log"));
+    std::panic::set_hook(Box::new(move |info| {
+        use std::io::Write;
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let location = info
+                .location()
+                .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+                .unwrap_or_default();
+            let _ = writeln!(f, "[{ts}] PANIC {location}: {info}");
+        }
+    }));
+}
 
 /// Запускается из main.rs: собирает приложение Tauri с треем и инициализирует модули.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    install_panic_logger();
+    // Состояние регистрируем ДО создания окон: webview стартует сразу при
+    // создании окна и вызывает команды (в т.ч. cmd_get_settings), поэтому
+    // manage() в setup() опаздывал («state not managed» → пустые разделы).
+    let state = match AppState::init_paths() {
+        Ok(s) => Arc::new(s),
+        Err(e) => {
+            eprintln!("DeskPilot: ошибка инициализации состояния: {e}");
+            return;
+        }
+    };
+    let executor = Arc::new(rules::engine::RuleExecutor::new(state.clone()));
+
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            // Повторный запуск: показать главное окно.
+        .manage(state)
+        .manage(executor)
+        .manage(shell::passwords::PmState::default())
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // Повторный запуск: --url → палитра поиска, иначе — главное окно.
+            if args.iter().any(|a| a == "--url") {
+                shell::hotkey::show_palette(app);
+                return;
+            }
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.show();
                 let _ = w.set_focus();
@@ -23,17 +70,165 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
+        .on_window_event(|window, event| match event {
+            // Мини-панель скрывается при потере фокуса (клик вне панели).
+            tauri::WindowEvent::Focused(false) if window.label() == shell::panel::PANEL_WINDOW => {
+                shell::panel::on_focus_lost(window.app_handle());
+            }
+            // Главное окно без рамки: на Windows 10 скругление регионом окна
+            // нужно обновлять при изменении размера / разворачивании.
+            tauri::WindowEvent::Resized(_) if window.label() == "main" => {
+                if let Some(w) = window.app_handle().get_webview_window("main") {
+                    let radius = if w.is_maximized().unwrap_or(false) {
+                        0.0
+                    } else {
+                        shell::panel::MAIN_RADIUS
+                    };
+                    shell::panel::apply_window_rounding(&w, radius);
+                }
+            }
+            // Окна не закрываются насовсем: главное прячется в трей,
+            // панели — просто скрываются, чтобы трей и хоткеи продолжали работать.
+            tauri::WindowEvent::CloseRequested { api, .. }
+                if matches!(window.label(), "main" | "minipanel" | "palette") =>
+            {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+            _ => {}
+        })
         .setup(|app| {
-            let state = Arc::new(AppState::init(&app)?);
-            let executor = Arc::new(rules::engine::RuleExecutor::new(state.clone()));
-            app.manage(state);
-            app.manage(executor);
+            // Фоновая индексация файлов (профиль + общие папки) + toast по завершении.
+            let idx_state = app.state::<Arc<AppState>>().inner().clone();
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let n = search::files::rebuild_index(&idx_state);
+                show_toast(&handle, "DeskPilot", &format!("Индекс обновлён: {n} файлов"));
+            });
+
+            // Наблюдение за изменениями ФС (ReadDirectoryChangesW) → быстрая переиндексация.
+            shell::watcher::start(app.state::<Arc<AppState>>().inner().clone());
+
+            // Наблюдение за «Загрузками»: предложение проверить новый файл на VirusTotal.
+            shell::security::start_download_watcher(app.handle().clone());
+
             shell::tray::init_tray(app)?;
-            let _ = shell::hotkey::register_default(app);
+            {
+                let hk_settings = app
+                    .state::<Arc<AppState>>()
+                    .inner()
+                    .settings
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                shell::hotkey::apply_all(app.handle(), &hk_settings);
+            }
+
+            // Менеджер буфера обмена: фоновое прослушивание системного буфера.
+            shell::clipboard::start(app.handle(), app.state::<Arc<AppState>>().inner().clone());
+
+            // Плановые задачи: правила по интервалу и резервные копии БД.
+            let sched_state = app.state::<Arc<AppState>>().inner().clone();
+            let sched_exec = app.state::<Arc<rules::engine::RuleExecutor>>().inner().clone();
+            let sched_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let start = std::time::Instant::now();
+                let mut last_rules = start;
+                let mut last_backup = start;
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(30));
+                    let (rule_h, bak_d, data_dir) = {
+                        let s = sched_state.settings.lock().unwrap_or_else(|e| e.into_inner());
+                        (s.rule_interval_hours as u64, s.backup_interval_days as u64, sched_state.paths.data_directory.clone())
+                    };
+                    if rule_h > 0 && last_rules.elapsed().as_secs() >= rule_h * 3600 {
+                        last_rules = std::time::Instant::now();
+                        // Автозапуск правил по расписанию — Pro-функция (триал или лицензия).
+                        if core::license::is_pro() {
+                            let res = rules::run_rules(&sched_state, &sched_exec, false);
+                            if res.executable > 0 {
+                                show_toast(&sched_handle, "DeskPilot", &format!("Правила: {}", res.message));
+                            }
+                        }
+                    }
+                    if bak_d > 0 && last_backup.elapsed().as_secs() >= bak_d * 86400 {
+                        last_backup = std::time::Instant::now();
+                        let src = std::path::Path::new(&data_dir).join("deskpilot.db");
+                        let dir = std::path::Path::new(&data_dir).join("backups");
+                        let _ = std::fs::create_dir_all(&dir);
+                        let stamp = data::repos::now_iso().replace(['-', ':', 'T', 'Z'], "");
+                        let dst = dir.join(format!("deskpilot-{}.db", &stamp[..stamp.len().min(14)]));
+                        let _ = std::fs::copy(&src, &dst);
+                    }
+                }
+            });
+
+            // Питание: уведомление при переходе на батарею/сеть.
+            #[cfg(windows)]
+            {
+                let pwr_handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+                    let mut last_ac: i32 = -1;
+                    loop {
+                        std::thread::sleep(std::time::Duration::from_secs(20));
+                        let mut st = SYSTEM_POWER_STATUS::default();
+                        if unsafe { GetSystemPowerStatus(&mut st) }.is_ok() {
+                            let ac = st.ACLineStatus as i32;
+                            if last_ac != -1 && ac != last_ac && (ac == 0 || ac == 1) {
+                                show_toast(
+                                    &pwr_handle,
+                                    "DeskPilot",
+                                    if ac == 1 { "Питание: от сети" } else { "Питание: от батареи" },
+                                );
+                            }
+                            last_ac = ac;
+                        }
+                    }
+                });
+            }
+
+            // Главное окно без стандартной рамки: скруглённые углы (Win10 — регион, Win11 — DWM).
+            if let Some(main) = app.get_webview_window("main") {
+                shell::panel::apply_main_chrome(&main);
+            }
+            // Окно быстрой палитры — тоже скруглённое, без рамки DWM.
+            if let Some(palette) = app.get_webview_window("palette") {
+                shell::panel::apply_round_window(&palette, shell::panel::PANEL_RADIUS);
+            }
+
+            // Сохранённые настройки оформления: размер мини-панели и фон окна.
+            let saved = app
+                .state::<Arc<AppState>>()
+                .inner()
+                .settings
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            shell::panel::apply_panel_size(app.handle(), &saved);
+            if let Some(main) = app.get_webview_window("main") {
+                if saved.backdrop != "off" {
+                    let _ = shell::panel::set_backdrop(&main, &saved.backdrop);
+                }
+            }
+
+            // Jump List (панель задач) + явный AppUserModelID процесса.
+            shell::jumplist::set_app_user_model_id();
+            let _ = shell::jumplist::setup();
+
+            // Запуск с --url (например, из Jump List) — сразу показать палитру.
+            if std::env::args().any(|a| a == "--url") {
+                shell::hotkey::show_palette(app.handle());
+            }
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             core::config::cmd_settings,
+            core::license::cmd_license_status,
+            core::license::cmd_license_activate,
+            core::license::cmd_license_deactivate,
             core::cmd_app_info,
             data::repos::cmd_roots,
             data::repos::cmd_get_settings,
@@ -41,7 +236,40 @@ pub fn run() {
             data::repos::cmd_recent,
             data::repos::cmd_activate,
             data::repos::cmd_open_containing_folder,
+            data::repos::cmd_export_settings,
+            data::repos::cmd_import_settings,
+            shell::clipboard::cmd_clip_list,
+            shell::clipboard::cmd_clip_delete,
+            shell::clipboard::cmd_clip_clear,
+            shell::clipboard::cmd_clip_pin,
+            shell::clipboard::cmd_clip_add_snippet,
+            shell::clipboard::cmd_clip_image_data,
+            shell::clipboard::cmd_clip_copy,
+            shell::clipboard::cmd_clip_ocr,
+            cmd_set_win_v,
+            shell::hotkey::cmd_hotkeys_apply,
+            shell::desktop_sort::cmd_desktop_sort_preview,
+            shell::desktop_sort::cmd_desktop_sort_apply,
+            shell::desktop_sort::cmd_desktop_sort_undo,
+            shell::security::cmd_security_check_file,
+            shell::passwords::cmd_pm_status,
+            shell::passwords::cmd_pm_create,
+            shell::passwords::cmd_pm_unlock,
+            shell::passwords::cmd_pm_lock,
+            shell::passwords::cmd_pm_list,
+            shell::passwords::cmd_pm_save,
+            shell::passwords::cmd_pm_delete,
+            shell::passwords::cmd_pm_reveal,
+            shell::passwords::cmd_pm_copy,
+            shell::passwords::cmd_pm_use,
+            shell::passwords::cmd_pm_has_password,
+            shell::commands::cmd_command_run,
+            shell::commands::cmd_windows_accent,
+            shell::commands::cmd_screenshot,
+            shell::commands::cmd_ocr_image,
+            shell::commands::cmd_toggle_topmost,
             rules::cmd_rules,
+            rules::cmd_plugins,
             rules::cmd_save_rule,
             rules::cmd_delete_rule,
             rules::cmd_set_rule_enabled,
@@ -49,6 +277,7 @@ pub fn run() {
             rules::cmd_journal,
             rules::cmd_undo,
             search::cmd_search,
+            cmd_reindex,
             shell::integration::cmd_integration_get,
             shell::integration::cmd_integration_set,
             shell::integration::cmd_copy_path,
@@ -56,11 +285,140 @@ pub fn run() {
             shell::autostart::cmd_autostart_set,
             cmd_hide_palette,
             cmd_hide_main,
+            cmd_hide_mini,
+            cmd_set_backdrop,
+            cmd_window_minimize,
+            cmd_window_toggle_maximize,
+            cmd_window_close,
+            cmd_window_start_drag,
+            cmd_window_is_maximized,
+            cmd_platform_info,
+            cmd_notify,
+            cmd_clean_temp,
+            mini_open_full,
+            mini_open_tab,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
-    app.run(|_app_handle, _event| {});
+    app.run(|_, _| {});
+}
+
+/// Включает/выключает фон окна Mica/Acrylic: Windows 11 — DWM
+/// (DwmSetWindowAttribute), Windows 10 — Acrylic через SetWindowCompositionAttribute.
+/// `target` — метка окна (например, "main" при вызове из мини-панели).
+/// Возвращает true, если эффект применён.
+#[tauri::command]
+fn cmd_set_backdrop(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    mode: String,
+    target: Option<String>,
+) -> bool {
+    let win = target
+        .as_deref()
+        .and_then(|t| app.get_webview_window(t))
+        .unwrap_or(window);
+    let ok = shell::panel::set_backdrop(&win, &mode);
+    // Если фон переключают из мини-панели, синхронизируем класс прозрачности
+    // в главном окне (его body должен стать прозрачным под Mica/Acrylic).
+    if win.label() == "main" {
+        let js = format!(
+            "document.body.classList.toggle('backdrop-transparent', {})",
+            mode != "off"
+        );
+        let _ = win.eval(&js);
+    }
+    ok
+}
+
+/// Включить/выключить перехват Win+V (история буфера).
+#[tauri::command]
+fn cmd_set_win_v(app: tauri::AppHandle, state: State<'_, Arc<AppState>>, enabled: bool) -> bool {
+    let mut settings = state
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    settings.win_v_clipboard = enabled;
+    let statuses = shell::hotkey::apply_all(&app, &settings);
+    statuses
+        .iter()
+        .find(|s| s.id == "win_v")
+        .map(|s| s.ok && !s.active.is_empty())
+        .unwrap_or(false)
+}
+
+/// Свернуть окно (кнопка в собственной шапке главного окна).
+#[tauri::command]
+fn cmd_window_minimize(window: tauri::WebviewWindow) {
+    let _ = window.minimize();
+}
+
+/// Развернуть / восстановить окно.
+#[tauri::command]
+fn cmd_window_toggle_maximize(window: tauri::WebviewWindow) {
+    if window.is_maximized().unwrap_or(false) {
+        let _ = window.unmaximize();
+    } else {
+        let _ = window.maximize();
+    }
+}
+
+/// Закрыть окно: оно скрывается (приложение остаётся в трее).
+#[tauri::command]
+fn cmd_window_close(window: tauri::WebviewWindow) {
+    let _ = window.close();
+}
+
+/// Начать перетаскивание окна за собственную шапку.
+#[tauri::command]
+fn cmd_window_start_drag(window: tauri::WebviewWindow) {
+    let _ = window.start_dragging();
+}
+
+/// Развёрнуто ли окно (для иконки «восстановить» в шапке).
+#[tauri::command]
+fn cmd_window_is_maximized(window: tauri::WebviewWindow) -> bool {
+    window.is_maximized().unwrap_or(false)
+}
+
+/// Сведения о платформе для адаптации интерфейса (Windows 10 / Windows 11).
+#[tauri::command]
+fn cmd_platform_info() -> serde_json::Value {
+    serde_json::json!({
+        "windows11": shell::panel::is_windows11(),
+        "build": shell::panel::windows_build(),
+    })
+}
+
+/// Показать системное toast-уведомление (Windows 10/11).
+fn show_toast(app: &tauri::AppHandle, title: &str, body: &str) {
+    use tauri_plugin_notification::NotificationExt;
+    let _ = app.notification().builder().title(title).body(body).show();
+}
+
+#[tauri::command]
+fn cmd_notify(app: tauri::AppHandle, title: String, body: String) -> bool {
+    use tauri_plugin_notification::NotificationExt;
+    app.notification()
+        .builder()
+        .title(title)
+        .body(body)
+        .show()
+        .is_ok()
+}
+
+/// Безопасная очистка временных файлов пользователя (%TEMP%).
+#[tauri::command]
+fn cmd_clean_temp() -> serde_json::Value {
+    let r = shell::cleanup::clean_user_temp();
+    serde_json::json!({
+        "removed": r.removed,
+        "freed_bytes": r.freed_bytes,
+        "skipped": r.skipped,
+        "message": shell::cleanup::format_result(&r),
+    })
 }
 
 #[tauri::command]
@@ -74,5 +432,63 @@ fn cmd_hide_palette(app: tauri::AppHandle) {
 fn cmd_hide_main(app: tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.hide();
+    }
+}
+
+/// Скрыть мини-панель (Esc или программно).
+#[tauri::command]
+fn cmd_hide_mini(app: tauri::AppHandle) {
+    shell::panel::hide(&app);
+}
+
+#[tauri::command]
+fn cmd_reindex(app: tauri::AppHandle, state: State<'_, Arc<AppState>>) -> i64 {
+    use tauri::window::{ProgressBarState, ProgressBarStatus};
+    let s = state.inner().clone();
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.set_progress_bar(ProgressBarState {
+            status: Some(ProgressBarStatus::Indeterminate),
+            progress: None,
+        });
+    }
+    let app2 = app.clone();
+    std::thread::spawn(move || {
+        let _ = search::files::rebuild_index(&s);
+        if let Some(w) = app2.get_webview_window("main") {
+            let _ = w.set_progress_bar(ProgressBarState {
+                status: Some(ProgressBarStatus::None),
+                progress: None,
+            });
+        }
+    });
+    0
+}
+
+/// Развернуть мини-панель в полное главное окно.
+#[tauri::command]
+fn mini_open_full(app: tauri::AppHandle) {
+    if let Some(m) = app.get_webview_window("main") {
+        let _ = m.show();
+        let _ = m.set_focus();
+    }
+    if let Some(p) = app.get_webview_window("minipanel") {
+        let _ = p.hide();
+    }
+}
+
+/// Быстрый переход из мини-панели на вкладку главного окна.
+#[tauri::command]
+fn mini_open_tab(app: tauri::AppHandle, tab: String) {
+    if let Some(m) = app.get_webview_window("main") {
+        let script = format!(
+            "try{{var i=document.querySelector('[data-tab=\"{}\"]');if(i)i.click();}}catch(e){{}}",
+            tab
+        );
+        let _ = m.eval(&script);
+        let _ = m.show();
+        let _ = m.set_focus();
+    }
+    if let Some(p) = app.get_webview_window("minipanel") {
+        let _ = p.hide();
     }
 }

@@ -6,6 +6,8 @@ pub enum AppTheme {
     #[default]
     Dark,
     Light,
+    /// Следовать теме Windows (prefers-color-scheme).
+    System,
 }
 
 /// Пользовательские настройки.
@@ -18,6 +20,81 @@ pub struct AppSettings {
     pub file_extensions: Vec<String>,
     pub rule_interval_hours: u32,
     pub backup_interval_days: u32,
+
+    // --- Кастомизация интерфейса ---
+    /// Акцентный цвет (пресет): teal | blue | violet | green | amber | rose.
+    pub accent: String,
+    /// Фон окна: off | mica | acrylic.
+    pub backdrop: String,
+    /// Анимации, свет за курсором и размытие фона.
+    pub animations: bool,
+    /// Масштаб интерфейса в процентах (90..130).
+    pub zoom: u32,
+    /// Максимум результатов поиска (5..50).
+    pub search_limit: u32,
+    /// Размер мини-панели (логические пиксели).
+    pub panel_width: u32,
+    pub panel_height: u32,
+
+    // --- Свои цвета (HEX #RRGGBB; пустая строка — по умолчанию из темы) ---
+    pub accent_color: String,
+    pub accent_color2: String,
+    pub text_color: String,
+    pub bg_color: String,
+    pub bg_color2: String,
+    pub bg_gradient: bool,
+    /// Угол градиента фона, градусы 0..360.
+    pub bg_angle: u32,
+    pub glow_color: String,
+    /// Яркость свечения за курсором, 0..100.
+    pub glow_strength: u32,
+    /// Курсор: system | dot | ring | arrow.
+    pub cursor: String,
+    pub cursor_color: String,
+    /// Размер курсора в пикселях (8..40).
+    pub cursor_size: u32,
+
+    // --- Плотность, панель, интеграции ---
+    /// Плотность интерфейса: normal | compact.
+    pub density: String,
+    /// Прозрачность мини-панели, % (60..100).
+    pub panel_opacity: u32,
+    /// Позиция мини-панели относительно иконки трея: auto | above | below.
+    pub panel_position: String,
+    /// Авто-тема по времени суток (день/ночь).
+    pub auto_theme: bool,
+    pub auto_theme_day: u32,
+    pub auto_theme_night: u32,
+    /// Использовать акцентный цвет Windows.
+    pub use_windows_accent: bool,
+    /// Максимум записей в истории буфера обмена.
+    pub clip_limit: u32,
+
+    /// Перехватывать Win+V для вызова нашей истории буфера (если не занято системой).
+    pub win_v_clipboard: bool,
+    /// Строка поиска в главном окне скрыта и всплывает при наведении на нижний край.
+    pub search_autohide: bool,
+    /// Пользователь прошёл приветственный экран (онбординг).
+    pub onboarding_done: bool,
+
+    // --- Индивидуальные горячие клавиши (пустая строка — действие отключено) ---
+    /// История буфера обмена.
+    pub hotkey_clipboard: String,
+    /// Мини-панель у трея.
+    pub hotkey_minipanel: String,
+    /// Закрепить активное окно поверх.
+    pub hotkey_topmost: String,
+    /// Скриншот + OCR.
+    pub hotkey_screenshot: String,
+    /// Быстрая вставка сохранённого пароля.
+    pub hotkey_passwords: String,
+    /// Перехват Win+V для истории буфера (если включён флажок win_v_clipboard).
+    pub hotkey_win_v: String,
+
+    /// API-ключ VirusTotal для проверки скачанных файлов (необязательно, хранится локально).
+    pub vt_api_key: String,
+    /// Предлагать проверку нового файла в «Загрузках» на VirusTotal.
+    pub vt_prompt_downloads: bool,
 }
 
 impl Default for AppSettings {
@@ -38,7 +115,117 @@ impl Default for AppSettings {
             .collect(),
             rule_interval_hours: 1,
             backup_interval_days: 1,
+            accent: "teal".into(),
+            backdrop: "off".into(),
+            animations: true,
+            zoom: 100,
+            search_limit: 30,
+            panel_width: 400,
+            panel_height: 600,
+            accent_color: String::new(),
+            accent_color2: String::new(),
+            text_color: String::new(),
+            bg_color: String::new(),
+            bg_color2: String::new(),
+            bg_gradient: true,
+            bg_angle: 180,
+            glow_color: String::new(),
+            glow_strength: 45,
+            cursor: "system".into(),
+            cursor_color: String::new(),
+            cursor_size: 18,
+            density: "normal".into(),
+            panel_opacity: 94,
+            panel_position: "auto".into(),
+            auto_theme: false,
+            auto_theme_day: 8,
+            auto_theme_night: 20,
+            use_windows_accent: false,
+            clip_limit: 500,
+            win_v_clipboard: true,
+            search_autohide: true,
+            onboarding_done: false,
+            hotkey_clipboard: "Ctrl+Shift+V".into(),
+            hotkey_minipanel: "Ctrl+Shift+Space".into(),
+            hotkey_topmost: "Ctrl+Shift+T".into(),
+            hotkey_screenshot: "Ctrl+Shift+S".into(),
+            hotkey_passwords: "Ctrl+Shift+P".into(),
+            hotkey_win_v: "Super+V".into(),
+            vt_api_key: String::new(),
+            vt_prompt_downloads: true,
         }
+    }
+}
+
+/// Нормализует HEX-цвет (#RRGGBB / #RGB) к нижнему регистру; "" — авто;
+/// всё невалидное превращается в "".
+fn normalize_hex(v: &str) -> String {
+    let t = v.trim().to_lowercase();
+    if t.is_empty() {
+        return String::new();
+    }
+    let h = t.strip_prefix('#').unwrap_or(&t);
+    if h.len() == 6 && h.chars().all(|c| c.is_ascii_hexdigit()) {
+        format!("#{h}")
+    } else if h.len() == 3 && h.chars().all(|c| c.is_ascii_hexdigit()) {
+        let mut out = String::from("#");
+        for ch in h.chars() {
+            out.push(ch);
+            out.push(ch);
+        }
+        out
+    } else {
+        String::new()
+    }
+}
+
+impl AppSettings {
+    /// Приводит числовые настройки к допустимым диапазонам.
+    pub fn sanitized(mut self) -> Self {
+        self.zoom = self.zoom.clamp(85, 135);
+        self.search_limit = self.search_limit.clamp(5, 50);
+        self.panel_width = self.panel_width.clamp(340, 560);
+        self.panel_height = self.panel_height.clamp(420, 820);
+        if !matches!(self.accent.as_str(), "teal" | "blue" | "violet" | "green" | "amber" | "rose") {
+            self.accent = "teal".into();
+        }
+        if !matches!(self.backdrop.as_str(), "off" | "mica" | "acrylic") {
+            self.backdrop = "off".into();
+        }
+        if self.hotkey.trim().is_empty() {
+            self.hotkey = "Ctrl+Space".into();
+        }
+        self.accent_color = normalize_hex(&self.accent_color);
+        self.accent_color2 = normalize_hex(&self.accent_color2);
+        self.text_color = normalize_hex(&self.text_color);
+        self.bg_color = normalize_hex(&self.bg_color);
+        self.bg_color2 = normalize_hex(&self.bg_color2);
+        self.glow_color = normalize_hex(&self.glow_color);
+        self.cursor_color = normalize_hex(&self.cursor_color);
+        self.bg_angle %= 360;
+        self.glow_strength = self.glow_strength.min(100);
+        self.cursor_size = self.cursor_size.clamp(8, 40);
+        if !matches!(self.cursor.as_str(), "system" | "dot" | "ring" | "arrow") {
+            self.cursor = "system".into();
+        }
+        if !matches!(self.density.as_str(), "normal" | "compact") {
+            self.density = "normal".into();
+        }
+        if !matches!(self.panel_position.as_str(), "auto" | "above" | "below") {
+            self.panel_position = "auto".into();
+        }
+        self.panel_opacity = self.panel_opacity.clamp(60, 100);
+        self.auto_theme_day = self.auto_theme_day.min(23);
+        self.auto_theme_night = self.auto_theme_night.min(23);
+        self.clip_limit = self.clip_limit.clamp(50, 2000);
+        self.hotkey_clipboard = self.hotkey_clipboard.trim().to_string();
+        self.hotkey_minipanel = self.hotkey_minipanel.trim().to_string();
+        self.hotkey_topmost = self.hotkey_topmost.trim().to_string();
+        self.hotkey_screenshot = self.hotkey_screenshot.trim().to_string();
+        self.hotkey_passwords = self.hotkey_passwords.trim().to_string();
+        self.hotkey_win_v = self.hotkey_win_v.trim().to_string();
+        self.vt_api_key = self.vt_api_key.trim().to_string();
+        self
     }
 }
 

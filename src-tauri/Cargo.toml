@@ -4,11 +4,23 @@ version = "2.0.0"
 description = "Локальный помощник рабочего стола для Windows: командная палитра и умный органайзер файлов."
 authors = ["DeskPilot Dev <dev@localhost>"]
 edition = "2021"
-license = "MIT"
+license-file = "../LICENSE"
 
 [lib]
 name = "deskpilot_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "deskpilot"
+path = "src/main.rs"
+
+[[bin]]
+name = "deskpilot-cli"
+path = "src/bin/cli.rs"
+
+[[bin]]
+name = "license-tool"
+path = "src/bin/license-tool.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -18,13 +30,53 @@ tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-opener = "2"
+tauri-plugin-notification = "2"
+raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+base64 = "0.22"
+argon2 = "0.5"
+aes-gcm = "0.10"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+sha2 = "0.10"
 rusqlite = { version = "0.32", features = ["bundled"] }
 anyhow = "1"
 regex = "1"
 winreg = "0.52"
 tracing = "0.1"
+windows = { version = "0.62", features = [
+  "Win32_System_Search",
+  "Win32_System_Com",
+  "Win32_System_Ole",
+  "Win32_System_Variant",
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_System_LibraryLoader",
+  "Win32_System_DataExchange",
+  "Win32_System_Memory",
+  "Win32_System_Power",
+  "Win32_System_SystemInformation",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_System_TaskScheduler",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_Shell_PropertiesSystem",
+  "Win32_System_Com_StructuredStorage",
+  "Foundation",
+  "Foundation_Collections",
+  "Globalization",
+  "Graphics_Imaging",
+  "Media_Ocr",
+  "Storage",
+  "Storage_Streams",
+] }
+deskpilot-wasm-plugins = { path = "../crates/deskpilot-wasm-plugins" }
 
 [features]
 # By default Tauri runs in production mode; for dev builds use `cargo tauri dev`.

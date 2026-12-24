@@ -1,4 +1,7 @@
-/// Провайдер файлов: ищет по индексированным путям через таблицу items.
+/// Провайдер файлов: сканирует профиль и общие папки, индексирует имена и
+/// содержимое текстовых файлов в SQLite, ищет по имени и содержанию.
+use std::path::{Path, PathBuf};
+
 use crate::data::AppState;
 
 pub struct IndexedItem {
@@ -6,123 +9,376 @@ pub struct IndexedItem {
     pub path: String,
 }
 
-/// Возвращает файлы из индекса, чьё имя содержит запрос.
-pub fn scan_indexed_files(state: &AppState, query: &str) -> Vec<IndexedItem> {
-    let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
+/// Расширения текстовых файлов, содержимое которых индексируем.
+const TEXT_EXTS: &[&str] = &[
+    "txt", "md", "csv", "log", "ini", "cfg", "conf", "yml", "yaml", "tsv", "json",
+];
 
-    // Поиск по имени: LIKE с экранированием (простая версия).
-    let like = format!("%{}%", query.replace('%', "\\%").replace('_', "\\_"));
-    let mut stmt = match conn.prepare(
-        "SELECT path, name FROM items WHERE name LIKE ?1 ESCAPE '\\' ORDER BY name LIMIT 200",
-    ) {
-        Ok(s) => s,
-        Err(_) => return vec![],
-    };
+/// Максимальный размер текстового файла для индексации содержимого (1 МБ).
+const MAX_TEXT_SIZE: u64 = 1 * 1024 * 1024;
 
-    let rows_result = stmt.query_map(rusqlite::params![like], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-        ))
-    });
+/// Максимум символов содержимого одного файла в индексе (100 КБ).
+const MAX_CONTENT_CHARS: usize = 100_000;
 
-    let rows = match rows_result {
-        Ok(rows) => rows,
-        Err(_) => return vec![],
-    };
+/// Корни по умолчанию: USERPROFILE и C:\Users\Public.
+/// Служебные каталоги внутри (AppData, Windows и т.п.) отсекаются в scan_tree.
+fn default_roots() -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
 
-    rows.filter_map(|row| {
-        let Ok((path, name)) = row else {
-            return None;
-        };
-        Some(IndexedItem { name, path })
-    })
-    .collect()
-}
-
-/// Заполняет/обновляет индекс из корней (вызывается при старте и при смене корней).
-#[allow(dead_code)]
-pub fn rebuild_index(state: &AppState) -> usize {
-    let roots: Vec<String> = state
-        .settings
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .roots
-        .clone();
-
-    let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
-    let _ = conn.execute("DELETE FROM items", []);
-    let mut count = 0usize;
-
-    // Транзакция: вставляем пакетами.
-    let _ = conn.execute("BEGIN", []);
-
-    {
-        let mut seen: std::collections::HashSet<String> = Default::default();
-        let mut stack: Vec<String> = Vec::new();
-        for root in &roots {
-            if std::path::Path::new(root).is_dir() {
-                stack.push(root.clone());
-            }
-        }
-
-        while let Some(dir) = stack.pop() {
-            let entries = match std::fs::read_dir(&dir) {
-                Ok(e) => e,
-                Err(_) => continue,
-            };
-
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let path_str = path.to_string_lossy().to_string();
-                let Ok(meta) = entry.metadata() else { continue };
-
-                if meta.is_dir() {
-                    stack.push(path_str);
-                } else if meta.is_file() {
-                    let lower = path_str.to_lowercase();
-                    if !seen.insert(lower) {
-                        continue;
-                    }
-
-                    let name = entry.file_name().to_string_lossy().to_string();
-                    let parent = path
-                        .parent()
-                        .map(|p| p.to_string_lossy().to_string())
-                        .unwrap_or_default();
-                    let now = crate::data::repos::now_iso();
-
-                    let ext = path
-                        .extension()
-                        .map(|e| e.to_string_lossy().to_lowercase())
-                        .unwrap_or_default();
-
-                    // Индексируем только известные расширения.
-                    let exts: std::collections::HashSet<String> = [
-                        "exe", "lnk", "bat", "cmd", "msc", "txt", "md", "csv", "json", "xml",
-                        "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pdf", "png", "jpg", "jpeg",
-                        "gif", "bmp", "webp", "svg", "zip", "7z", "rar",
-                    ]
-                    .iter()
-                    .map(|s| s.to_string())
-                    .collect();
-
-                    if !exts.contains(ext.as_str()) {
-                        continue;
-                    }
-
-                    let kind = if ext == "lnk" || ext == "exe" { "app" } else { "file" };
-                    let _ = conn.execute(
-                        "INSERT OR IGNORE INTO items (path, name, kind, parent_dir, last_used_utc, indexed_at_utc)
-                         VALUES (?1, ?2, ?3, ?4, NULL, ?5)",
-                        rusqlite::params![path_str, name, kind, parent, now],
-                    );
-                    count += 1;
-                }
-            }
+    if let Ok(p) = std::env::var("USERPROFILE") {
+        let d = Path::new(&p).to_path_buf();
+        if d.is_dir() {
+            roots.push(d);
         }
     }
 
-    let _ = conn.execute("COMMIT", []);
+    let public = std::env::var("PUBLIC").unwrap_or_else(|_| "C:\\Users\\Public".into());
+    let pubd = Path::new(&public).to_path_buf();
+    if pubd.is_dir() {
+        roots.push(pubd);
+    }
+
+    roots
+}
+
+/// Возвращает корни для сканирования: настроенные абсолютные пути, иначе — дефолтные.
+pub fn scan_roots(state: &AppState) -> Vec<String> {
+    let roots: Vec<String> = state.settings.lock().unwrap_or_else(|e| e.into_inner()).roots.clone();
+
+    let valid: Vec<String> = roots
+        .iter()
+        .filter(|r| Path::new(r).is_absolute() && Path::new(r).is_dir())
+        .cloned()
+        .collect();
+
+    if valid.is_empty() {
+        default_roots().into_iter().map(|p| p.to_string_lossy().to_string()).collect()
+    } else {
+        valid
+    }
+}
+
+/// Ищет по имени (name_lower) и по содержимому (file_text.content в нижнем регистре).
+/// Использует отдельное читающее соединение: поиск не ждёт фоновую индексацию.
+pub fn scan_indexed_files(state: &AppState, query: &str) -> Vec<IndexedItem> {
+    let conn = state.reader.lock().unwrap_or_else(|e| e.into_inner());
+    let q = query.trim();
+    if q.is_empty() {
+        return vec![];
+    }
+
+    let tokens: Vec<String> = q.split_whitespace().map(|t| t.to_lowercase()).collect();
+    let mut items: Vec<IndexedItem> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = Default::default();
+
+    // 1. По имени файла (в нижнем регистре): каждое слово запроса должно встретиться (AND).
+    if !tokens.is_empty() {
+        let mut sql = String::from("SELECT path, name FROM items WHERE ");
+        let mut params: Vec<String> = Vec::new();
+        for (i, tok) in tokens.iter().enumerate() {
+            if i > 0 {
+                sql.push_str(" AND ");
+            }
+            sql.push_str("instr(name_lower, ?) > 0");
+            params.push(tok.clone());
+        }
+        sql.push_str(" ORDER BY name_lower LIMIT 300");
+
+        collect_rows(&conn, &sql, &params, &mut items, &mut seen);
+    }
+
+    // 1b. Нечёткий fallback по имени: подпоследовательность символов ("rdme" → "README.md").
+    // Шаблон состоит только из букв/цифр и '%', поэтому экранирование не нужно.
+    let fuzzy = fuzzy_like_pattern(q);
+    if let Some(pattern) = fuzzy {
+        collect_rows(
+            &conn,
+            "SELECT path, name FROM items WHERE name_lower LIKE ?1 ORDER BY name_lower LIMIT 150",
+            &[pattern],
+            &mut items,
+            &mut seen,
+        );
+    }
+
+    // 2. По содержимому (низкий приоритет): все слова запроса в тексте.
+    if !tokens.is_empty() && q.chars().count() >= 3 {
+        let mut sql = String::from(
+            "SELECT ft.path, i.name FROM file_text ft JOIN items i ON i.path = ft.path WHERE ",
+        );
+        let mut params: Vec<String> = Vec::new();
+        for (i, tok) in tokens.iter().enumerate() {
+            if i > 0 {
+                sql.push_str(" AND ");
+            }
+            sql.push_str("instr(ft.content, ?) > 0");
+            params.push(tok.clone());
+        }
+        sql.push_str(" ORDER BY ft.path LIMIT 150");
+
+        collect_rows(&conn, &sql, &params, &mut items, &mut seen);
+    }
+
+    items
+}
+
+/// Выполняет запрос (path, name) и добавляет результаты, отсекая дубли по пути.
+fn collect_rows(
+    conn: &rusqlite::Connection,
+    sql: &str,
+    params: &[String],
+    items: &mut Vec<IndexedItem>,
+    seen: &mut std::collections::HashSet<String>,
+) {
+    let Ok(mut stmt) = conn.prepare(sql) else {
+        return;
+    };
+    let refs: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p as &dyn rusqlite::ToSql).collect();
+    let Ok(rows) = stmt.query_map(refs.as_slice(), |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+    }) else {
+        return;
+    };
+    for row in rows.flatten() {
+        if seen.insert(row.0.clone()) {
+            items.push(IndexedItem { name: row.1, path: row.0 });
+        }
+    }
+}
+
+/// LIKE-шаблон для нечёткого совпадения: "%r%d%m%e%".
+/// None — если запрос короче 3 символов или содержит не-буквенно-цифровые символы.
+pub fn fuzzy_like_pattern(query: &str) -> Option<String> {
+    let q = query.trim().to_lowercase();
+    let chars: Vec<char> = q.chars().filter(|c| c.is_alphanumeric()).collect();
+    if chars.len() < 3 {
+        return None;
+    }
+    let mut out = String::from("%");
+    for c in chars {
+        out.push(c);
+        out.push('%');
+    }
+    Some(out)
+}
+
+/// Заполняет/обновляет индекс из корней. Возвращает число проиндексированных файлов.
+pub fn rebuild_index(state: &AppState) -> usize {
+    rebuild_index_inner(state, true, true)
+}
+
+/// Быстрая переиндексация без VACUUM и без перечитывания содержимого уже
+/// известных текстовых файлов — для наблюдателя за ФС (ReadDirectoryChangesW).
+pub fn rebuild_index_quick(state: &AppState) -> usize {
+    rebuild_index_inner(state, false, false)
+}
+
+fn rebuild_index_inner(state: &AppState, vacuum: bool, refresh_text: bool) -> usize {
+    let roots = scan_roots(state);
+
+    let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = conn.execute_batch("BEGIN");
+    if refresh_text {
+        // Полная переиндексация: пересобираем содержимое начисто.
+        let _ = conn.execute_batch("DELETE FROM file_text");
+    }
+
+    let mut count = 0usize;
+
+    for root in &roots {
+        if !Path::new(root).is_dir() {
+            continue;
+        }
+        count += scan_tree(&conn, Path::new(root), refresh_text);
+    }
+
+    let _ = conn.execute_batch("COMMIT");
+
+    // Индекс изменился — сбрасываем кэш результатов поиска.
+    state
+        .search_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+
+    if vacuum {
+        // Сжимаем базу, если она разрослась (после очистки file_text).
+        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
+        let _ = conn.execute_batch("VACUUM");
+    }
+
     count
 }
+
+fn scan_tree(conn: &rusqlite::Connection, start: &Path, refresh_text: bool) -> usize {
+    let mut count = 0usize;
+    let mut stack: Vec<(PathBuf, usize)> = vec![(start.to_path_buf(), 0)];
+    let max_entries = 300_000usize;
+    let max_depth = 22usize;
+
+    while let Some((dir, depth)) = stack.pop() {
+        if count > max_entries {
+            break;
+        }
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+
+        for entry in entries.flatten() {
+            // file_type() не следует по симлинкам/джанкшенам (Application Data и т.п.).
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_symlink() {
+                continue;
+            }
+            let path = entry.path();
+            let lower = path.to_string_lossy().to_lowercase();
+
+            // Пропускаем служебные каталоги внутри профиля.
+            if ft.is_dir() {
+                if depth >= max_depth {
+                    continue;
+                }
+                let n = entry.file_name().to_string_lossy().to_lowercase();
+                if SKIP_DIRS.contains(&n.as_str()) {
+                    continue;
+                }
+                stack.push((path.clone(), depth + 1));
+                continue;
+            }
+
+            if !ft.is_file() {
+                continue;
+            }
+
+            let Ok(meta) = entry.metadata() else { continue };
+
+            // Только известные расширения.
+            let Some(ext) = path.extension().map(|e| e.to_string_lossy().to_lowercase()) else {
+                continue;
+            };
+
+            let is_text = TEXT_EXTS.contains(&ext.as_str());
+            let is_known = is_text || known_binary_ext(&ext);
+
+            if !is_known {
+                continue;
+            }
+
+            let name = entry.file_name().to_string_lossy().to_string();
+            let name_lower = name.to_lowercase();
+            let parent = path.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+            let now = crate::data::repos::now_iso();
+
+            let kind = if ext == "lnk" || ext == "exe" { "app" } else { "file" };
+
+            // Обновляем имя/путь, но НЕ затираем счётчик использования.
+            let _ = conn.execute(
+                "INSERT INTO items (path, name, name_lower, kind, parent_dir, last_used_utc, use_count, indexed_at_utc)
+                 VALUES (?1, ?2, ?3, ?4, ?5, NULL, 0, ?6)
+                 ON CONFLICT(path) DO UPDATE SET
+                    name = excluded.name,
+                    name_lower = excluded.name_lower,
+                    kind = excluded.kind,
+                    parent_dir = excluded.parent_dir,
+                    indexed_at_utc = excluded.indexed_at_utc",
+                rusqlite::params![lower, name, name_lower, kind, parent, now],
+            );
+
+            // Содержимое текстовых файлов.
+            if is_text && meta.len() <= MAX_TEXT_SIZE {
+                index_text_content(conn, &path, &lower, meta.len(), refresh_text);
+            }
+
+            count += 1;
+        }
+    }
+
+    count
+}
+
+fn index_text_content(
+    conn: &rusqlite::Connection,
+    path: &Path,
+    lower_path: &str,
+    size: u64,
+    refresh: bool,
+) {
+    if size == 0 {
+        return;
+    }
+    if !refresh {
+        // Быстрая переиндексация: уже известные текстовые файлы не перечитываем.
+        let exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM file_text WHERE path = ?1)",
+                rusqlite::params![lower_path],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|v| v != 0)
+            .unwrap_or(false);
+        if exists {
+            return;
+        }
+    }
+    let content = std::fs::read_to_string(path).unwrap_or_default();
+    if content.is_empty() {
+        return;
+    }
+    // Обрезаем по границе символа (без паники на кириллице).
+    let content: &str = match content.char_indices().nth(MAX_CONTENT_CHARS) {
+        Some((idx, _)) => &content[..idx],
+        None => &content,
+    };
+    // Храним текст в нижнем регистре: поиск по содержимому регистронезависим
+    // в том числе для кириллицы (SQLite LIKE/lower — только ASCII).
+    let content_lower = content.to_lowercase();
+    let now = crate::data::repos::now_iso();
+    let _ = conn.execute(
+        "INSERT OR REPLACE INTO file_text (path, content, indexed_at_utc) VALUES (?1, ?2, ?3)",
+        rusqlite::params![lower_path, content_lower, now],
+    );
+}
+
+fn known_binary_ext(ext: &str) -> bool {
+    matches!(
+        ext,
+        "exe" | "lnk" | "bat" | "cmd" | "msc" | "doc" | "docx" | "xls" | "xlsx"
+            | "ppt" | "pptx" | "pdf" | "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp"
+            | "svg" | "zip" | "7z" | "rar"
+    )
+}
+
+const SKIP_DIRS: [&str; 32] = [
+    "$recycle.bin",
+    "system volume information",
+    "$windows.~bt",
+    "$windows.~ws",
+    "windows",
+    "windowssxs",
+    "program files",
+    "program files (x86)",
+    ".git",
+    "node_modules",
+    "nvidia",
+    "intel",
+    "amd",
+    "recovery",
+    "appdata",
+    "ntuser.dat",
+    "ntuser.dat.log",
+    "ntuser.ini",
+    "ntuser.pol",
+    "default",
+    "public",
+    "cookies",
+    "application data",
+    "local settings",
+    "my documents",
+    "nethood",
+    "printhood",
+    "recent",
+    "sendto",
+    "start menu",
+    "templates",
+    "мои документы",
+];

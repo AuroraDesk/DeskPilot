@@ -22,3 +22,10 @@ _reference/
 
 # MultiTool internal state (local, never committed)
 .gigatool/
+.multitool/
+
+# Готовые сборки и архивы для релизов (публикуются отдельно, не в git)
+dist/
+
+# Секреты продавца: приватный ключ лицензий (никогда не коммитить и не класть в установщик)
+.secrets/
