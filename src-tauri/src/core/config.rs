@@ -110,6 +110,19 @@ pub struct AppSettings {
     pub update_token: String,
     /// Автоматически проверять обновления при запуске и периодически.
     pub update_auto_check: bool,
+
+    // --- Сейф файлов ---
+    /// Автоблокировка сейфа по бездействию, минут (1..240).
+    pub safe_auto_lock_minutes: u32,
+    /// Скрыть раздел «Сейф» в боковой панели.
+    pub safe_hidden: bool,
+    /// Хэш PIN для открытия скрытого раздела (Argon2id; не пароль сейфа).
+    pub safe_pin_hash: String,
+
+    // --- Оптимизация ПК ---
+    pub maintenance_enabled: bool,
+    pub maintenance_interval_days: u32,
+    pub maintenance_last_run: i64,
 }
 
 impl Default for AppSettings {
@@ -171,6 +184,12 @@ impl Default for AppSettings {
             update_feed_url: DEFAULT_UPDATE_FEED_URL.into(),
             update_token: String::new(),
             update_auto_check: true,
+            safe_auto_lock_minutes: 5,
+            safe_hidden: false,
+            safe_pin_hash: String::new(),
+            maintenance_enabled: false,
+            maintenance_interval_days: 7,
+            maintenance_last_run: 0,
         }
     }
 }
@@ -248,6 +267,9 @@ impl AppSettings {
             self.update_feed_url = DEFAULT_UPDATE_FEED_URL.into();
         }
         self.update_token = self.update_token.trim().chars().take(500).collect();
+        self.safe_auto_lock_minutes = self.safe_auto_lock_minutes.clamp(1, 240);
+        self.safe_pin_hash = self.safe_pin_hash.trim().chars().take(300).collect();
+        self.maintenance_interval_days = self.maintenance_interval_days.clamp(1, 90);
         self
     }
 }

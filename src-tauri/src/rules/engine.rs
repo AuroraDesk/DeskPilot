@@ -140,6 +140,12 @@ fn apply(state: &AppState, operation: &PlannedOperation) -> OperationReport {
         message: Some(msg.to_string()),
     };
 
+    if crate::shell::safe::path_is_safe(state, &operation.source_path)
+        || crate::shell::safe::path_is_safe(state, &operation.destination_path)
+    {
+        return skipped("файл сейфа исключён из правил");
+    }
+
     if !operation.is_executable() {
         return OperationReport {
             operation: operation.clone(),

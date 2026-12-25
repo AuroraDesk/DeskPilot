@@ -700,3 +700,38 @@ body.mini-window .search-reveal, body.palette-window .search-reveal { display: n
   overflow: auto;
 }
 .update-notes[hidden] { display: none; }
+
+/* ================= Сейф файлов ================= */
+.nav-item[hidden], .safe-pin-trigger[hidden] { display: none !important; }
+.rail-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.safe-pin-trigger {
+  background: transparent; border: 1px solid var(--border); border-radius: 8px;
+  color: var(--text-dim); cursor: pointer; padding: 3px 7px; font-size: 12px; line-height: 1.4;
+}
+.safe-pin-trigger:hover { color: var(--text); border-color: var(--border-hover); }
+.safe-warning {
+  padding: 10px 12px; border: 1px solid rgba(234, 179, 8, 0.35);
+  background: rgba(234, 179, 8, 0.08); border-radius: 10px;
+  color: #fde68a; font-size: 12.5px; line-height: 1.5; margin-bottom: 10px;
+}
+.safe-confirm { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-dim); margin: 10px 0; }
+.safe-toolbar { align-items: stretch; }
+.safe-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 4px; border-bottom: 1px solid var(--border); }
+.safe-item-info { flex: 1; min-width: 180px; display: flex; flex-direction: column; gap: 2px; }
+.safe-folder { display: inline-block; font-size: 11px; color: var(--accent-2); margin-right: 6px; }
+.safe-actions { display: flex; gap: 4px; flex-wrap: wrap; }
+#safe-recovery-code { margin: 10px 0; }
+
+/* ================= Оптимизация ПК ================= */
+.opt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; }
+.opt-card { padding: 18px; }
+.opt-card .card-head { margin-bottom: 8px; }
+.opt-card h3 { margin: 0; font-size: 15px; }
+.opt-result { max-height: 280px; overflow: auto; margin-top: 8px; }
+.opt-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--border); font-size: 12.5px; }
+.opt-row:last-child { border-bottom: none; }
+.opt-row-main { min-width: 0; flex: 1; word-break: break-word; }
+.opt-pre { white-space: pre-wrap; word-break: break-word; font: 12px/1.45 Consolas, monospace; color: var(--text-dim); margin: 0; }
+.opt-sub { color: var(--text-dim); font-size: 11.5px; }
+.opt-check { display: flex; align-items: center; gap: 8px; }
+.opt-actions { display: flex; gap: 4px; flex-wrap: wrap; }

@@ -57,6 +57,7 @@ pub fn run() {
         .manage(state)
         .manage(executor)
         .manage(shell::passwords::PmState::default())
+        .manage(shell::safe::SafeState::default())
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             // Повторный запуск: --url → палитра поиска, иначе — главное окно.
             if args.iter().any(|a| a == "--url") {
@@ -94,6 +95,9 @@ pub fn run() {
                 if matches!(window.label(), "main" | "minipanel" | "palette") =>
             {
                 api.prevent_close();
+                if window.label() == "main" {
+                    shell::safe::lock_from_app(window.app_handle());
+                }
                 let _ = window.hide();
             }
             _ => {}
@@ -112,6 +116,12 @@ pub fn run() {
 
             // Наблюдение за «Загрузками»: предложение проверить новый файл на VirusTotal.
             shell::security::start_download_watcher(app.handle().clone());
+
+            // Сейф: автоблокировка по бездействию, блокировке экрана и после сна.
+            shell::safe::start_guard(app.handle().clone());
+
+            // Плановое обслуживание ПК.
+            shell::optimizer::start_maintenance_scheduler(app.handle().clone());
 
             shell::tray::init_tray(app)?;
             {
@@ -252,6 +262,43 @@ pub fn run() {
             shell::desktop_sort::cmd_desktop_sort_apply,
             shell::desktop_sort::cmd_desktop_sort_undo,
             shell::security::cmd_security_check_file,
+            shell::safe::cmd_safe_status,
+            shell::safe::cmd_safe_create,
+            shell::safe::cmd_safe_unlock,
+            shell::safe::cmd_safe_recover,
+            shell::safe::cmd_safe_lock,
+            shell::safe::cmd_safe_list,
+            shell::safe::cmd_safe_add,
+            shell::safe::cmd_safe_extract,
+            shell::safe::cmd_safe_delete,
+            shell::safe::cmd_safe_set_auto_lock,
+            shell::safe::cmd_safe_pin_set,
+            shell::safe::cmd_safe_verify_pin,
+            shell::safe::cmd_safe_set_hidden,
+            shell::safe::cmd_safe_pick_file,
+            shell::safe::cmd_safe_pick_folder,
+            shell::optimizer::cmd_opt_startup_list,
+            shell::optimizer::cmd_opt_startup_set,
+            shell::optimizer::cmd_opt_cleanup_scan,
+            shell::optimizer::cmd_opt_cleanup_apply,
+            shell::optimizer::cmd_opt_disk_scan,
+            shell::optimizer::cmd_opt_drives,
+            shell::optimizer::cmd_opt_duplicates_scan,
+            shell::optimizer::cmd_opt_duplicates_delete,
+            shell::optimizer::cmd_opt_processes,
+            shell::optimizer::cmd_opt_process_kill,
+            shell::optimizer::cmd_opt_autostart_analysis,
+            shell::optimizer::cmd_opt_disk_health,
+            shell::optimizer::cmd_opt_boot_report,
+            shell::optimizer::cmd_opt_power_info,
+            shell::optimizer::cmd_opt_power_set,
+            shell::optimizer::cmd_opt_visual_set,
+            shell::optimizer::cmd_opt_programs_list,
+            shell::optimizer::cmd_opt_program_uninstall,
+            shell::optimizer::cmd_opt_program_leftovers,
+            shell::optimizer::cmd_opt_maintenance_info,
+            shell::optimizer::cmd_opt_maintenance_set,
+            shell::optimizer::cmd_opt_maintenance_run,
             shell::updater::cmd_updater_check,
             shell::updater::cmd_updater_install,
             shell::passwords::cmd_pm_status,
@@ -354,6 +401,9 @@ fn cmd_set_win_v(app: tauri::AppHandle, state: State<'_, Arc<AppState>>, enabled
 /// Свернуть окно (кнопка в собственной шапке главного окна).
 #[tauri::command]
 fn cmd_window_minimize(window: tauri::WebviewWindow) {
+    if window.label() == "main" {
+        shell::safe::lock_from_app(window.app_handle());
+    }
     let _ = window.minimize();
 }
 
@@ -432,6 +482,7 @@ fn cmd_hide_palette(app: tauri::AppHandle) {
 
 #[tauri::command]
 fn cmd_hide_main(app: tauri::AppHandle) {
+    shell::safe::lock_from_app(&app);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.hide();
     }

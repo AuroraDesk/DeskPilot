@@ -48,6 +48,12 @@
         <button class="nav-item" data-tab="clipboard">
           <span class="nav-ico">📋</span><span>Буфер</span>
         </button>
+        <button class="nav-item" data-tab="safe" id="nav-safe">
+          <span class="nav-ico">🔐</span><span>Сейф</span>
+        </button>
+        <button class="nav-item" data-tab="optimization" id="nav-optimization">
+          <span class="nav-ico">⚡</span><span>Оптимизация</span>
+        </button>
         <button class="nav-item" data-tab="schedule">
           <span class="nav-ico">◔</span><span>Расписание</span>
         </button>
@@ -60,6 +66,7 @@
       </nav>
 
       <div class="rail-foot">
+        <button class="safe-pin-trigger" id="safe-pin-trigger" title="Скрытый раздел «Сейф»" aria-label="Открыть скрытый раздел Сейф" hidden>🔒</button>
         <span class="pill" id="version">v…</span>
       </div>
     </aside>
@@ -152,6 +159,146 @@
         </div>
       </section>
 
+      <!-- ===== СЕЙФ ===== -->
+      <section id="view-safe" class="view">
+        <div class="card">
+          <div class="card-head"><h2>Сейф</h2><span class="chip" id="safe-status-chip">—</span></div>
+
+          <div id="safe-setup" hidden>
+            <div class="safe-warning">
+              <b>Внимание:</b> пароль сейфа нигде не хранится и не восстанавливается. Если забыть пароль, файлы можно открыть только по коду восстановления. Обязательно сохраните код восстановления после создания — без него данные будут потеряны.
+            </div>
+            <p class="caption">Создайте пароль сейфа (минимум 8 символов). Файлы шифруются AES-256-GCM, имена и структура папок внутри сейфа тоже зашифрованы.</p>
+            <input id="safe-create-password" class="text-input" type="password" placeholder="Пароль сейфа" autocomplete="new-password" />
+            <input id="safe-create-password2" class="text-input" type="password" placeholder="Повторите пароль" autocomplete="new-password" />
+            <div class="row"><button class="btn btn-primary" id="safe-create-btn">Создать сейф</button></div>
+            <p class="caption" id="safe-create-msg"></p>
+          </div>
+
+          <div id="safe-recovery" hidden>
+            <div class="safe-warning"><b>Сохраните код восстановления!</b> Он показывается один раз. Если пароль будет забыт, только этот код поможет восстановить доступ к файлам.</div>
+            <div class="key-box" id="safe-recovery-code"></div>
+            <div class="row">
+              <button class="btn btn-primary" id="safe-recovery-copy">Скопировать код</button>
+              <button class="btn" id="safe-recovery-download">Скачать .txt</button>
+            </div>
+            <label class="safe-confirm"><input type="checkbox" id="safe-recovery-ack" /> Я сохранил(а) код восстановления</label>
+            <div class="row"><button class="btn btn-primary" id="safe-recovery-continue" disabled>Продолжить</button></div>
+            <p class="caption" id="safe-recovery-msg"></p>
+          </div>
+
+          <div id="safe-locked" hidden>
+            <p class="caption">Введите пароль сейфа.</p>
+            <input id="safe-unlock-password" class="text-input" type="password" placeholder="Пароль сейфа" autocomplete="current-password" />
+            <div class="row"><button class="btn btn-primary" id="safe-unlock-btn">Открыть сейф</button></div>
+            <p class="error" id="safe-unlock-msg"></p>
+            <div class="row"><button class="btn btn-mini" id="safe-recover-toggle">Забыли пароль? Восстановить по коду</button></div>
+            <div id="safe-recover-fields" hidden>
+              <input id="safe-recover-code" class="text-input" placeholder="SAFE-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" autocomplete="off" />
+              <input id="safe-recover-password" class="text-input" type="password" placeholder="Новый пароль сейфа" autocomplete="new-password" />
+              <div class="row"><button class="btn btn-primary" id="safe-recover-btn">Восстановить доступ</button></div>
+              <p class="caption" id="safe-recover-msg"></p>
+            </div>
+          </div>
+
+          <div id="safe-open" hidden>
+            <div class="row safe-toolbar">
+              <input id="safe-add-path" class="text-input" placeholder="Путь к файлу для добавления…" autocomplete="off" />
+              <button class="btn" id="safe-pick-file">Обзор…</button>
+            </div>
+            <div class="row">
+              <input id="safe-add-folder" class="text-input" placeholder="Папка внутри сейфа (необязательно), например Работа/Договоры" autocomplete="off" />
+              <button class="btn btn-primary" id="safe-add-btn">Добавить в сейф</button>
+              <button class="btn" id="safe-lock-btn">Заблокировать</button>
+            </div>
+            <p class="caption">Файл шифруется и переносится в сейф, оригинал удаляется. Имена и папки внутри сейфа зашифрованы.</p>
+            <p class="caption" id="safe-add-msg"></p>
+            <ul id="safe-list" class="plain-list safe-list"></ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== ОПТИМИЗАЦИЯ ПК ===== -->
+      <section id="view-optimization" class="view">
+        <div class="card">
+          <div class="card-head"><h2>Оптимизация ПК</h2><span class="chip" id="opt-status-chip">Готово</span></div>
+          <p class="caption">Безопасные инструменты без «чистки реестра» и слепого отключения служб. Удаление файлов — после подтверждения; автозагрузку можно вернуть обратно.</p>
+        </div>
+        <div class="opt-grid">
+          <div class="card opt-card">
+            <div class="card-head"><h3>Автозагрузка</h3><button class="btn btn-mini" id="opt-startup-refresh">Обновить</button></div>
+            <p class="caption">Отключайте лишние программы при старте Windows. Для HKCU и папки пользователя доступно включение обратно.</p>
+            <ul id="opt-startup-list" class="plain-list small opt-result"></ul>
+          </div>
+
+          <div class="card opt-card">
+            <div class="card-head"><h3>Расширенная очистка</h3><button class="btn btn-mini" id="opt-clean-scan">Сканировать</button></div>
+            <p class="caption">Временные файлы, кэш браузеров, дампы, отчёты об ошибках, миниатюры и корзина. Сначала предпросмотр, затем очистка выбранных категорий.</p>
+            <ul id="opt-clean-list" class="plain-list small opt-result"></ul>
+            <div class="row"><button class="btn btn-primary" id="opt-clean-apply">Очистить выбранное</button></div>
+            <p class="caption" id="opt-clean-msg"></p>
+          </div>
+
+          <div class="card opt-card">
+            <div class="card-head"><h3>Анализ диска</h3></div>
+            <div class="row"><input id="opt-disk-root" class="text-input" placeholder="C:\ или папка" /><button class="btn" id="opt-disk-scan">Сканировать</button></div>
+            <div id="opt-disk-result" class="opt-result"></div>
+          </div>
+
+          <div class="card opt-card">
+            <div class="card-head"><h3>Поиск дубликатов</h3></div>
+            <div class="row"><input id="opt-dup-root" class="text-input" placeholder="Папка (по умолчанию Downloads)" /><button class="btn btn-mini" id="opt-dup-pick">Обзор…</button></div>
+            <div class="row"><input id="opt-dup-min" class="text-input" type="number" min="1" value="100" style="max-width:110px" /><span class="caption">КБ минимум</span><button class="btn btn-primary" id="opt-dup-scan">Найти дубликаты</button></div>
+            <div id="opt-dup-result" class="opt-result"></div>
+          </div>
+
+          <div class="card opt-card">
+            <div class="card-head"><h3>Монитор нагрузки</h3><button class="btn btn-mini" id="opt-proc-refresh">Обновить</button></div>
+            <p class="caption">Топ процессов по CPU и памяти. Завершение — только после подтверждения.</p>
+            <div id="opt-proc-result" class="opt-result"></div>
+          </div>
+
+          <div class="card opt-card">
+            <div class="card-head"><h3>Задачи и службы</h3><button class="btn btn-mini" id="opt-tasks-scan">Показать</button></div>
+            <p class="caption">Сторонние задачи планировщика и автоматические службы — только просмотр.</p>
+            <div id="opt-tasks-result" class="opt-result"></div>
+          </div>
+
+          <div class="card opt-card">
+            <div class="card-head"><h3>Здоровье дисков</h3><button class="btn btn-mini" id="opt-health-scan">Проверить</button></div>
+            <div id="opt-health-result" class="opt-result"></div>
+          </div>
+
+          <div class="card opt-card">
+            <div class="card-head"><h3>Время загрузки</h3><button class="btn btn-mini" id="opt-boot-scan">Отчёт</button></div>
+            <div id="opt-boot-result" class="opt-result"></div>
+          </div>
+
+          <div class="card opt-card">
+            <div class="card-head"><h3>Питание и эффекты</h3></div>
+            <div id="opt-power-plans" class="row"></div>
+            <label class="switch-row"><span>Анимации Windows</span><input type="checkbox" id="opt-anim-toggle" class="switch" /></label>
+            <label class="switch-row"><span>Прозрачность окон</span><input type="checkbox" id="opt-trans-toggle" class="switch" /></label>
+            <div class="row"><button class="btn" id="opt-effects-save">Применить эффекты</button></div>
+            <p class="caption" id="opt-power-msg"></p>
+          </div>
+
+          <div class="card opt-card">
+            <div class="card-head"><h3>Установленные программы</h3><button class="btn btn-mini" id="opt-programs-refresh">Обновить</button></div>
+            <div id="opt-programs-result" class="opt-result"></div>
+            <p class="caption" id="opt-programs-msg"></p>
+          </div>
+
+          <div class="card opt-card">
+            <div class="card-head"><h3>Плановое обслуживание</h3></div>
+            <label class="switch-row"><span>Автоматически выполнять безопасную очистку</span><input type="checkbox" id="opt-maint-enabled" class="switch" /></label>
+            <div class="row"><input id="opt-maint-days" class="text-input" type="number" min="1" max="90" value="7" style="max-width:110px" /><span class="caption">раз в N дней</span><button class="btn" id="opt-maint-save">Сохранить</button></div>
+            <div class="row"><button class="btn btn-primary" id="opt-maint-run">Запустить обслуживание сейчас</button></div>
+            <p class="caption" id="opt-maint-msg"></p>
+          </div>
+        </div>
+      </section>
+
       <!-- ===== НАСТРОЙКИ ===== -->
       <section id="view-settings" class="view">
         <div class="card">
@@ -163,8 +310,9 @@
             <button class="settings-tab" data-page="clip">Буфер</button>
             <button class="settings-tab" data-page="search">Поиск</button>
             <button class="settings-tab" data-page="keys">Клавиши</button>
-            <button class="settings-tab" data-page="passwords">Пароли</button>
-            <button class="settings-tab" data-page="license">Лицензия</button>
+        <button class="settings-tab" data-page="passwords">Пароли</button>
+        <button class="settings-tab" data-page="safe">Сейф</button>
+        <button class="settings-tab" data-page="license">Лицензия</button>
             <button class="settings-tab" data-page="system">Система</button>
           </nav>
 
@@ -440,6 +588,19 @@
             <ul id="pm-list" class="plain-list small"></ul>
           </div>
           </div>
+          <div class="settings-page" data-page="safe" id="safe-settings-page">
+          <h3>Сейф</h3>
+          <p class="caption">Файлы сейфа хранятся зашифрованными в отдельной папке данных приложения и исключены из поиска, индекса, правил и истории файлов.</p>
+          <label class="field"><span>Автоблокировка по бездействию, минут (1–240)</span><input id="safe-auto-minutes" type="number" min="1" max="240" class="text-input" /></label>
+          <div class="row"><button class="btn" id="safe-auto-save">Сохранить автоблокировку</button></div>
+          <h3>Скрытый раздел и PIN</h3>
+          <p class="caption">PIN (4–12 цифр) нужен, чтобы открыть скрытую вкладку «Сейф». Он хранится только как хэш и не является паролем шифрования сейфа.</p>
+          <div id="safe-pin-current-wrap" hidden><input id="safe-pin-current" class="text-input" type="password" inputmode="numeric" placeholder="Текущий PIN" autocomplete="off" /></div>
+          <input id="safe-pin-new" class="text-input" type="password" inputmode="numeric" placeholder="Новый PIN (4–12 цифр)" autocomplete="new-password" />
+          <div class="row"><button class="btn" id="safe-pin-set-btn">Установить / изменить PIN</button></div>
+          <label class="switch-row"><span>Скрыть раздел «Сейф» в боковой панели (открывается по PIN)</span><input type="checkbox" id="safe-hide-toggle" class="switch" /></label>
+          <p class="caption" id="safe-settings-msg"></p>
+          </div>
           <div class="settings-page" data-page="license">
           <h3>О программе</h3>
           <div class="license-card">
@@ -631,6 +792,19 @@
     </div>
   </div>
 
+  <!-- Подтверждение PIN для скрытого раздела Сейф -->
+  <div class="onboarding-overlay" id="safe-pin-modal" hidden>
+    <div class="onboarding-card" style="width:min(380px, calc(100vw - 48px)); padding:20px 22px;">
+      <h3 style="margin:0;font-size:16px" id="safe-pin-title">Введите PIN</h3>
+      <input id="safe-pin-input" class="text-input" type="password" inputmode="numeric" placeholder="PIN" autocomplete="off" />
+      <p class="caption" id="safe-pin-msg"></p>
+      <div class="row" style="justify-content:flex-end">
+        <button class="btn" id="safe-pin-cancel">Отмена</button>
+        <button class="btn btn-primary" id="safe-pin-ok">Подтвердить</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Приветственный экран при первом запуске -->
   <div class="onboarding-overlay" id="onboarding" hidden>
     <div class="onboarding-card">
@@ -649,5 +823,7 @@
   </div>
 
   <script src="main.js"></script>
+  <script src="safe.js"></script>
+  <script src="optimizer.js"></script>
 </body>
 </html>

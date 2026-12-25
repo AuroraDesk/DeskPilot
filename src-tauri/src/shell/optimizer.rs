@@ -1,0 +1,956 @@
+//! Модуль «Оптимизация ПК»: автозагрузка, расширенная очистка, анализ диска,
+//! дубликаты, процессы, задачи/службы, здоровье диска, время загрузки, питание,
+//! установленные программы и плановое обслуживание.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager, State};
+
+use crate::core::config::AppSettings;
+use crate::data::AppState;
+
+fn now_unix() -> i64 {
+    crate::core::license::now_unix()
+}
+
+#[cfg(windows)]
+fn hide_window(cmd: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    cmd.creation_flags(0x08000000);
+}
+
+#[cfg(not(windows))]
+fn hide_window(_cmd: &mut Command) {}
+
+fn ps_script(script: &str) -> Result<String, String> {
+    let full = format!(
+        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $ErrorActionPreference='SilentlyContinue'; {script}"
+    );
+    let mut cmd = Command::new("powershell.exe");
+    cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &full]);
+    hide_window(&mut cmd);
+    let out = cmd.output().map_err(|e| format!("Не удалось запустить PowerShell: {e}"))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if !out.status.success() && stdout.is_empty() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("Ошибка PowerShell: {}", err.trim()));
+    }
+    Ok(stdout)
+}
+
+fn ps_json(script: &str) -> Result<Value, String> {
+    let out = ps_script(&format!("& {{ {script} }} | ConvertTo-Json -Depth 6 -Compress"))?;
+    if out.trim().is_empty() || out.trim() == "null" {
+        return Ok(Value::Null);
+    }
+    serde_json::from_str(&out).map_err(|e| format!("Некорректный ответ PowerShell: {e}"))
+}
+
+fn as_array(v: Value) -> Value {
+    match v {
+        Value::Null => json!([]),
+        Value::Array(a) => Value::Array(a),
+        other => json!([other]),
+    }
+}
+
+// ================= Автозагрузка =================
+
+#[derive(Clone, Serialize, Deserialize)]
+struct StartupBackup {
+    id: String,
+    name: String,
+    command: String,
+    #[serde(default)]
+    source: String,
+    #[serde(default)]
+    backup_path: String,
+}
+
+#[derive(Serialize)]
+struct StartupItem {
+    id: String,
+    name: String,
+    command: String,
+    location: String,
+    enabled: bool,
+    managed: bool,
+}
+
+fn startup_backup_path(state: &AppState) -> PathBuf {
+    PathBuf::from(&state.paths.data_directory).join("startup_backup.json")
+}
+
+fn load_startup_backup(state: &AppState) -> Vec<StartupBackup> {
+    std::fs::read_to_string(startup_backup_path(state))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<StartupBackup>>(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_startup_backup(state: &AppState, list: &[StartupBackup]) -> Result<(), String> {
+    let p = startup_backup_path(state);
+    if let Some(parent) = p.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let s = serde_json::to_string_pretty(list).map_err(|e| e.to_string())?;
+    std::fs::write(&p, s).map_err(|e| format!("Не удалось сохранить резервную копию автозагрузки: {e}"))
+}
+
+#[cfg(windows)]
+fn reg_startup_read(root_is_hkcu: bool, wow64: u32, subkey: &str) -> Vec<(String, String)> {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
+    use winreg::RegKey;
+    let mut out = Vec::new();
+    let root = if root_is_hkcu { RegKey::predef(HKEY_CURRENT_USER) } else { RegKey::predef(HKEY_LOCAL_MACHINE) };
+    if let Ok(key) = root.open_subkey_with_flags(subkey, KEY_READ | wow64) {
+        for (name, val) in key.enum_values().flatten() {
+            let s = val.to_string();
+            if !s.is_empty() {
+                out.push((name, s));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(windows)]
+fn reg_startup_delete(root_is_hkcu: bool, wow64: u32, subkey: &str, name: &str) -> Result<(), String> {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_SET_VALUE};
+    use winreg::RegKey;
+    let root = if root_is_hkcu { RegKey::predef(HKEY_CURRENT_USER) } else { RegKey::predef(HKEY_LOCAL_MACHINE) };
+    let key = root
+        .open_subkey_with_flags(subkey, KEY_SET_VALUE | wow64)
+        .map_err(|e| format!("Нет доступа к разделу автозагрузки (нужны права администратора?): {e}"))?;
+    key.delete_value(name).map_err(|e| format!("Не удалось отключить «{name}»: {e}"))
+}
+
+#[cfg(windows)]
+fn reg_startup_set(root_is_hkcu: bool, wow64: u32, subkey: &str, name: &str, value: &str) -> Result<(), String> {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_SET_VALUE};
+    use winreg::RegKey;
+    let root = if root_is_hkcu { RegKey::predef(HKEY_CURRENT_USER) } else { RegKey::predef(HKEY_LOCAL_MACHINE) };
+    let key = root
+        .open_subkey_with_flags(subkey, KEY_SET_VALUE | wow64)
+        .or_else(|_| root.create_subkey(subkey).map(|(k, _)| k))
+        .map_err(|e| format!("Нет доступа к разделу автозагрузки: {e}"))?;
+    key.set_value(name, &value.to_string())
+        .map_err(|e| format!("Не удалось включить «{name}»: {e}"))
+}
+
+#[tauri::command]
+pub fn cmd_opt_startup_list(state: State<'_, Arc<AppState>>) -> Value {
+    let mut items: Vec<StartupItem> = Vec::new();
+    let backup = load_startup_backup(&state);
+    let backup_ids: std::collections::HashSet<String> = backup.iter().map(|b| b.id.clone()).collect();
+
+    #[cfg(windows)]
+    {
+        use winreg::enums::{KEY_WOW64_32KEY, KEY_WOW64_64KEY};
+        let run_key = r"Software\Microsoft\Windows\CurrentVersion\Run";
+        let once_key = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
+        let sources: [(bool, u32, &str, &str); 6] = [
+            (true, 0, run_key, "HKCU\\Run"),
+            (true, 0, once_key, "HKCU\\RunOnce"),
+            (false, KEY_WOW64_64KEY, run_key, "HKLM\\Run"),
+            (false, KEY_WOW64_64KEY, once_key, "HKLM\\RunOnce"),
+            (false, KEY_WOW64_32KEY, run_key, "HKLM\\Run (32)"),
+            (false, KEY_WOW64_32KEY, once_key, "HKLM\\RunOnce (32)"),
+        ];
+        for (hkcu, wow, subkey, label) in sources {
+            for (name, command) in reg_startup_read(hkcu, wow, subkey) {
+                let kind = if subkey.ends_with("RunOnce") { "RunOnce" } else { "Run" };
+                let root_name = if hkcu { "HKCU" } else if wow == KEY_WOW64_32KEY { "HKLM32" } else { "HKLM" };
+                let id = format!("reg:{root_name}:{kind}:{name}");
+                if backup_ids.contains(&id) {
+                    continue;
+                }
+                items.push(StartupItem {
+                    id,
+                    name,
+                    command,
+                    location: label.to_string(),
+                    enabled: true,
+                    managed: hkcu,
+                });
+            }
+        }
+    }
+
+    // Папки автозапуска
+    let folders = [
+        std::env::var("APPDATA").ok().map(|p| Path::new(&p).join(r"Microsoft\Windows\Start Menu\Programs\Startup")),
+        std::env::var("PROGRAMDATA").ok().map(|p| Path::new(&p).join(r"Microsoft\Windows\Start Menu\Programs\Startup")),
+    ];
+    let labels = ["Папка автозапуска (пользователь)", "Папка автозапуска (общая)"];
+    for (idx, folder) in folders.iter().enumerate() {
+        if let Some(dir) = folder {
+            if let Ok(rd) = std::fs::read_dir(dir) {
+                for e in rd.flatten() {
+                    let p = e.path();
+                    if !p.is_file() {
+                        continue;
+                    }
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if name.eq_ignore_ascii_case("desktop.ini") {
+                        continue;
+                    }
+                    let id = format!("file:{}:{}", idx, name);
+                    if backup_ids.contains(&id) {
+                        continue;
+                    }
+                    items.push(StartupItem {
+                        id,
+                        name,
+                        command: p.to_string_lossy().to_string(),
+                        location: labels[idx].to_string(),
+                        enabled: true,
+                        managed: idx == 0,
+                    });
+                }
+            }
+        }
+    }
+
+    for b in backup {
+        items.push(StartupItem {
+            id: b.id,
+            name: b.name,
+            command: b.command,
+            location: "Отключено через DeskPilot".into(),
+            enabled: false,
+            managed: true,
+        });
+    }
+    json!(items)
+}
+
+#[tauri::command]
+pub fn cmd_opt_startup_set(state: State<'_, Arc<AppState>>, id: String, enabled: bool) -> Result<Value, String> {
+    let mut backup = load_startup_backup(&state);
+    if enabled {
+        let Some(pos) = backup.iter().position(|b| b.id == id) else {
+            return Err("Запись автозагрузки не найдена".into());
+        };
+        let entry = backup.remove(pos);
+        #[cfg(windows)]
+        {
+            if entry.id.starts_with("file:") {
+                let src = PathBuf::from(&entry.backup_path);
+                let dst = PathBuf::from(&entry.command);
+                if src.exists() {
+                    if let Some(parent) = dst.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    std::fs::rename(&src, &dst).map_err(|e| format!("Не удалось вернуть файл автозагрузки: {e}"))?;
+                }
+            } else if entry.source == "HKCU" {
+                if let Some(rest) = entry.id.strip_prefix("reg:HKCU:") {
+                    let parts: Vec<&str> = rest.splitn(3, ':').collect();
+                    if parts.len() != 3 {
+                        return Err("Повреждённая запись автозагрузки".into());
+                    }
+                    let real_subkey = if parts[0] == "RunOnce" { r"Software\Microsoft\Windows\CurrentVersion\RunOnce" } else { r"Software\Microsoft\Windows\CurrentVersion\Run" };
+                    reg_startup_set(true, 0, real_subkey, parts[1], &entry.command)?;
+                }
+            } else {
+                return Err("Для включения записи HKLM нужны права администратора".into());
+            }
+        }
+        save_startup_backup(&state, &backup)?;
+    } else {
+        if backup.iter().any(|b| b.id == id) {
+            return Err("Запись уже отключена".into());
+        }
+        #[cfg(windows)]
+        {
+            if let Some(rest) = id.strip_prefix("reg:") {
+                let parts: Vec<&str> = rest.splitn(3, ':').collect();
+                if parts.len() != 3 {
+                    return Err("Некорректный идентификатор записи".into());
+                }
+                let root = parts[0];
+                let is_once = parts[1] == "RunOnce";
+                let name = parts[2].to_string();
+                let subkey = if is_once { r"Software\Microsoft\Windows\CurrentVersion\RunOnce" } else { r"Software\Microsoft\Windows\CurrentVersion\Run" };
+                let hkcu = root == "HKCU";
+                let wow = if root == "HKLM32" { winreg::enums::KEY_WOW64_32KEY } else { winreg::enums::KEY_WOW64_64KEY };
+                let entries = reg_startup_read(hkcu, if hkcu { 0 } else { wow }, subkey);
+                let Some((_, command)) = entries.into_iter().find(|(n, _)| *n == name) else {
+                    return Err("Запись автозагрузки не найдена".into());
+                };
+                reg_startup_delete(hkcu, if hkcu { 0 } else { wow }, subkey, &name)?;
+                backup.push(StartupBackup {
+                    id: id.clone(),
+                    name,
+                    command,
+                    source: root.to_string(),
+                    backup_path: String::new(),
+                });
+            } else if let Some(rest) = id.strip_prefix("file:") {
+                let parts: Vec<&str> = rest.splitn(2, ':').collect();
+                if parts.len() != 2 {
+                    return Err("Некорректный идентификатор файла".into());
+                }
+                let idx: usize = parts[0].parse().unwrap_or(1);
+                let folder = if idx == 0 {
+                    std::env::var("APPDATA").ok().map(|p| Path::new(&p).join(r"Microsoft\Windows\Start Menu\Programs\Startup"))
+                } else {
+                    std::env::var("PROGRAMDATA").ok().map(|p| Path::new(&p).join(r"Microsoft\Windows\Start Menu\Programs\Startup"))
+                };
+                let Some(folder) = folder else { return Err("Папка автозапуска не найдена".into()) };
+                let src = folder.join(parts[1]);
+                if !src.is_file() {
+                    return Err("Файл автозагрузки не найден".into());
+                }
+                let backup_dir = PathBuf::from(&state.paths.data_directory).join("startup_disabled");
+                std::fs::create_dir_all(&backup_dir).map_err(|e| e.to_string())?;
+                let dst = backup_dir.join(format!("{}_{}", idx, parts[1]));
+                std::fs::rename(&src, &dst).map_err(|e| format!("Не удалось отключить файл автозагрузки: {e}"))?;
+                backup.push(StartupBackup {
+                    id: id.clone(),
+                    name: parts[1].to_string(),
+                    command: src.to_string_lossy().to_string(),
+                    source: "file".into(),
+                    backup_path: dst.to_string_lossy().to_string(),
+                });
+            } else {
+                return Err("Неизвестный тип записи автозагрузки".into());
+            }
+        }
+        save_startup_backup(&state, &backup)?;
+    }
+    Ok(cmd_opt_startup_list(state))
+}
+
+// ================= Очистка =================
+
+struct CleanCat {
+    id: &'static str,
+    name: &'static str,
+    paths: Vec<PathBuf>,
+    prefix: Option<&'static str>,
+    recursive: bool,
+}
+
+fn push_env_path(paths: &mut Vec<PathBuf>, var: &str, suffix: &str) {
+    if let Ok(base) = std::env::var(var) {
+        let p = Path::new(&base).join(suffix);
+        if p.exists() && !paths.contains(&p) {
+            paths.push(p);
+        }
+    }
+}
+
+fn cleanup_categories() -> Vec<CleanCat> {
+    let mut temp_paths = Vec::new();
+    push_env_path(&mut temp_paths, "TEMP", "");
+    push_env_path(&mut temp_paths, "LOCALAPPDATA", "Temp");
+
+    let mut crash = Vec::new();
+    push_env_path(&mut crash, "LOCALAPPDATA", r"CrashDumps");
+
+    let mut wer = Vec::new();
+    push_env_path(&mut wer, "LOCALAPPDATA", r"Microsoft\Windows\WER\ReportArchive");
+    push_env_path(&mut wer, "LOCALAPPDATA", r"Microsoft\Windows\WER\ReportQueue");
+
+    let mut thumbs = Vec::new();
+    push_env_path(&mut thumbs, "LOCALAPPDATA", r"Microsoft\Windows\Explorer");
+
+    let mut browser = Vec::new();
+    push_env_path(&mut browser, "LOCALAPPDATA", r"Microsoft\Edge\User Data\Default\Cache");
+    push_env_path(&mut browser, "LOCALAPPDATA", r"Microsoft\Edge\User Data\Default\Code Cache");
+    push_env_path(&mut browser, "LOCALAPPDATA", r"Microsoft\Edge\User Data\Default\GPUCache");
+    push_env_path(&mut browser, "LOCALAPPDATA", r"Google\Chrome\User Data\Default\Cache");
+    push_env_path(&mut browser, "LOCALAPPDATA", r"Google\Chrome\User Data\Default\Code Cache");
+    push_env_path(&mut browser, "LOCALAPPDATA", r"Google\Chrome\User Data\Default\GPUCache");
+
+    let mut win = Vec::new();
+    for p in [r"C:\Windows\Temp", r"C:\Windows\SoftwareDistribution\Download"] {
+        let pb = PathBuf::from(p);
+        if pb.exists() {
+            win.push(pb);
+        }
+    }
+
+    vec![
+        CleanCat { id: "temp", name: "Временные файлы пользователя", paths: temp_paths, prefix: None, recursive: true },
+        CleanCat { id: "crash", name: "Дампы ошибок", paths: crash, prefix: None, recursive: true },
+        CleanCat { id: "wer", name: "Отчёты об ошибках Windows", paths: wer, prefix: None, recursive: true },
+        CleanCat { id: "thumbs", name: "Кэш миниатюр", paths: thumbs, prefix: Some("thumbcache_"), recursive: false },
+        CleanCat { id: "browser", name: "Кэш браузеров (Edge / Chrome)", paths: browser, prefix: None, recursive: true },
+        CleanCat { id: "win", name: "Временные файлы Windows / Windows Update (нужны права)", paths: win, prefix: None, recursive: true },
+    ]
+}
+
+fn scan_path_files(p: &Path, prefix: Option<&str>, recursive: bool, count: &mut u64, bytes: &mut u64) {
+    let Ok(meta) = std::fs::symlink_metadata(p) else { return };
+    if meta.file_type().is_symlink() {
+        return;
+    }
+    if meta.is_file() {
+        if let Some(pre) = prefix {
+            let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if !name.starts_with(pre) {
+                return;
+            }
+        }
+        *count += 1;
+        *bytes += meta.len();
+        return;
+    }
+    if !meta.is_dir() || !recursive {
+        return;
+    }
+    if let Ok(rd) = std::fs::read_dir(p) {
+        for e in rd.flatten() {
+            scan_path_files(&e.path(), prefix, true, count, bytes);
+        }
+    }
+}
+
+fn delete_path_files(p: &Path, prefix: Option<&str>, recursive: bool, removed: &mut u64, freed: &mut u64, skipped: &mut u64) {
+    let Ok(meta) = std::fs::symlink_metadata(p) else { return };
+    if meta.file_type().is_symlink() {
+        *skipped += 1;
+        return;
+    }
+    if meta.is_file() {
+        if let Some(pre) = prefix {
+            let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if !name.starts_with(pre) {
+                return;
+            }
+        }
+        match std::fs::remove_file(p) {
+            Ok(()) => {
+                *removed += 1;
+                *freed += meta.len();
+            }
+            Err(_) => *skipped += 1,
+        }
+        return;
+    }
+    if !meta.is_dir() || !recursive {
+        return;
+    }
+    if let Ok(rd) = std::fs::read_dir(p) {
+        for e in rd.flatten() {
+            delete_path_files(&e.path(), prefix, true, removed, freed, skipped);
+        }
+    }
+}
+
+fn recycle_bin_info() -> (u64, u64) {
+    let script = r#"$shell = New-Object -ComObject Shell.Application; $bin = $shell.Namespace(10); $c = 0; $s = 0; if ($bin) { foreach ($i in $bin.Items()) { $c++; try { $s += $i.Size } catch {} } }; [pscustomobject]@{Count=$c; Size=$s}"#;
+    let Ok(v) = ps_json(script) else { return (0, 0) };
+    (
+        v.get("Size").and_then(|x| x.as_u64()).unwrap_or(0),
+        v.get("Count").and_then(|x| x.as_u64()).unwrap_or(0),
+    )
+}
+
+#[tauri::command]
+pub fn cmd_opt_cleanup_scan() -> Value {
+    let mut out = Vec::new();
+    for cat in cleanup_categories() {
+        let mut files = 0u64;
+        let mut bytes = 0u64;
+        for p in &cat.paths {
+            scan_path_files(p, cat.prefix, cat.recursive, &mut files, &mut bytes);
+        }
+        if files > 0 || !cat.paths.is_empty() {
+            out.push(json!({
+                "id": cat.id, "name": cat.name, "bytes": bytes, "files": files,
+                "paths": cat.paths.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>()
+            }));
+        }
+    }
+    let (rb_bytes, rb_files) = recycle_bin_info();
+    out.push(json!({ "id": "recycle", "name": "Корзина", "bytes": rb_bytes, "files": rb_files, "paths": [] }));
+    json!(out)
+}
+
+#[tauri::command]
+pub fn cmd_opt_cleanup_apply(categories: Vec<String>) -> Value {
+    let cats = cleanup_categories();
+    let mut removed = 0u64;
+    let mut freed = 0u64;
+    let mut skipped = 0u64;
+    let mut done_cleanup = Vec::new();
+    let mut errors = Vec::new();
+    for id in &categories {
+        if id == "recycle" {
+            match ps_script("Clear-RecycleBin -Force -Confirm:$false -ErrorAction SilentlyContinue") {
+                Ok(_) => done_cleanup.push("recycle".to_string()),
+                Err(e) => errors.push(e),
+            }
+            continue;
+        }
+        let Some(cat) = cats.iter().find(|c| c.id == id.as_str()) else { continue };
+        for p in &cat.paths {
+            delete_path_files(p, cat.prefix, cat.recursive, &mut removed, &mut freed, &mut skipped);
+        }
+        done_cleanup.push(cat.id.to_string());
+    }
+    json!({ "removed": removed, "freed_bytes": freed, "skipped": skipped, "categories": done_cleanup, "errors": errors })
+}
+
+// ================= Анализ диска =================
+
+fn disk_scan_dir(root: &Path, depth: usize, max_depth: usize, total: &mut u64, files: &mut Vec<(u64, String)>, child_sizes: &mut HashMap<String, u64>, top_children: bool) {
+    let Ok(rd) = std::fs::read_dir(root) else { return };
+    for e in rd.flatten() {
+        let Ok(meta) = std::fs::symlink_metadata(e.path()) else { continue };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            if depth < max_depth {
+                let before = *total;
+                disk_scan_dir(&e.path(), depth + 1, max_depth, total, files, child_sizes, false);
+                if top_children {
+                    let delta = *total - before;
+                    *child_sizes.entry(e.file_name().to_string_lossy().to_string()).or_insert(0) += delta;
+                }
+            }
+        } else if meta.is_file() {
+            let len = meta.len();
+            *total += len;
+            files.push((len, e.path().to_string_lossy().to_string()));
+            if top_children {
+                *child_sizes.entry(e.path().parent().and_then(|p| p.strip_prefix(root).ok()).map(|p| p.to_string_lossy().to_string()).unwrap_or_default()).or_insert(0) += len;
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn cmd_opt_disk_scan(root: Option<String>) -> Result<Value, String> {
+    let root = root.unwrap_or_else(|| "C:\\".to_string());
+    let root_path = PathBuf::from(root.trim());
+    if !root_path.is_dir() {
+        return Err("Папка или диск не найдены".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut total = 0u64;
+        let mut files: Vec<(u64, String)> = Vec::new();
+        let mut children: HashMap<String, u64> = HashMap::new();
+        disk_scan_dir(&root_path, 0, 12, &mut total, &mut files, &mut children, true);
+        files.sort_by(|a, b| b.0.cmp(&a.0));
+        let mut top_children: Vec<(String, u64)> = children.into_iter().collect();
+        top_children.sort_by(|a, b| b.1.cmp(&a.1));
+        json!({
+            "root": root_path.to_string_lossy().to_string(),
+            "total_bytes": total,
+            "top_folders": top_children.into_iter().take(12).map(|(n, s)| json!({"name": n, "bytes": s})).collect::<Vec<_>>(),
+            "largest_files": files.into_iter().take(25).map(|(s, p)| json!({"size": s, "path": p})).collect::<Vec<_>>(),
+        })
+    })
+    .await
+    .map_err(|e| format!("Ошибка сканирования: {e}"))
+}
+
+#[tauri::command]
+pub fn cmd_opt_drives() -> Value {
+    let mut drives = Vec::new();
+    for letter in b'C'..=b'Z' {
+        let p = format!("{}:\\", letter as char);
+        let path = PathBuf::from(&p);
+        if path.exists() {
+            drives.push(p);
+        }
+    }
+    if drives.is_empty() {
+        drives.push("C:\\".into());
+    }
+    json!(drives)
+}
+
+// ================= Дубликаты =================
+
+fn sha256_file(path: &Path) -> Option<String> {
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = f.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Some(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn collect_files_for_dupes(dir: &Path, min_size: u64, out: &mut HashMap<u64, Vec<PathBuf>>, limit: usize) {
+    let mut stack = vec![dir.to_path_buf()];
+    let mut seen = 0usize;
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let Ok(meta) = std::fs::symlink_metadata(e.path()) else { continue };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                let name = e.file_name().to_string_lossy().to_lowercase();
+                if !matches!(name.as_str(), "$recycle.bin" | "windows" | "program files" | "program files (x86)" | "appdata" | "node_modules" | ".git") {
+                    stack.push(e.path());
+                }
+            } else if meta.is_file() && meta.len() >= min_size {
+                seen += 1;
+                if seen > limit {
+                    return;
+                }
+                out.entry(meta.len()).or_default().push(e.path());
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn cmd_opt_duplicates_scan(root: Option<String>, min_kb: Option<u64>) -> Result<Value, String> {
+    let root = root.unwrap_or_else(|| {
+        std::env::var("USERPROFILE").map(|p| Path::new(&p).join("Downloads").to_string_lossy().to_string()).unwrap_or_else(|_| "C:\\".into())
+    });
+    let min_size = min_kb.unwrap_or(100).max(1) * 1024;
+    let root_path = PathBuf::from(root.trim());
+    if !root_path.is_dir() {
+        return Err("Папка для поиска дубликатов не найдена".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut by_size: HashMap<u64, Vec<PathBuf>> = HashMap::new();
+        collect_files_for_dupes(&root_path, min_size, &mut by_size, 80_000);
+        let mut by_hash: HashMap<String, Vec<PathBuf>> = HashMap::new();
+        for (_size, paths) in by_size.into_iter().filter(|(_, v)| v.len() > 1) {
+            for p in paths {
+                if let Some(h) = sha256_file(&p) {
+                    by_hash.entry(h).or_default().push(p);
+                }
+            }
+        }
+        let mut groups: Vec<(u64, String, Vec<String>)> = by_hash
+            .into_iter()
+            .filter(|(_, v)| v.len() > 1)
+            .map(|(h, paths)| {
+                let size = paths.first().and_then(|p| std::fs::metadata(p).ok()).map(|m| m.len()).unwrap_or(0);
+                (size, h, paths.into_iter().map(|p| p.to_string_lossy().to_string()).collect())
+            })
+            .collect();
+        groups.sort_by(|a, b| (b.0 * (b.2.len() as u64 - 1)).cmp(&(a.0 * (a.2.len() as u64 - 1))));
+        let wasted: u64 = groups.iter().map(|g| g.0 * (g.2.len() as u64 - 1)).sum();
+        json!({
+            "root": root_path.to_string_lossy().to_string(),
+            "total_wasted": wasted,
+            "groups": groups.into_iter().take(60).map(|(size, hash, files)| json!({"size": size, "hash": hash, "files": files})).collect::<Vec<_>>(),
+        })
+    })
+    .await
+    .map_err(|e| format!("Ошибка поиска дубликатов: {e}"))
+}
+
+#[tauri::command]
+pub fn cmd_opt_duplicates_delete(paths: Vec<String>) -> Value {
+    let items: Vec<String> = paths
+        .into_iter()
+        .filter(|p| Path::new(p).is_file())
+        .take(2000)
+        .map(|p| format!("'{}'", p.replace('\'', "''")))
+        .collect();
+    if items.is_empty() {
+        return json!({ "deleted": 0, "errors": ["Нет файлов для удаления"] });
+    }
+    let script = format!(
+        "Add-Type -AssemblyName Microsoft.VisualBasic; $ok=0; $err=@(); foreach($p in @({})) {{ try {{ [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p,'OnlyErrorDialogs','SendToRecycleBin'); $ok++ }} catch {{ $err += $p }} }}; [pscustomobject]@{{Deleted=$ok; Errors=$err.Count}}",
+        items.join(",")
+    );
+    match ps_json(&script) {
+        Ok(v) => json!({ "deleted": v.get("Deleted").and_then(|x| x.as_u64()).unwrap_or(0), "errors": [] }),
+        Err(e) => json!({ "deleted": 0, "errors": [e] }),
+    }
+}
+
+// ================= Процессы, задачи, службы, диск, загрузка, питание =================
+
+#[tauri::command]
+pub fn cmd_opt_processes() -> Result<Value, String> {
+    let v = ps_json("Get-Process | Sort-Object CPU -Descending | Select-Object -First 30 Id,ProcessName,@{n='CpuSec';e={[math]::Round($_.CPU,1)}},@{n='WorkingSetMB';e={[math]::Round($_.WorkingSet64/1MB,1)}}")?;
+    Ok(as_array(v))
+}
+
+#[tauri::command]
+pub fn cmd_opt_process_kill(pid: u32) -> Result<Value, String> {
+    if pid <= 4 {
+        return Err("Системный процесс защищён".into());
+    }
+    ps_script(&format!("Stop-Process -Id {} -Force -ErrorAction Stop", pid))?;
+    Ok(json!({ "ok": true }))
+}
+
+#[tauri::command]
+pub fn cmd_opt_autostart_analysis() -> Value {
+    let tasks = ps_json("Get-ScheduledTask | Where-Object { $_.State -ne 'Disabled' -and $_.TaskPath -notlike '\\Microsoft\\*' } | Select-Object -First 80 TaskName,TaskPath,State").map(as_array).unwrap_or(json!([]));
+    let services = ps_json("Get-CimInstance Win32_Service | Where-Object { $_.StartMode -eq 'Auto' -and $_.PathName -and $_.PathName -notlike '*\\Windows\\System32*' } | Select-Object -First 80 Name,DisplayName,State").map(as_array).unwrap_or(json!([]));
+    json!({ "tasks": tasks, "services": services })
+}
+
+#[tauri::command]
+pub fn cmd_opt_disk_health() -> Value {
+    let v = ps_json(r#"
+$vols = @(Get-Volume | Where-Object DriveLetter | ForEach-Object { [pscustomobject]@{ Drive=$_.DriveLetter; Label=$_.FileSystemLabel; FS=$_.FileSystem; SizeGB=[math]::Round($_.Size/1GB,1); FreeGB=[math]::Round($_.SizeRemaining/1GB,1); Health=$_.HealthStatus } });
+$disks = @(Get-PhysicalDisk | ForEach-Object { [pscustomobject]@{ Name=$_.FriendlyName; Media=$_.MediaType; SizeGB=[math]::Round($_.Size/1GB,1); Health=$_.HealthStatus; Status=$_.OperationalStatus } });
+$pf = @(Get-CimInstance Win32_PageFileUsage | ForEach-Object { [pscustomobject]@{ Name=$_.Name; AllocatedMB=$_.AllocatedBaseSize; CurrentMB=$_.CurrentUsage } });
+$trim = (& fsutil behavior query DisableDeleteNotify) -join "`n";
+[pscustomobject]@{ Volumes=$vols; Disks=$disks; PageFile=$pf; Trim=$trim }
+"#).unwrap_or(Value::Null);
+    json!({
+        "volumes": as_array(v.get("Volumes").cloned().unwrap_or(Value::Null)),
+        "disks": as_array(v.get("Disks").cloned().unwrap_or(Value::Null)),
+        "pagefile": as_array(v.get("PageFile").cloned().unwrap_or(Value::Null)),
+        "trim": v.get("Trim").cloned().unwrap_or(json!("")),
+    })
+}
+
+#[tauri::command]
+pub fn cmd_opt_boot_report() -> Value {
+    let v = ps_json(r#"
+$os = Get-CimInstance Win32_OperatingSystem;
+$events = @();
+try { $events = @(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Diagnostics-Performance/Operational'; Id=100} -MaxEvents 5 -ErrorAction Stop | ForEach-Object { [pscustomobject]@{ Time=$_.TimeCreated; Message=($_.Message -replace "`r?`n", ' ') } }) } catch {}
+[pscustomobject]@{ LastBoot=$os.LastBootUpTime; UptimeMinutes=[math]::Round(((Get-Date)-$os.LastBootUpTime).TotalMinutes); Events=$events }
+"#).unwrap_or(Value::Null);
+    json!({
+        "last_boot": v.get("LastBoot").cloned().unwrap_or(Value::Null),
+        "uptime_minutes": v.get("UptimeMinutes").cloned().unwrap_or(Value::Null),
+        "events": as_array(v.get("Events").cloned().unwrap_or(Value::Null)),
+    })
+}
+
+#[derive(Serialize)]
+struct PowerPlan {
+    guid: String,
+    name: String,
+    active: bool,
+}
+
+#[tauri::command]
+pub fn cmd_opt_power_info() -> Value {
+    let plans = ps_json(r#"
+@(Get-CimInstance -Namespace root\cimv2\power -ClassName Win32_PowerPlan | ForEach-Object {
+  $guid = '';
+  if ($_.InstanceID -match '\{([0-9a-fA-F-]+)\}') { $guid = $Matches[1] }
+  [pscustomobject]@{ Guid=$guid; Name=$_.ElementName; Active=[bool]$_.IsActive }
+})
+"#).map(as_array).unwrap_or(json!([]));
+    let animations = {
+        #[cfg(windows)]
+        {
+            use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
+            use winreg::RegKey;
+            let k = RegKey::predef(HKEY_CURRENT_USER);
+            k.open_subkey_with_flags(r"Control Panel\Desktop\WindowMetrics", KEY_READ).ok()
+                .and_then(|key| key.get_value::<String, _>("MinAnimate").ok())
+                .map(|v| v.trim() != "0").unwrap_or(true)
+        }
+        #[cfg(not(windows))]
+        { true }
+    };
+    let transparency = {
+        #[cfg(windows)]
+        {
+            use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
+            use winreg::RegKey;
+            let k = RegKey::predef(HKEY_CURRENT_USER);
+            k.open_subkey_with_flags(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", KEY_READ).ok()
+                .and_then(|key| key.get_value::<u32, _>("EnableTransparency").ok())
+                .map(|v| v != 0).unwrap_or(true)
+        }
+        #[cfg(not(windows))]
+        { true }
+    };
+    json!({ "plans": plans, "animations": animations, "transparency": transparency })
+}
+
+#[tauri::command]
+pub fn cmd_opt_power_set(guid: String) -> Result<Value, String> {
+    let g = guid.trim().trim_matches(['{', '}']);
+    if g.len() != 36 || !g.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+        return Err("Некорректный идентификатор схемы питания".into());
+    }
+    let mut cmd = Command::new("powercfg");
+    cmd.args(["/setactive", g]);
+    hide_window(&mut cmd);
+    let out = cmd.output().map_err(|e| format!("Не удалось переключить схему питания: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    Ok(json!({ "ok": true }))
+}
+
+#[tauri::command]
+pub fn cmd_opt_visual_set(animations: Option<bool>, transparency: Option<bool>) -> Result<Value, String> {
+    #[cfg(windows)]
+    {
+        use winreg::enums::{HKEY_CURRENT_USER, KEY_WRITE};
+        use winreg::RegKey;
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        if let Some(a) = animations {
+            if let Ok(key) = hkcu.open_subkey_with_flags(r"Control Panel\Desktop\WindowMetrics", KEY_WRITE) {
+                let v = if a { "1" } else { "0" };
+                let _ = key.set_value("MinAnimate", &v.to_string());
+            }
+            if let Ok(key) = hkcu.open_subkey_with_flags(r"Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects", KEY_WRITE) {
+                let fx: u32 = if a { 3 } else { 2 };
+                let _ = key.set_value("VisualFXSetting", &fx);
+            }
+        }
+        if let Some(t) = transparency {
+            if let Ok(key) = hkcu.open_subkey_with_flags(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", KEY_WRITE) {
+                let _ = key.set_value("EnableTransparency", &(if t { 1u32 } else { 0u32 }));
+            }
+        }
+        let _ = Command::new("rundll32.exe").args(["user32.dll,UpdatePerUserSystemParameters"]).spawn();
+    }
+    Ok(json!({ "ok": true }))
+}
+
+// ================= Программы =================
+
+#[tauri::command]
+pub fn cmd_opt_programs_list() -> Value {
+    let v = ps_json(r#"
+$paths = @(
+  'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+  'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+  'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
+)
+@(Get-ItemProperty $paths -ErrorAction SilentlyContinue |
+  Where-Object { $_.DisplayName -and $_.SystemComponent -ne 1 } |
+  Sort-Object DisplayName |
+  Select-Object DisplayName, DisplayVersion, Publisher, InstallDate, UninstallString, EstimatedSize)
+"#).map(as_array).unwrap_or(json!([]));
+    v
+}
+
+#[tauri::command]
+pub fn cmd_opt_program_uninstall(command: String) -> Result<Value, String> {
+    let cmdline = command.trim();
+    if cmdline.is_empty() || cmdline.len() > 2000 {
+        return Err("Не задана команда удаления".into());
+    }
+    let mut cmd = Command::new("cmd.exe");
+    cmd.args(["/C", cmdline]);
+    hide_window(&mut cmd);
+    cmd.spawn().map_err(|e| format!("Не удалось запустить удаление: {e}"))?;
+    Ok(json!({ "ok": true }))
+}
+
+#[tauri::command]
+pub fn cmd_opt_program_leftovers(name: String) -> Value {
+    let token = name
+        .split(|c: char| !c.is_alphanumeric() && c != ' ')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    if token.len() < 3 {
+        return json!({ "paths": [] });
+    }
+    let mut paths = Vec::new();
+    let mut roots = Vec::new();
+    if let Ok(pf) = std::env::var("ProgramFiles") { roots.push(PathBuf::from(pf)); }
+    if let Ok(pf) = std::env::var("ProgramFiles(x86)") { roots.push(PathBuf::from(pf)); }
+    if let Ok(la) = std::env::var("LOCALAPPDATA") { roots.push(PathBuf::from(la)); }
+    if let Ok(ap) = std::env::var("APPDATA") { roots.push(PathBuf::from(ap)); }
+    if let Ok(pd) = std::env::var("ProgramData") { roots.push(PathBuf::from(pd)); }
+    for root in roots {
+        let Ok(rd) = std::fs::read_dir(&root) else { continue };
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_lowercase();
+            if n.contains(&token) && e.path().is_dir() {
+                paths.push(e.path().to_string_lossy().to_string());
+            }
+        }
+    }
+    json!({ "paths": paths })
+}
+
+// ================= Плановое обслуживание =================
+
+fn save_settings(state: &AppState, mutate: impl FnOnce(&mut AppSettings)) -> Result<AppSettings, String> {
+    let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    mutate(&mut s);
+    let s = s.sanitized();
+    let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
+    crate::data::repos::save_settings(&conn, &s).map_err(|e| format!("Не удалось сохранить настройки: {e}"))?;
+    drop(conn);
+    *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = s.clone();
+    Ok(s)
+}
+
+#[tauri::command]
+pub fn cmd_opt_maintenance_info(state: State<'_, Arc<AppState>>) -> Value {
+    let s = state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    json!({
+        "enabled": s.maintenance_enabled,
+        "interval_days": s.maintenance_interval_days,
+        "last_run": s.maintenance_last_run,
+    })
+}
+
+#[tauri::command]
+pub fn cmd_opt_maintenance_set(state: State<'_, Arc<AppState>>, enabled: bool, days: u32) -> Result<Value, String> {
+    let s = save_settings(&state, |s| {
+        s.maintenance_enabled = enabled;
+        s.maintenance_interval_days = days.clamp(1, 90);
+    })?;
+    Ok(json!({ "enabled": s.maintenance_enabled, "interval_days": s.maintenance_interval_days, "last_run": s.maintenance_last_run }))
+}
+
+fn safe_cleanup_run() -> Value {
+    let cats = ["temp", "crash", "wer", "thumbs", "browser"];
+    let res = cmd_opt_cleanup_apply(cats.iter().map(|s| s.to_string()).collect());
+    res
+}
+
+#[tauri::command]
+pub fn cmd_opt_maintenance_run(state: State<'_, Arc<AppState>>) -> Result<Value, String> {
+    let res = safe_cleanup_run();
+    let now = now_unix();
+    save_settings(&state, |s| s.maintenance_last_run = now)?;
+    let report = json!({ "time": now, "result": res });
+    let p = PathBuf::from(&state.paths.data_directory).join("maintenance_report.json");
+    let _ = std::fs::write(&p, serde_json::to_string_pretty(&report).unwrap_or_default());
+    Ok(report)
+}
+
+pub fn start_maintenance_scheduler(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(60));
+        let state = app.state::<Arc<AppState>>().inner().clone();
+        let (enabled, days, last) = {
+            let s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
+            (s.maintenance_enabled, s.maintenance_interval_days as i64, s.maintenance_last_run)
+        };
+        if !enabled || days <= 0 {
+            continue;
+        }
+        let now = now_unix();
+        if last == 0 || now - last >= days * 86400 {
+            let res = safe_cleanup_run();
+            let _ = save_settings(&state, |s| s.maintenance_last_run = now);
+            let p = PathBuf::from(&state.paths.data_directory).join("maintenance_report.json");
+            let report = json!({ "time": now, "result": res });
+            let _ = std::fs::write(&p, serde_json::to_string_pretty(&report).unwrap_or_default());
+            eprintln!("[maintenance] плановое обслуживание выполнено");
+        }
+    });
+}

@@ -118,6 +118,7 @@ pub fn scan_indexed_files(state: &AppState, query: &str) -> Vec<IndexedItem> {
         collect_rows(&conn, &sql, &params, &mut items, &mut seen);
     }
 
+    items.retain(|i| !crate::shell::safe::path_is_safe(state, &i.path));
     items
 }
 
@@ -176,11 +177,22 @@ fn rebuild_index_inner(state: &AppState, vacuum: bool, refresh_text: bool) -> us
     let roots = scan_roots(state);
 
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
+    let safe_root = crate::shell::safe::safe_root(state);
+    let safe_prefix = format!("{}\\", safe_root.to_string_lossy().to_lowercase().trim_end_matches('\\'));
     let _ = conn.execute_batch("BEGIN");
     if refresh_text {
         // Полная переиндексация: пересобираем содержимое начисто.
         let _ = conn.execute_batch("DELETE FROM file_text");
     }
+    // Файлы сейфа полностью исключены из индекса — чистим и возможные старые записи.
+    let _ = conn.execute(
+        "DELETE FROM items WHERE substr(path,1,length(?1)) = ?1",
+        rusqlite::params![safe_prefix],
+    );
+    let _ = conn.execute(
+        "DELETE FROM file_text WHERE substr(path,1,length(?1)) = ?1",
+        rusqlite::params![safe_prefix],
+    );
 
     let mut count = 0usize;
 
@@ -188,7 +200,7 @@ fn rebuild_index_inner(state: &AppState, vacuum: bool, refresh_text: bool) -> us
         if !Path::new(root).is_dir() {
             continue;
         }
-        count += scan_tree(&conn, Path::new(root), refresh_text);
+        count += scan_tree(&conn, Path::new(root), refresh_text, &safe_prefix);
     }
 
     let _ = conn.execute_batch("COMMIT");
@@ -209,7 +221,11 @@ fn rebuild_index_inner(state: &AppState, vacuum: bool, refresh_text: bool) -> us
     count
 }
 
-fn scan_tree(conn: &rusqlite::Connection, start: &Path, refresh_text: bool) -> usize {
+fn scan_tree(conn: &rusqlite::Connection, start: &Path, refresh_text: bool, safe_prefix: &str) -> usize {
+    let start_lower = start.to_string_lossy().to_lowercase();
+    if !safe_prefix.is_empty() && (start_lower.starts_with(safe_prefix) || start_lower == safe_prefix.trim_end_matches('\\')) {
+        return 0;
+    }
     let mut count = 0usize;
     let mut stack: Vec<(PathBuf, usize)> = vec![(start.to_path_buf(), 0)];
     let max_entries = 300_000usize;
@@ -232,6 +248,9 @@ fn scan_tree(conn: &rusqlite::Connection, start: &Path, refresh_text: bool) -> u
             }
             let path = entry.path();
             let lower = path.to_string_lossy().to_lowercase();
+            if !safe_prefix.is_empty() && (lower.starts_with(safe_prefix) || lower == safe_prefix.trim_end_matches('\\')) {
+                continue;
+            }
 
             // Пропускаем служебные каталоги внутри профиля.
             if ft.is_dir() {
