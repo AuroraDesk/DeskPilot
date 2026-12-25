@@ -9,8 +9,6 @@ services:
     envVars:
       - key: PUBLIC_BASE_URL
         sync: false
-      - key: STORE_BIND
-        value: 0.0.0.0:8080
       - key: PAYMENT_PROVIDER
         value: mock
       - key: EMAIL_PROVIDER

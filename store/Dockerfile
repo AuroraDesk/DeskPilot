@@ -14,8 +14,7 @@ COPY store/web /app/web
 COPY store/products.json /app/products.json
 COPY LICENSE /app/LICENSE
 COPY store/downloads /app/downloads
-ENV STORE_BIND=0.0.0.0:8080 \
-    STORE_DATA_DIR=/data \
+ENV STORE_DATA_DIR=/data \
     STORE_WEB_DIR=/app/web \
     STORE_PRODUCTS_FILE=/app/products.json \
     STORE_DOWNLOADS_DIR=/app/downloads \
