@@ -1,10 +1,12 @@
 (() => {
   "use strict";
   const params = new URLSearchParams(location.search);
-  if (params.get("palette") === "1" || params.get("mini") === "1") return;
+  if (params.get("palette") === "1" || params.get("mini") === "1" || params.get("downloadcheck") === "1") return;
   const T = window.__TAURI__;
   if (!T || !T.core) return;
   const invoke = (cmd, args) => T.core.invoke(cmd, args || {});
+  // Строгий вызов: ошибки backend не проглатываются, а показываются пользователю.
+  const invokeStrict = (cmd, args) => T.core.invoke(cmd, args || {});
   const q = (id) => document.getElementById(id);
   const esc = (s) => String(s == null ? "" : s)
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -68,11 +70,11 @@
 
   // ---------- Очистка ----------
   let cleanCats = [];
-  async function scanCleanup() {
+  async function scanCleanup(keepMsg) {
     const list = q("opt-clean-list");
     if (!list) return;
     list.innerHTML = '<li class="caption">Сканирую…</li>';
-    msg("opt-clean-msg", "");
+    if (!keepMsg) msg("opt-clean-msg", "");
     try {
       cleanCats = arr(await invoke("cmd_opt_cleanup_scan"));
       list.innerHTML = "";
@@ -102,11 +104,13 @@
     const btn = q("opt-clean-apply");
     btn.disabled = true;
     try {
-      const res = await invoke("cmd_opt_cleanup_apply", { categories: ids });
-      msg("opt-clean-msg", "Удалено файлов: " + res.removed + ", освобождено: " + bytes(res.freed_bytes) + ", пропущено: " + res.skipped);
-      await scanCleanup();
+      const res = await invokeStrict("cmd_opt_cleanup_apply", { categories: ids });
+      await scanCleanup(true);
+      const errs = arr(res && res.errors);
+      msg("opt-clean-msg", "Удалено файлов: " + (res.removed || 0) + ", освобождено: " + bytes(res.freed_bytes || 0) + ", пропущено: " + (res.skipped || 0) +
+        (errs.length ? " · ошибок: " + errs.length + " (" + errs[0] + ")" : ""));
     } catch (e) {
-      msg("opt-clean-msg", String(e));
+      msg("opt-clean-msg", "Ошибка очистки: " + String(e));
     } finally {
       btn.disabled = false;
     }
@@ -201,8 +205,14 @@
         btn.textContent = "Завершить";
         btn.addEventListener("click", async () => {
           if (!window.confirm("Завершить процесс " + p.ProcessName + " (PID " + p.Id + ")?")) return;
-          try { await invoke("cmd_opt_process_kill", { pid: p.Id }); await loadProcesses(); }
-          catch (e) { window.alert(String(e)); }
+          btn.disabled = true;
+          try {
+            await invokeStrict("cmd_opt_process_kill", { pid: p.Id });
+            await loadProcesses();
+          } catch (e) {
+            btn.disabled = false;
+            window.alert("Не удалось завершить процесс: " + String(e));
+          }
         });
         row.appendChild(main);
         row.appendChild(btn);
@@ -308,8 +318,15 @@
         b.disabled = !p.UninstallString;
         b.addEventListener("click", async () => {
           if (!window.confirm("Запустить штатное удаление «" + p.DisplayName + "»?")) return;
-          try { await invoke("cmd_opt_program_uninstall", { command: p.UninstallString }); msg("opt-programs-msg", "Запущен деинсталлятор: " + p.DisplayName); }
-          catch (e) { msg("opt-programs-msg", String(e)); }
+          b.disabled = true;
+          try {
+            await invokeStrict("cmd_opt_program_uninstall", { command: p.UninstallString });
+            msg("opt-programs-msg", "Запущен деинсталлятор: " + p.DisplayName + ". Завершите удаление в открывшемся окне.");
+          } catch (e) {
+            msg("opt-programs-msg", "Ошибка удаления: " + String(e));
+          } finally {
+            b.disabled = false;
+          }
         });
         const b2 = document.createElement("button");
         b2.className = "btn btn-mini";

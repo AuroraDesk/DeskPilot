@@ -57,7 +57,7 @@ pub fn run() {
         .manage(state)
         .manage(executor)
         .manage(shell::passwords::PmState::default())
-        .manage(shell::safe::SafeState::default())
+        .manage(Arc::new(shell::safe::SafeState::default()))
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             // Повторный запуск: --url → палитра поиска, иначе — главное окно.
             if args.iter().any(|a| a == "--url") {
@@ -207,6 +207,11 @@ pub fn run() {
             if let Some(palette) = app.get_webview_window("palette") {
                 shell::panel::apply_round_window(&palette, shell::panel::PANEL_RADIUS);
             }
+            // Окно предложения проверить скачанный файл (поверх всех окон).
+            if let Some(dl) = app.get_webview_window("downloadcheck") {
+                shell::panel::apply_round_window(&dl, shell::panel::PANEL_RADIUS);
+                let _ = dl.set_always_on_top(true);
+            }
 
             // Сохранённые настройки оформления: размер мини-панели и фон окна.
             let saved = app
@@ -243,6 +248,8 @@ pub fn run() {
             data::repos::cmd_roots,
             data::repos::cmd_get_settings,
             data::repos::cmd_save_settings,
+            data::repos::cmd_reset_settings,
+            cmd_apply_zoom,
             data::repos::cmd_recent,
             data::repos::cmd_activate,
             data::repos::cmd_open_containing_folder,
@@ -262,6 +269,8 @@ pub fn run() {
             shell::desktop_sort::cmd_desktop_sort_apply,
             shell::desktop_sort::cmd_desktop_sort_undo,
             shell::security::cmd_security_check_file,
+            shell::security::cmd_security_pending_download,
+            shell::security::cmd_security_dismiss_download,
             shell::safe::cmd_safe_status,
             shell::safe::cmd_safe_create,
             shell::safe::cmd_safe_unlock,
@@ -433,6 +442,23 @@ fn cmd_window_start_drag(window: tauri::WebviewWindow) {
 #[tauri::command]
 fn cmd_window_is_maximized(window: tauri::WebviewWindow) -> bool {
     window.is_maximized().unwrap_or(false)
+}
+
+/// Масштаб WebView для всех окон. Встроенный zoom не уменьшает 100vh,
+/// поэтому внизу окна не появляется прозрачная полоса.
+#[tauri::command]
+fn cmd_apply_zoom(app: tauri::AppHandle, zoom: u32) -> bool {
+    use tauri::Manager;
+    let z = zoom.clamp(85, 135) as f64 / 100.0;
+    let mut ok = true;
+    for label in ["main", "minipanel", "palette", "downloadcheck"] {
+        if let Some(w) = app.get_webview_window(label) {
+            if w.set_zoom(z).is_err() {
+                ok = false;
+            }
+        }
+    }
+    ok
 }
 
 /// Сведения о платформе для адаптации интерфейса (Windows 10 / Windows 11).

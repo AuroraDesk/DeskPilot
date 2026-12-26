@@ -3,6 +3,7 @@ const tauri = window.__TAURI__;
 const qs = new URLSearchParams(location.search);
 const isPaletteWindow = qs.get("palette") === "1";
 const isMiniWindow = qs.get("mini") === "1";
+const isDownloadCheckWindow = qs.get("downloadcheck") === "1";
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -201,7 +202,9 @@ function applyAccent(accent) {
 
 function applyZoom(zoom) {
   const z = Math.min(135, Math.max(85, parseInt(zoom, 10) || 100));
-  document.documentElement.style.zoom = z === 100 ? "" : String(z / 100);
+  // Масштаб применяется встроенным масштабом WebView, а не CSS zoom:
+  // CSS zoom уменьшал 100vh и оставлял прозрачную полосу внизу окна.
+  if (tauri && tauri.core) invoke("cmd_apply_zoom", { zoom: z });
 }
 
 // Нормализует HEX-цвет к виду "#rrggbb"; пустая строка — «авто»; null — ошибка.
@@ -742,6 +745,8 @@ if (isPaletteWindow) {
     palEv.listen("clip-updated", () => { if (paletteMode === "clip") doClip(input.value); });
   }
   setTimeout(() => input.focus(), 100);
+} else if (isDownloadCheckWindow) {
+  initDownloadCheck();
 } else {
   initMain();
 }
@@ -1393,6 +1398,22 @@ async function initSettings() {
     });
   }
 
+  const resetAllBtn = $("#reset-all-settings");
+  if (resetAllBtn) resetAllBtn.addEventListener("click", async () => {
+    if (!window.confirm("Сбросить все настройки к базовым? Файлы, сейф и лицензия не будут удалены.")) return;
+    resetAllBtn.disabled = true;
+    try {
+      const res = await invoke("cmd_reset_settings");
+      if (res && res.ok) {
+        window.location.reload();
+      } else {
+        setStatus("Не удалось сбросить настройки", "");
+      }
+    } finally {
+      resetAllBtn.disabled = false;
+    }
+  });
+
   // Синхронизация элементов управления с текущими настройками.
   function syncControls() {
     const c = current();
@@ -1794,19 +1815,123 @@ async function initSchedule() {
 
 // ======== Горячие клавиши: индивидуальные сочетания ========
 const HOTKEY_FIELDS = [
-  ["palette", "hotkey", "Ctrl+Space"],
-  ["clipboard", "hotkey_clipboard", "Ctrl+Shift+V"],
-  ["passwords", "hotkey_passwords", "Ctrl+Shift+P"],
-  ["minipanel", "hotkey_minipanel", "Ctrl+Shift+Space"],
-  ["topmost", "hotkey_topmost", "Ctrl+Shift+T"],
-  ["screenshot", "hotkey_screenshot", "Ctrl+Shift+S"],
-  ["win_v", "hotkey_win_v", "Super+V"],
+  ["palette", "hotkey", "Ctrl+Space", "Палитра поиска"],
+  ["clipboard", "hotkey_clipboard", "Ctrl+Shift+V", "История буфера"],
+  ["passwords", "hotkey_passwords", "Ctrl+Shift+P", "Быстрая вставка пароля"],
+  ["minipanel", "hotkey_minipanel", "Ctrl+Shift+Space", "Мини-панель"],
+  ["topmost", "hotkey_topmost", "Ctrl+Shift+T", "Закрепить окно поверх"],
+  ["screenshot", "hotkey_screenshot", "Ctrl+Shift+S", "Скриншот + OCR"],
+  ["win_v", "hotkey_win_v", "Super+V", "Win+V"],
 ];
+
+const HOTKEY_CODE_NAMES = {
+  Space: "Space", Enter: "Enter", NumpadEnter: "Enter", Tab: "Tab",
+  Home: "Home", End: "End", PageUp: "PageUp", PageDown: "PageDown", Insert: "Insert",
+  ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right",
+  Minus: "Minus", Equal: "Equal", BracketLeft: "BracketLeft", BracketRight: "BracketRight",
+  Backslash: "Backslash", Semicolon: "Semicolon", Quote: "Quote", Backquote: "Backquote",
+  Comma: "Comma", Period: "Period", Slash: "Slash",
+};
+
+function hkKeyFromEvent(e) {
+  const code = e.code || "";
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  if (/^Numpad[0-9]$/.test(code)) return "Numpad" + code.slice(6);
+  if (/^F([1-9]|1[0-2])$/.test(code)) return code;
+  if (HOTKEY_CODE_NAMES[code]) return HOTKEY_CODE_NAMES[code];
+  const k = (e.key || "").trim();
+  if (k.length === 1 && /[a-zA-Z0-9]/.test(k)) return k.toUpperCase();
+  return null;
+}
+
+function hkComboFromEvent(e) {
+  const key = hkKeyFromEvent(e);
+  if (!key) return null;
+  const mods = [];
+  if (e.ctrlKey) mods.push("Ctrl");
+  if (e.altKey) mods.push("Alt");
+  if (e.shiftKey) mods.push("Shift");
+  if (e.metaKey) mods.push("Super");
+  const isFn = /^F([1-9]|1[0-2])$/.test(key);
+  if (!mods.length && !isFn) return null;
+  return mods.concat([key]).join("+");
+}
+
+function hkNormalizeCombo(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  const parts = s.split("+").map((x) => x.trim()).filter(Boolean);
+  if (!parts.length) return "";
+  const mods = [];
+  let key = "";
+  for (const p of parts) {
+    const l = p.toLowerCase();
+    if (l === "ctrl" || l === "control") { if (!mods.includes("ctrl")) mods.push("ctrl"); }
+    else if (l === "alt") { if (!mods.includes("alt")) mods.push("alt"); }
+    else if (l === "shift") { if (!mods.includes("shift")) mods.push("shift"); }
+    else if (l === "super" || l === "win" || l === "cmd" || l === "meta") { if (!mods.includes("super")) mods.push("super"); }
+    else key = l;
+  }
+  if (!key) return "";
+  if (key === "return") key = "enter";
+  if (key === "esc") key = "escape";
+  if (key === "up" || key === "arrowup") key = "arrowup";
+  if (key === "down" || key === "arrowdown") key = "arrowdown";
+  if (key === "left" || key === "arrowleft") key = "arrowleft";
+  if (key === "right" || key === "arrowright") key = "arrowright";
+  const order = ["ctrl", "alt", "shift", "super"].filter((m) => mods.includes(m));
+  return order.concat([key]).join("+");
+}
+
+function hkFieldValue(el) {
+  return el ? el.value.trim() : "";
+}
 
 async function initHotkeys() {
   const page = $("#keys-page");
   if (!page) return;
   const msg = $("#hk-msg");
+
+  function conflictList() {
+    const byCombo = new Map();
+    HOTKEY_FIELDS.forEach(([id, , , label]) => {
+      const el = $("#hk-" + id);
+      if (!el) return;
+      let val = hkFieldValue(el);
+      if (id === "win_v" && window.__settings && window.__settings.win_v_clipboard === false) val = "";
+      const norm = hkNormalizeCombo(val);
+      if (!norm) return;
+      if (!byCombo.has(norm)) byCombo.set(norm, []);
+      byCombo.get(norm).push({ id, label: label || id, value: val });
+    });
+    const out = [];
+    byCombo.forEach((items) => {
+      if (items.length > 1) out.push(items);
+    });
+    return out;
+  }
+
+  function updateConflicts(showMessage) {
+    const conflicts = conflictList();
+    const bad = new Set();
+    conflicts.forEach((items) => items.forEach((it) => bad.add(it.id)));
+    HOTKEY_FIELDS.forEach(([id]) => {
+      const el = $("#hk-" + id);
+      if (el) el.classList.toggle("conflict", bad.has(id));
+    });
+    if (conflicts.length) {
+      if (msg) {
+        msg.textContent = "Конфликт сочетаний: " + conflicts
+          .map((items) => items.map((x) => x.label + " (" + x.value + ")").join(" = "))
+          .join("; ") + ". Назначьте разные сочетания или удалите лишнее.";
+      }
+      return false;
+    }
+    if (showMessage && msg && msg.textContent.startsWith("Конфликт")) msg.textContent = "";
+    return true;
+  }
+
   async function load() {
     const cur = await invoke("cmd_get_settings");
     const s = (cur && cur.settings) || {};
@@ -1815,53 +1940,119 @@ async function initHotkeys() {
       if (el) el.value = s[field] !== undefined ? s[field] : def;
     });
     const kbd = $("#search-kbd");
-    if (kbd) kbd.textContent = s.hotkey || "Ctrl+Space";
+    if (kbd) kbd.textContent = s.hotkey || "—";
+    updateConflicts(false);
+    const statuses = await invoke("cmd_hotkeys_apply");
+    renderStatuses(statuses || []);
   }
+
   function renderStatuses(list) {
-    const names = {
-      palette: "Палитра", clipboard: "Буфер", passwords: "Пароль",
-      minipanel: "Мини-панель", topmost: "Поверх окон", screenshot: "Скриншот", win_v: "Win+V",
-    };
-    const lines = [];
-    HOTKEY_FIELDS.forEach(([id]) => {
+    const box = $("#hk-status-list");
+    if (box) box.innerHTML = "";
+    let hasError = false;
+    HOTKEY_FIELDS.forEach(([id, , , label]) => {
       const st = (list || []).find((x) => x.id === id);
+      const line = document.createElement("div");
+      line.className = "hk-status";
       if (!st) return;
-      let t;
-      if (!st.ok) t = "✗ " + st.message;
-      else if (!st.active) t = "— отключено";
-      else if (st.active !== st.gesture) t = "✓ " + st.active + " (" + st.message + ")";
-      else t = "✓ " + st.active;
-      lines.push((names[id] || id) + ": " + t);
-      const el = $("#hk-status-" + id);
-      if (el) el.textContent = t;
+      if (!st.ok) {
+        hasError = true;
+        line.classList.add("err");
+        line.textContent = "✗ " + (label || id) + ": " + st.message;
+      } else if (!st.active) {
+        line.classList.add("off");
+        line.textContent = "— " + (label || id) + ": отключено";
+      } else {
+        line.classList.add("ok");
+        line.textContent = "✓ " + (label || id) + ": " + st.active + (st.active !== st.gesture ? " (" + st.message + ")" : "");
+      }
+      if (box) box.appendChild(line);
     });
-    if (msg) msg.textContent = lines.join(" · ");
+    return hasError;
   }
+
+  // Захват сочетания по нажатию клавиш: название вводить не нужно.
+  HOTKEY_FIELDS.forEach(([id]) => {
+    const el = $("#hk-" + id);
+    if (!el) return;
+    let before = "";
+    el.addEventListener("focus", () => {
+      before = el.value;
+      el.classList.add("capturing");
+      if (msg) msg.textContent = "Нажмите нужное сочетание клавиш… Esc — отмена, Delete/Backspace — удалить.";
+    });
+    el.addEventListener("blur", () => {
+      el.classList.remove("capturing");
+    });
+    el.addEventListener("keydown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") {
+        el.value = before;
+        el.blur();
+        updateConflicts(false);
+        return;
+      }
+      if (e.key === "Backspace" || e.key === "Delete") {
+        el.value = "";
+        updateConflicts(false);
+        if (msg) msg.textContent = "Сочетание удалено. Нажмите «Сохранить клавиши».";
+        return;
+      }
+      if (["Control", "Shift", "Alt", "Meta", "OS", "CapsLock"].includes(e.key)) return;
+      const combo = hkComboFromEvent(e);
+      if (!combo) {
+        if (msg) msg.textContent = "Добавьте к клавише Ctrl, Alt или Win (или используйте F1–F12).";
+        return;
+      }
+      el.value = combo;
+      updateConflicts(false);
+      if (msg) msg.textContent = "Захвачено: " + combo + ". Нажмите «Сохранить клавиши».";
+    });
+  });
+
+  $$(".hk-clear").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.hkClear;
+      const el = $("#hk-" + (id || ""));
+      if (el) {
+        el.value = "";
+        el.classList.remove("conflict");
+      }
+      updateConflicts(false);
+      if (msg) msg.textContent = "Сочетание удалено. Нажмите «Сохранить клавиши».";
+    });
+  });
+
   async function saveValues() {
+    if (!updateConflicts(true)) return;
     const cur = await invoke("cmd_get_settings");
     if (!cur || !cur.settings) { if (msg) msg.textContent = "Не удалось прочитать настройки"; return; }
     const settings = cur.settings;
     HOTKEY_FIELDS.forEach(([id, field]) => {
       const el = $("#hk-" + id);
-      if (el) settings[field] = el.value.trim();
+      if (el) settings[field] = hkFieldValue(el);
     });
     const res = await invoke("cmd_save_settings", { settings });
     if (!res || !res.ok) { if (msg) msg.textContent = "Ошибка сохранения клавиш"; return; }
     window.__settings = settings;
     const statuses = await invoke("cmd_hotkeys_apply");
-    renderStatuses(statuses || []);
-    if (msg) msg.textContent = "Сохранено. " + (msg.textContent || "");
+    const hasError = renderStatuses(statuses || []);
+    if (msg) msg.textContent = hasError
+      ? "Сохранено, но есть проблемы с сочетаниями — подробности в списке ниже."
+      : "Сохранено: сочетания применены.";
     const kbd = $("#search-kbd");
-    if (kbd) kbd.textContent = settings.hotkey || "Ctrl+Space";
+    if (kbd) kbd.textContent = settings.hotkey || "—";
   }
   const saveBtn = $("#hk-save");
   if (saveBtn) saveBtn.addEventListener("click", saveValues);
   const resetBtn = $("#hk-reset");
   if (resetBtn) resetBtn.addEventListener("click", async () => {
-    HOTKEY_FIELDS.forEach(([id, field, def]) => {
+    HOTKEY_FIELDS.forEach(([id, , def]) => {
       const el = $("#hk-" + id);
       if (el) el.value = def;
     });
+    updateConflicts(false);
     await saveValues();
     if (msg) msg.textContent = "Клавиши сброшены по умолчанию. " + (msg.textContent || "");
   });
@@ -2219,6 +2410,15 @@ async function initDesktopSort() {
   const status = $("#desk-sort-status");
   const list = $("#desk-sort-list");
   const setStatus = (t) => { if (status) status.textContent = t || ""; };
+  const call = async (cmd, args) => {
+    try {
+      if (!tauri || !tauri.core) throw new Error("Tauri недоступен");
+      return await tauri.core.invoke(cmd, args || {});
+    } catch (e) {
+      setStatus("Ошибка: " + String(e && e.message ? e.message : e));
+      return null;
+    }
+  };
   function renderPreview(p) {
     list.innerHTML = "";
     const moves = (p && p.moves) || [];
@@ -2233,28 +2433,28 @@ async function initDesktopSort() {
   }
   btnP.addEventListener("click", async () => {
     setStatus("Сканирую рабочий стол…");
-    const p = await invoke("cmd_desktop_sort_preview");
-    if (!p) { setStatus("Не удалось прочитать рабочий стол"); return; }
+    const p = await call("cmd_desktop_sort_preview");
+    if (!p) return;
     renderPreview(p);
   });
   const btnA = $("#desk-sort-apply");
   if (btnA) btnA.addEventListener("click", async () => {
     setStatus("Сканирую рабочий стол…");
-    const p = await invoke("cmd_desktop_sort_preview");
-    if (!p) { setStatus("Не удалось прочитать рабочий стол"); return; }
+    const p = await call("cmd_desktop_sort_preview");
+    if (!p) return;
     const n = renderPreview(p);
     if (!n) return;
     if (!window.confirm("Переместить " + n + " файл(ов) в папки по категориям? Последнюю сортировку можно отменить.")) return;
-    const r = await invoke("cmd_desktop_sort_apply");
-    if (!r) { setStatus("Ошибка сортировки"); return; }
+    const r = await call("cmd_desktop_sort_apply");
+    if (!r) return;
     setStatus("Перенесено файлов: " + r.moved + (r.failed && r.failed.length ? " · ошибок: " + r.failed.length + " (" + r.failed[0] + ")" : ""));
     list.innerHTML = "";
   });
   const btnU = $("#desk-sort-undo");
   if (btnU) btnU.addEventListener("click", async () => {
-    const n = await invoke("cmd_desktop_sort_undo");
+    const n = await call("cmd_desktop_sort_undo");
     list.innerHTML = "";
-    setStatus(n ? ("Возвращено файлов: " + n) : "Отменять нечего");
+    if (n !== null) setStatus(n ? ("Возвращено файлов: " + n) : "Отменять нечего");
   });
 }
 
@@ -2325,6 +2525,80 @@ async function initSecurity() {
     const res = await invoke("cmd_security_check_file", { path: f.path });
     if (status) status.textContent = res && res.message ? res.message : "Не удалось выполнить проверку";
   });
+}
+
+// ======== Окно проверки скачанного файла (поверх всех окон) ========
+async function initDownloadCheck() {
+  document.body.classList.add("downloadcheck-window");
+  const shell = document.getElementById("app-shell");
+  if (shell) shell.hidden = true;
+  const overlay = document.getElementById("downloadcheck-overlay");
+  if (overlay) overlay.hidden = false;
+  const nameEl = $("#downloadcheck-name");
+  const statusEl = $("#downloadcheck-status");
+  const checkBtn = $("#downloadcheck-check");
+  const skipBtn = $("#downloadcheck-skip");
+  let pending = null;
+  let busy = false;
+  const core = (tauri && tauri.core) ? tauri.core : null;
+
+  async function refresh() {
+    if (!core) return;
+    let p = null;
+    try { p = await core.invoke("cmd_security_pending_download"); } catch (_) { p = null; }
+    if (!p || !p.path) {
+      if (nameEl) nameEl.textContent = "Нет новых загрузок";
+      if (checkBtn) checkBtn.disabled = true;
+      return;
+    }
+    pending = p;
+    if (nameEl) {
+      nameEl.textContent = p.name || p.path;
+      nameEl.title = p.path;
+    }
+    if (statusEl) statusEl.textContent = "";
+    if (checkBtn) {
+      checkBtn.disabled = !!busy;
+      checkBtn.hidden = false;
+    }
+    if (skipBtn) skipBtn.textContent = "Пропустить";
+  }
+
+  if (core) {
+    const ev = tauri.event;
+    if (ev && ev.listen) ev.listen("download-prompt", refresh);
+  }
+
+  if (checkBtn) checkBtn.addEventListener("click", async () => {
+    if (!pending || !core || busy) return;
+    busy = true;
+    checkBtn.disabled = true;
+    if (skipBtn) skipBtn.disabled = true;
+    if (statusEl) statusEl.textContent = "Проверяю файл на VirusTotal…";
+    try {
+      const res = await core.invoke("cmd_security_check_file", { path: pending.path });
+      if (statusEl) statusEl.textContent = (res && res.message) ? res.message : "Проверка выполнена.";
+      const done = document.createElement("div");
+      done.textContent = "";
+    } catch (e) {
+      if (statusEl) statusEl.textContent = "Ошибка проверки: " + String(e);
+    } finally {
+      busy = false;
+      if (skipBtn) {
+        skipBtn.disabled = false;
+        skipBtn.textContent = "Закрыть";
+      }
+      if (checkBtn) checkBtn.hidden = true;
+    }
+  });
+
+  if (skipBtn) skipBtn.addEventListener("click", async () => {
+    if (busy || !core) return;
+    try { await core.invoke("cmd_security_dismiss_download"); } catch (_) {}
+    if (overlay) overlay.hidden = true;
+  });
+
+  await refresh();
 }
 
 // ======== Автообновления ========

@@ -202,29 +202,44 @@ pub fn cmd_pm_status(state: State<'_, PmState>) -> PmStatus {
 }
 
 #[tauri::command]
-pub fn cmd_pm_create(state: State<'_, PmState>, master: String) -> Result<PmStatus, String> {
+pub async fn cmd_pm_create(state: State<'_, PmState>, master: String) -> Result<PmStatus, String> {
     if vault_path().is_file() {
         return Err("Сейф уже создан".into());
     }
     if master.chars().count() < 8 {
         return Err("Мастер-пароль должен быть не короче 8 символов".into());
     }
-    let mut salt = [0u8; 16];
-    OsRng.fill_bytes(&mut salt);
-    let key = derive_key(&master, &salt)?;
-    write_vault(&salt, &key, &[])?;
-    let mut guard = state.inner.lock().unwrap_or_else(|e| e.into_inner());
-    *guard = Some(Unlocked { salt, key, entries: Vec::new(), touched: Instant::now() });
+    // Argon2 и запись файла — в фоновом потоке, чтобы UI не зависал.
+    let created = tauri::async_runtime::spawn_blocking(move || -> Result<([u8; 16], [u8; 32]), String> {
+        let mut salt = [0u8; 16];
+        OsRng.fill_bytes(&mut salt);
+        let key = derive_key(&master, &salt)?;
+        write_vault(&salt, &key, &[])?;
+        Ok((salt, key))
+    })
+    .await
+    .map_err(|e| format!("Ошибка создания сейфа: {e}"))??;
+    let (salt, key) = created;
+    {
+        let mut guard = state.inner.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(Unlocked { salt, key, entries: Vec::new(), touched: Instant::now() });
+    }
     Ok(make_status(state.inner()))
 }
 
 #[tauri::command]
-pub fn cmd_pm_unlock(state: State<'_, PmState>, master: String) -> Result<PmStatus, String> {
-    let file = read_vault()?;
-    let (salt, key, entries) = decrypt_vault(&file, &master)?;
-    let mut guard = state.inner.lock().unwrap_or_else(|e| e.into_inner());
-    *guard = Some(Unlocked { salt, key, entries, touched: Instant::now() });
-    drop(guard);
+pub async fn cmd_pm_unlock(state: State<'_, PmState>, master: String) -> Result<PmStatus, String> {
+    let decrypted = tauri::async_runtime::spawn_blocking(move || -> Result<([u8; 16], [u8; 32], Vec<PmEntry>), String> {
+        let file = read_vault()?;
+        decrypt_vault(&file, &master)
+    })
+    .await
+    .map_err(|e| format!("Ошибка открытия сейфа: {e}"))??;
+    let (salt, key, entries) = decrypted;
+    {
+        let mut guard = state.inner.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(Unlocked { salt, key, entries, touched: Instant::now() });
+    }
     Ok(make_status(state.inner()))
 }
 
@@ -292,13 +307,17 @@ pub fn cmd_pm_delete(state: State<'_, PmState>, id: i64) -> Result<Vec<PmMeta>, 
 }
 
 #[tauri::command]
-pub fn cmd_pm_reveal(_state: State<'_, PmState>, id: i64, master: String) -> Result<String, String> {
-    reveal_password(id, &master)
+pub async fn cmd_pm_reveal(id: i64, master: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || reveal_password(id, &master))
+        .await
+        .map_err(|e| format!("Ошибка расшифровки: {e}"))?
 }
 
 #[tauri::command]
-pub fn cmd_pm_copy(_state: State<'_, PmState>, id: i64, master: String, paste: Option<bool>) -> Result<(), String> {
-    let pwd = reveal_password(id, &master)?;
+pub async fn cmd_pm_copy(id: i64, master: String, paste: Option<bool>) -> Result<(), String> {
+    let pwd = tauri::async_runtime::spawn_blocking(move || reveal_password(id, &master))
+        .await
+        .map_err(|e| format!("Ошибка расшифровки: {e}"))??;
     copy_pwd(&pwd, paste.unwrap_or(false));
     Ok(())
 }

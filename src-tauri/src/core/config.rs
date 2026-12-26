@@ -229,9 +229,9 @@ impl AppSettings {
         if !matches!(self.backdrop.as_str(), "off" | "mica" | "acrylic") {
             self.backdrop = "off".into();
         }
-        if self.hotkey.trim().is_empty() {
-            self.hotkey = "Ctrl+Space".into();
-        }
+        // Пустое сочетание — действие отключено (пользователь может удалить
+        // назначение клавиш в настройках).
+        self.hotkey = self.hotkey.trim().to_string();
         self.accent_color = normalize_hex(&self.accent_color);
         self.accent_color2 = normalize_hex(&self.accent_color2);
         self.text_color = normalize_hex(&self.text_color);

@@ -53,6 +53,7 @@ struct SafeMeta {
     index_data: String,
 }
 
+#[derive(Clone)]
 struct Unlocked {
     key: [u8; 32],
     meta: SafeMeta,
@@ -67,6 +68,9 @@ struct Inner {
 
 pub struct SafeState {
     inner: Mutex<Inner>,
+    /// Сериализует операции записи (добавление/удаление файлов), не блокируя
+    /// чтение статуса и списка из UI на время шифрования большого файла.
+    write_lock: Mutex<()>,
 }
 
 impl Default for SafeState {
@@ -77,6 +81,7 @@ impl Default for SafeState {
                 failed: 0,
                 locked_until: None,
             }),
+            write_lock: Mutex::new(()),
         }
     }
 }
@@ -273,8 +278,8 @@ fn entries_view(entries: &[SafeEntry]) -> Vec<SafeEntry> {
 }
 
 #[tauri::command]
-pub fn cmd_safe_status(state: State<'_, Arc<AppState>>, safe: State<'_, SafeState>) -> SafeStatus {
-    status(&state, &safe)
+pub fn cmd_safe_status(state: State<'_, Arc<AppState>>, safe: State<'_, Arc<SafeState>>) -> SafeStatus {
+    status(state.inner().as_ref(), safe.inner().as_ref())
 }
 
 #[derive(Serialize)]
@@ -283,19 +288,19 @@ pub struct SafeCreateResult {
     pub recovery_code: String,
 }
 
-#[tauri::command]
-pub fn cmd_safe_create(state: State<'_, Arc<AppState>>, safe: State<'_, SafeState>, password: String) -> Result<SafeCreateResult, String> {
-    if meta_path(&state).is_file() {
+fn create_safe_blocking(state: &AppState, safe: &SafeState, password: &str) -> Result<SafeCreateResult, String> {
+    if meta_path(state).is_file() {
         return Err("Сейф уже создан".into());
     }
     if password.chars().count() < 8 {
         return Err("Пароль сейфа должен быть не короче 8 символов".into());
     }
-    std::fs::create_dir_all(blobs_dir(&state)).map_err(|e| format!("Не удалось создать хранилище сейфа: {e}"))?;
+    let _write = safe.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    std::fs::create_dir_all(blobs_dir(state)).map_err(|e| format!("Не удалось создать хранилище сейфа: {e}"))?;
     let mut vault_key = [0u8; 32];
     OsRng.fill_bytes(&mut vault_key);
     let password_salt = rand_salt();
-    let (p_nonce, p_ct) = wrap_with_password(&password, &vault_key, &password_salt)?;
+    let (p_nonce, p_ct) = wrap_with_password(password, &vault_key, &password_salt)?;
     let recovery_code = make_recovery_code();
     let recovery_salt = rand_salt();
     let (r_nonce, r_ct) = wrap_with_password(&normalize_recovery(&recovery_code), &vault_key, &recovery_salt)?;
@@ -311,25 +316,37 @@ pub fn cmd_safe_create(state: State<'_, Arc<AppState>>, safe: State<'_, SafeStat
         index_data: String::new(),
     };
     encrypt_index(&mut meta, &vault_key, &[])?;
-    write_meta_atomic(&state, &meta)?;
+    write_meta_atomic(state, &meta)?;
     {
         let mut guard = safe.inner.lock().unwrap_or_else(|e| e.into_inner());
         guard.failed = 0;
         guard.locked_until = None;
         guard.unlocked = Some(Unlocked { key: vault_key, meta: meta.clone(), entries: Vec::new() });
     }
-    Ok(SafeCreateResult { status: status(&state, &safe), recovery_code })
+    Ok(SafeCreateResult { status: status(state, safe), recovery_code })
 }
 
 #[tauri::command]
-pub fn cmd_safe_unlock(state: State<'_, Arc<AppState>>, safe: State<'_, SafeState>, password: String) -> Result<SafeStatus, String> {
+pub async fn cmd_safe_create(
+    state: State<'_, Arc<AppState>>,
+    safe: State<'_, Arc<SafeState>>,
+    password: String,
+) -> Result<SafeCreateResult, String> {
+    let st = state.inner().clone();
+    let sf = safe.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || create_safe_blocking(&st, &sf, &password))
+        .await
+        .map_err(|e| format!("Ошибка создания сейфа: {e}"))?
+}
+
+fn unlock_safe_blocking(state: &AppState, safe: &SafeState, password: &str) -> Result<SafeStatus, String> {
     {
         let guard = safe.inner.lock().unwrap_or_else(|e| e.into_inner());
         check_lockout(&guard)?;
     }
-    let meta = read_meta(&state)?;
+    let meta = read_meta(state)?;
     let res = (|| -> Result<([u8; 32], Vec<SafeEntry>), String> {
-        let key = unwrap_with_secret(&password, &meta.password_salt, &meta.password_nonce, &meta.wrapped_key)?;
+        let key = unwrap_with_secret(password, &meta.password_salt, &meta.password_nonce, &meta.wrapped_key)?;
         let entries = decrypt_index(&meta, &key)?;
         Ok((key, entries))
     })();
@@ -340,7 +357,7 @@ pub fn cmd_safe_unlock(state: State<'_, Arc<AppState>>, safe: State<'_, SafeStat
             guard.locked_until = None;
             guard.unlocked = Some(Unlocked { key, meta: meta.clone(), entries });
             drop(guard);
-            Ok(status(&state, &safe))
+            Ok(status(state, safe))
         }
         Err(_) => {
             note_failure(&mut guard);
@@ -350,7 +367,24 @@ pub fn cmd_safe_unlock(state: State<'_, Arc<AppState>>, safe: State<'_, SafeStat
 }
 
 #[tauri::command]
-pub fn cmd_safe_recover(state: State<'_, Arc<AppState>>, safe: State<'_, SafeState>, code: String, password: String) -> Result<SafeStatus, String> {
+pub async fn cmd_safe_unlock(
+    state: State<'_, Arc<AppState>>,
+    safe: State<'_, Arc<SafeState>>,
+    password: String,
+) -> Result<SafeStatus, String> {
+    let st = state.inner().clone();
+    let sf = safe.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || unlock_safe_blocking(&st, &sf, &password))
+        .await
+        .map_err(|e| format!("Ошибка открытия сейфа: {e}"))?
+}
+
+fn recover_safe_blocking(
+    state: &AppState,
+    safe: &SafeState,
+    code: &str,
+    password: &str,
+) -> Result<SafeStatus, String> {
     if password.chars().count() < 8 {
         return Err("Новый пароль сейфа должен быть не короче 8 символов".into());
     }
@@ -358,8 +392,9 @@ pub fn cmd_safe_recover(state: State<'_, Arc<AppState>>, safe: State<'_, SafeSta
         let guard = safe.inner.lock().unwrap_or_else(|e| e.into_inner());
         check_lockout(&guard)?;
     }
-    let mut meta = read_meta(&state)?;
-    let norm = normalize_recovery(&code);
+    let _write = safe.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut meta = read_meta(state)?;
+    let norm = normalize_recovery(code);
     let key = match unwrap_with_secret(&norm, &meta.recovery_salt, &meta.recovery_nonce, &meta.recovery_wrapped_key) {
         Ok(k) => k,
         Err(_) => {
@@ -370,21 +405,35 @@ pub fn cmd_safe_recover(state: State<'_, Arc<AppState>>, safe: State<'_, SafeSta
     };
     let entries = decrypt_index(&meta, &key)?;
     let new_salt = rand_salt();
-    let (nonce, ct) = wrap_with_password(&password, &key, &new_salt)?;
+    let (nonce, ct) = wrap_with_password(password, &key, &new_salt)?;
     meta.password_salt = B64.encode(new_salt);
     meta.password_nonce = B64.encode(nonce);
     meta.wrapped_key = B64.encode(ct);
-    write_meta_atomic(&state, &meta)?;
+    write_meta_atomic(state, &meta)?;
     let mut guard = safe.inner.lock().unwrap_or_else(|e| e.into_inner());
     guard.failed = 0;
     guard.locked_until = None;
     guard.unlocked = Some(Unlocked { key, meta, entries });
     drop(guard);
-    Ok(status(&state, &safe))
+    Ok(status(state, safe))
+}
+
+#[tauri::command]
+pub async fn cmd_safe_recover(
+    state: State<'_, Arc<AppState>>,
+    safe: State<'_, Arc<SafeState>>,
+    code: String,
+    password: String,
+) -> Result<SafeStatus, String> {
+    let st = state.inner().clone();
+    let sf = safe.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || recover_safe_blocking(&st, &sf, &code, &password))
+        .await
+        .map_err(|e| format!("Ошибка восстановления сейфа: {e}"))?
 }
 
 pub fn lock_from_app(app: &AppHandle) -> bool {
-    let safe = app.state::<SafeState>();
+    let safe = app.state::<Arc<SafeState>>();
     let changed = {
         let mut guard = safe.inner.lock().unwrap_or_else(|e| e.into_inner());
         guard.unlocked.take().is_some()
@@ -396,14 +445,14 @@ pub fn lock_from_app(app: &AppHandle) -> bool {
 }
 
 #[tauri::command]
-pub fn cmd_safe_lock(app: AppHandle, state: State<'_, Arc<AppState>>, safe: State<'_, SafeState>) -> SafeStatus {
+pub fn cmd_safe_lock(app: AppHandle, state: State<'_, Arc<AppState>>, safe: State<'_, Arc<SafeState>>) -> SafeStatus {
     lock_from_app(&app);
-    status(&state, &safe)
+    status(state.inner().as_ref(), safe.inner().as_ref())
 }
 
 #[tauri::command]
-pub fn cmd_safe_list(safe: State<'_, SafeState>) -> Result<Vec<SafeEntry>, String> {
-    with_unlocked(&safe, |u| Ok(entries_view(&u.entries)))
+pub fn cmd_safe_list(safe: State<'_, Arc<SafeState>>) -> Result<Vec<SafeEntry>, String> {
+    with_unlocked(safe.inner().as_ref(), |u| Ok(entries_view(&u.entries)))
 }
 
 fn sanitize_folder(input: &str) -> Result<String, String> {
@@ -429,97 +478,177 @@ fn sanitize_filename(input: &str) -> Option<String> {
     }
 }
 
-#[tauri::command]
-pub fn cmd_safe_add(state: State<'_, Arc<AppState>>, safe: State<'_, SafeState>, path: String, folder: Option<String>) -> Result<Vec<SafeEntry>, String> {
-    with_unlocked(&safe, |u| {
-        let src = PathBuf::from(path.trim());
-        if !src.is_file() {
-            return Err("Указанный файл не найден".into());
+/// Добавление файла: шифрование и запись идут в фоновом потоке, а мьютекс
+/// состояния сейфа не удерживается во время чтения/шифрования большого файла.
+fn add_file_blocking(state: &AppState, safe: &SafeState, path: &str, folder: Option<&str>) -> Result<Vec<SafeEntry>, String> {
+    let src = PathBuf::from(path.trim());
+    if !src.is_file() {
+        return Err("Указанный файл не найден".into());
+    }
+    let src_str = src.to_string_lossy().to_string();
+    if path_is_safe(state, &src_str) {
+        return Err("Нельзя добавить файл из хранилища сейфа".into());
+    }
+    let name = sanitize_filename(&src_str).ok_or_else(|| "Некорректное имя файла".to_string())?;
+    let folder = sanitize_folder(folder.unwrap_or(""))?;
+
+    let _write = safe.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let (key, orig_meta, orig_entries) = {
+        let guard = safe.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(u) = guard.unlocked.as_ref() else {
+            return Err("Сейф заблокирован".into());
+        };
+        (u.key, u.meta.clone(), u.entries.clone())
+    };
+
+    let data = std::fs::read(&src).map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
+    let size = data.len() as u64;
+    let id = rand_id(16);
+    let (nonce, ct) = aes_encrypt(&key, &data, FILE_AAD)?;
+    let dir = blobs_dir(state);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Не удалось создать хранилище сейфа: {e}"))?;
+    let blob = dir.join(format!("{id}.bin"));
+    let mut blob_bytes = nonce;
+    blob_bytes.extend_from_slice(&ct);
+    std::fs::write(&blob, &blob_bytes).map_err(|e| format!("Не удалось записать файл в сейф: {e}"))?;
+
+    let entry = SafeEntry { id: id.clone(), name: name.clone(), folder, size, added_at: now_unix() };
+    let mut entries = orig_entries.clone();
+    let mut meta = orig_meta.clone();
+    entries.push(entry);
+    if let Err(e) = save_entries(state, &mut meta, &key, &entries) {
+        let _ = std::fs::remove_file(&blob);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::remove_file(&src) {
+        let _ = std::fs::remove_file(&blob);
+        let mut rollback_meta = orig_meta;
+        let _ = save_entries(state, &mut rollback_meta, &key, &orig_entries);
+        return Err(format!("Файл зашифрован, но не удалось удалить оригинал (файл используется?): {e}"));
+    }
+
+    {
+        let mut guard = safe.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(u) = guard.unlocked.as_mut() else {
+            return Err("Сейф был заблокирован во время добавления. Файл сохранён — откройте сейф заново.".into());
+        };
+        if u.key != key {
+            return Err("Сейф был переоткрыт во время добавления. Файл сохранён.".into());
         }
-        let src_str = src.to_string_lossy().to_string();
-        if path_is_safe(&state, &src_str) {
-            return Err("Нельзя добавить файл из хранилища сейфа".into());
-        }
-        let name = sanitize_filename(&src_str).ok_or_else(|| "Некорректное имя файла".to_string())?;
-        let folder = sanitize_folder(folder.as_deref().unwrap_or(""))?;
-        let data = std::fs::read(&src).map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
-        let size = data.len() as u64;
-        let id = rand_id(16);
-        let (nonce, ct) = aes_encrypt(&u.key, &data, FILE_AAD)?;
-        let dir = blobs_dir(&state);
-        std::fs::create_dir_all(&dir).map_err(|e| format!("Не удалось создать хранилище сейфа: {e}"))?;
-        let blob = dir.join(format!("{id}.bin"));
-        let mut blob_bytes = nonce;
-        blob_bytes.extend_from_slice(&ct);
-        std::fs::write(&blob, &blob_bytes).map_err(|e| format!("Не удалось записать файл в сейф: {e}"))?;
-        let entry = SafeEntry { id: id.clone(), name: name.clone(), folder, size, added_at: now_unix() };
-        let old_entries = u.entries.clone();
-        u.entries.push(entry.clone());
-        if let Err(e) = save_entries(&state, &mut u.meta, &u.key, &u.entries) {
-            u.entries = old_entries;
-            let _ = std::fs::remove_file(&blob);
-            return Err(e);
-        }
-        if let Err(e) = std::fs::remove_file(&src) {
-            u.entries.retain(|x| x.id != id);
-            let _ = std::fs::remove_file(&blob);
-            let _ = save_entries(&state, &mut u.meta, &u.key, &u.entries);
-            return Err(format!("Файл зашифрован, но не удалось удалить оригинал (файл используется?): {e}"));
-        }
-        Ok(entries_view(&u.entries))
-    })
+        u.meta = meta;
+        u.entries = entries.clone();
+    }
+    Ok(entries_view(&entries))
 }
 
 #[tauri::command]
-pub fn cmd_safe_extract(state: State<'_, Arc<AppState>>, safe: State<'_, SafeState>, id: String, dest: String) -> Result<String, String> {
-    with_unlocked(&safe, |u| {
+pub async fn cmd_safe_add(
+    state: State<'_, Arc<AppState>>,
+    safe: State<'_, Arc<SafeState>>,
+    path: String,
+    folder: Option<String>,
+) -> Result<Vec<SafeEntry>, String> {
+    let st = state.inner().clone();
+    let sf = safe.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        add_file_blocking(&st, &sf, &path, folder.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Ошибка добавления файла: {e}"))?
+}
+
+fn extract_blocking(state: &AppState, safe: &SafeState, id: &str, dest: &str) -> Result<String, String> {
+    let (key, entry) = {
+        let guard = safe.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(u) = guard.unlocked.as_ref() else {
+            return Err("Сейф заблокирован".into());
+        };
         let Some(entry) = u.entries.iter().find(|e| e.id == id).cloned() else {
             return Err("Файл не найден в сейфе".into());
         };
-        let blob = blobs_dir(&state).join(format!("{}.bin", entry.id));
-        let raw = std::fs::read(&blob).map_err(|_| "Зашифрованный файл сейфа не найден".to_string())?;
-        if raw.len() < 12 {
-            return Err("Файл сейфа повреждён".into());
-        }
-        let (nonce, ct) = raw.split_at(12);
-        let plain = aes_decrypt(&u.key, nonce, ct, FILE_AAD)?;
-        let dest_dir = PathBuf::from(dest.trim());
-        if dest.trim().is_empty() {
-            return Err("Не выбрана папка для извлечения".into());
-        }
-        std::fs::create_dir_all(&dest_dir).map_err(|e| format!("Не удалось создать папку: {e}"))?;
-        let safe_name = sanitize_filename(&entry.name).unwrap_or_else(|| "file.bin".into());
-        let mut target = dest_dir.join(&safe_name);
-        if target.exists() {
-            let stem = Path::new(&safe_name).file_stem().and_then(|s| s.to_str()).unwrap_or("file");
-            let ext = Path::new(&safe_name).extension().and_then(|s| s.to_str()).unwrap_or("");
-            for n in 1..1000 {
-                let candidate = if ext.is_empty() { dest_dir.join(format!("{stem} ({n})")) } else { dest_dir.join(format!("{stem} ({n}).{ext}")) };
-                if !candidate.exists() {
-                    target = candidate;
-                    break;
-                }
+        (u.key, entry)
+    };
+    let blob = blobs_dir(state).join(format!("{}.bin", entry.id));
+    let raw = std::fs::read(&blob).map_err(|_| "Зашифрованный файл сейфа не найден".to_string())?;
+    if raw.len() < 12 {
+        return Err("Файл сейфа повреждён".into());
+    }
+    let (nonce, ct) = raw.split_at(12);
+    let plain = aes_decrypt(&key, nonce, ct, FILE_AAD)?;
+    let dest_dir = PathBuf::from(dest.trim());
+    if dest.trim().is_empty() {
+        return Err("Не выбрана папка для извлечения".into());
+    }
+    std::fs::create_dir_all(&dest_dir).map_err(|e| format!("Не удалось создать папку: {e}"))?;
+    let safe_name = sanitize_filename(&entry.name).unwrap_or_else(|| "file.bin".into());
+    let mut target = dest_dir.join(&safe_name);
+    if target.exists() {
+        let stem = Path::new(&safe_name).file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+        let ext = Path::new(&safe_name).extension().and_then(|s| s.to_str()).unwrap_or("");
+        for n in 1..1000 {
+            let candidate = if ext.is_empty() { dest_dir.join(format!("{stem} ({n})")) } else { dest_dir.join(format!("{stem} ({n}).{ext}")) };
+            if !candidate.exists() {
+                target = candidate;
+                break;
             }
         }
-        std::fs::write(&target, &plain).map_err(|e| format!("Не удалось записать извлечённый файл: {e}"))?;
-        Ok(target.to_string_lossy().to_string())
-    })
+    }
+    std::fs::write(&target, &plain).map_err(|e| format!("Не удалось записать извлечённый файл: {e}"))?;
+    Ok(target.to_string_lossy().to_string())
 }
 
 #[tauri::command]
-pub fn cmd_safe_delete(state: State<'_, Arc<AppState>>, safe: State<'_, SafeState>, id: String) -> Result<Vec<SafeEntry>, String> {
-    with_unlocked(&safe, |u| {
-        let Some(pos) = u.entries.iter().position(|e| e.id == id) else {
-            return Err("Файл не найден в сейфе".into());
+pub async fn cmd_safe_extract(
+    state: State<'_, Arc<AppState>>,
+    safe: State<'_, Arc<SafeState>>,
+    id: String,
+    dest: String,
+) -> Result<String, String> {
+    let st = state.inner().clone();
+    let sf = safe.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || extract_blocking(&st, &sf, &id, &dest))
+        .await
+        .map_err(|e| format!("Ошибка извлечения файла: {e}"))?
+}
+
+fn delete_blocking(state: &AppState, safe: &SafeState, id: &str) -> Result<Vec<SafeEntry>, String> {
+    let _write = safe.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let (key, mut meta, mut entries) = {
+        let guard = safe.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(u) = guard.unlocked.as_ref() else {
+            return Err("Сейф заблокирован".into());
         };
-        let removed = u.entries.remove(pos);
-        if let Err(e) = save_entries(&state, &mut u.meta, &u.key, &u.entries) {
-            u.entries.insert(pos, removed);
-            return Err(e);
+        (u.key, u.meta.clone(), u.entries.clone())
+    };
+    let Some(pos) = entries.iter().position(|e| e.id == id) else {
+        return Err("Файл не найден в сейфе".into());
+    };
+    let removed = entries.remove(pos);
+    save_entries(state, &mut meta, &key, &entries)?;
+    let _ = std::fs::remove_file(blobs_dir(state).join(format!("{}.bin", removed.id)));
+    {
+        let mut guard = safe.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(u) = guard.unlocked.as_mut() {
+            if u.key == key {
+                u.meta = meta;
+                u.entries = entries.clone();
+            }
         }
-        let _ = std::fs::remove_file(blobs_dir(&state).join(format!("{}.bin", removed.id)));
-        Ok(entries_view(&u.entries))
-    })
+    }
+    Ok(entries_view(&entries))
+}
+
+#[tauri::command]
+pub async fn cmd_safe_delete(
+    state: State<'_, Arc<AppState>>,
+    safe: State<'_, Arc<SafeState>>,
+    id: String,
+) -> Result<Vec<SafeEntry>, String> {
+    let st = state.inner().clone();
+    let sf = safe.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || delete_blocking(&st, &sf, &id))
+        .await
+        .map_err(|e| format!("Ошибка удаления файла: {e}"))?
 }
 
 fn persist_settings(state: &AppState, mutate: impl FnOnce(&mut AppSettings)) -> Result<(), String> {
@@ -560,13 +689,17 @@ fn verify_pin_hash(pin: &str, stored: &str) -> bool {
 }
 
 #[tauri::command]
-pub fn cmd_safe_set_auto_lock(state: State<'_, Arc<AppState>>, safe: State<'_, SafeState>, minutes: u32) -> Result<SafeStatus, String> {
-    persist_settings(&state, |s| s.safe_auto_lock_minutes = minutes.clamp(1, 240))?;
-    Ok(status(&state, &safe))
+pub fn cmd_safe_set_auto_lock(state: State<'_, Arc<AppState>>, safe: State<'_, Arc<SafeState>>, minutes: u32) -> Result<SafeStatus, String> {
+    persist_settings(state.inner().as_ref(), |s| s.safe_auto_lock_minutes = minutes.clamp(1, 240))?;
+    Ok(status(state.inner().as_ref(), safe.inner().as_ref()))
 }
 
-#[tauri::command]
-pub fn cmd_safe_pin_set(state: State<'_, Arc<AppState>>, safe: State<'_, SafeState>, current: Option<String>, next: String) -> Result<SafeStatus, String> {
+fn pin_set_blocking(
+    state: &AppState,
+    safe: &SafeState,
+    current: Option<String>,
+    next: String,
+) -> Result<SafeStatus, String> {
     let current_hash = state.settings.lock().unwrap_or_else(|e| e.into_inner()).safe_pin_hash.clone();
     if !current_hash.trim().is_empty() {
         let c = current.unwrap_or_default();
@@ -583,21 +716,45 @@ pub fn cmd_safe_pin_set(state: State<'_, Arc<AppState>>, safe: State<'_, SafeSta
         return Err("Нельзя удалить PIN, пока раздел Сейф скрыт".into());
     }
     let hash = if next_trim.is_empty() { String::new() } else { hash_pin(next_trim)? };
-    persist_settings(&state, |s| s.safe_pin_hash = hash)?;
-    Ok(status(&state, &safe))
+    persist_settings(state, |s| s.safe_pin_hash = hash)?;
+    Ok(status(state, safe))
 }
 
 #[tauri::command]
-pub fn cmd_safe_verify_pin(state: State<'_, Arc<AppState>>, pin: String) -> bool {
-    let hash = state.settings.lock().unwrap_or_else(|e| e.into_inner()).safe_pin_hash.clone();
-    if hash.trim().is_empty() {
-        return false;
-    }
-    verify_pin_hash(pin.trim(), &hash)
+pub async fn cmd_safe_pin_set(
+    state: State<'_, Arc<AppState>>,
+    safe: State<'_, Arc<SafeState>>,
+    current: Option<String>,
+    next: String,
+) -> Result<SafeStatus, String> {
+    let st = state.inner().clone();
+    let sf = safe.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || pin_set_blocking(&st, &sf, current, next))
+        .await
+        .map_err(|e| format!("Ошибка установки PIN: {e}"))?
 }
 
 #[tauri::command]
-pub fn cmd_safe_set_hidden(state: State<'_, Arc<AppState>>, safe: State<'_, SafeState>, hidden: bool, pin: Option<String>) -> Result<SafeStatus, String> {
+pub async fn cmd_safe_verify_pin(state: State<'_, Arc<AppState>>, pin: String) -> Result<bool, String> {
+    let st = state.inner().clone();
+    let ok = tauri::async_runtime::spawn_blocking(move || {
+        let hash = st.settings.lock().unwrap_or_else(|e| e.into_inner()).safe_pin_hash.clone();
+        if hash.trim().is_empty() {
+            return false;
+        }
+        verify_pin_hash(pin.trim(), &hash)
+    })
+    .await
+    .map_err(|e| format!("Ошибка проверки PIN: {e}"))?;
+    Ok(ok)
+}
+
+fn set_hidden_blocking(
+    state: &AppState,
+    safe: &SafeState,
+    hidden: bool,
+    pin: Option<String>,
+) -> Result<SafeStatus, String> {
     let settings = state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let hash = settings.safe_pin_hash.trim().to_string();
     if hidden {
@@ -610,8 +767,22 @@ pub fn cmd_safe_set_hidden(state: State<'_, Arc<AppState>>, safe: State<'_, Safe
             return Err("Неверный PIN".into());
         }
     }
-    persist_settings(&state, |s| s.safe_hidden = hidden)?;
-    Ok(status(&state, &safe))
+    persist_settings(state, |s| s.safe_hidden = hidden)?;
+    Ok(status(state, safe))
+}
+
+#[tauri::command]
+pub async fn cmd_safe_set_hidden(
+    state: State<'_, Arc<AppState>>,
+    safe: State<'_, Arc<SafeState>>,
+    hidden: bool,
+    pin: Option<String>,
+) -> Result<SafeStatus, String> {
+    let st = state.inner().clone();
+    let sf = safe.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || set_hidden_blocking(&st, &sf, hidden, pin))
+        .await
+        .map_err(|e| format!("Ошибка изменения видимости сейфа: {e}"))?
 }
 
 #[cfg(windows)]
@@ -630,17 +801,25 @@ fn pick_dialog(kind: &str) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn cmd_safe_pick_file() -> Result<String, String> {
+pub async fn cmd_safe_pick_file() -> Result<String, String> {
     #[cfg(windows)]
-    { pick_dialog("file") }
+    {
+        tauri::async_runtime::spawn_blocking(|| pick_dialog("file"))
+            .await
+            .map_err(|e| format!("Ошибка диалога выбора: {e}"))?
+    }
     #[cfg(not(windows))]
     { Err("Выбор файла пока поддерживается только в Windows".into()) }
 }
 
 #[tauri::command]
-pub fn cmd_safe_pick_folder() -> Result<String, String> {
+pub async fn cmd_safe_pick_folder() -> Result<String, String> {
     #[cfg(windows)]
-    { pick_dialog("folder") }
+    {
+        tauri::async_runtime::spawn_blocking(|| pick_dialog("folder"))
+            .await
+            .map_err(|e| format!("Ошибка диалога выбора: {e}"))?
+    }
     #[cfg(not(windows))]
     { Err("Выбор папки пока поддерживается только в Windows".into()) }
 }
@@ -729,7 +908,7 @@ pub fn start_guard(app: AppHandle) {
             last_wall = now_wall;
             last_instant = now_instant;
             let slept = wall_delta > inst_delta + 3;
-            let safe = app.state::<SafeState>();
+            let safe = app.state::<Arc<SafeState>>();
             let unlocked = safe.inner.lock().unwrap_or_else(|e| e.into_inner()).unlocked.is_some();
             if !unlocked {
                 continue;

@@ -1,22 +1,30 @@
 //! Проверка скачанных файлов через VirusTotal (по согласию пользователя):
-//! следит за папкой «Загрузки», предлагает проверить новый файл; при наличии API-ключа
-//! загружает файл через официальный API и открывает отчёт в браузере.
-//! Без ключа открывает страницу загрузки VirusTotal и копирует путь к файлу в буфер.
+//! следит за папкой «Загрузки», показывает поверх всех окон окно с предложением
+//! проверить новый файл; при наличии API-ключа загружает файл через официальный
+//! API и открывает отчёт в браузере. Без ключа открывает страницу загрузки
+//! VirusTotal и копирует путь к файлу в буфер.
 
+use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Runtime, State};
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use crate::data::AppState;
 
+#[derive(Clone, Serialize)]
+pub struct PendingDownload {
+    pub path: String,
+    pub name: String,
+}
+
+static PENDING_DOWNLOAD: Mutex<Option<PendingDownload>> = Mutex::new(None);
+
 fn downloads_dir() -> Option<PathBuf> {
-    let profile = std::env::var("USERPROFILE").ok()?;
-    let d = Path::new(&profile).join("Downloads");
-    if d.is_dir() { Some(d) } else { None }
+    crate::core::folders::downloads_dir()
 }
 
 fn is_complete_download(path: &Path) -> bool {
@@ -36,21 +44,62 @@ fn is_complete_download(path: &Path) -> bool {
     }
 }
 
-/// Фоновое наблюдение за «Загрузками»: уведомляет о новых готовых файлах.
+fn file_signature(path: &Path) -> Option<String> {
+    let m = std::fs::metadata(path).ok()?;
+    if !m.is_file() || m.len() == 0 {
+        return None;
+    }
+    let modified = m
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    Some(format!("{}|{}|{}", path.to_string_lossy().to_lowercase(), m.len(), modified))
+}
+
+/// Показывает окно предложения проверки поверх всех окон и запоминает файл.
+fn show_download_prompt<R: Runtime>(app: &AppHandle<R>, payload: PendingDownload) {
+    {
+        let mut p = PENDING_DOWNLOAD.lock().unwrap_or_else(|e| e.into_inner());
+        *p = Some(payload.clone());
+    }
+    let Some(win) = app.get_webview_window("downloadcheck") else {
+        return;
+    };
+    let size = win.outer_size().unwrap_or(tauri::PhysicalSize::new(430, 178));
+    if let Ok(Some(m)) = app.primary_monitor() {
+        let work = m.work_area();
+        let margin = 16i32;
+        let x = work.position.x + work.size.width as i32 - size.width as i32 - margin;
+        let y = work.position.y + work.size.height as i32 - size.height as i32 - margin;
+        let _ = win.set_position(tauri::PhysicalPosition::new(x.max(work.position.x), y.max(work.position.y)));
+    }
+    let _ = win.set_always_on_top(true);
+    let _ = win.show();
+    let _ = win.emit("download-prompt", payload.clone());
+    let _ = win.eval("window.dispatchEvent(new Event('download-prompt'))");
+}
+
+/// Фоновое наблюдение за «Загрузками»: при появлении нового готового файла
+/// показывает поверх всех окон окно с предложением проверить его.
 pub fn start_download_watcher<R: Runtime>(app: AppHandle<R>) {
     std::thread::spawn(move || {
         let mut seen: HashSet<String> = HashSet::new();
         if let Some(dir) = downloads_dir() {
             if let Ok(rd) = std::fs::read_dir(&dir) {
                 for e in rd.flatten() {
-                    if is_complete_download(&e.path()) {
-                        seen.insert(e.path().to_string_lossy().to_lowercase());
+                    let path = e.path();
+                    if is_complete_download(&path) {
+                        if let Some(sig) = file_signature(&path) {
+                            seen.insert(sig);
+                        }
                     }
                 }
             }
         }
         loop {
-            std::thread::sleep(std::time::Duration::from_secs(4));
+            std::thread::sleep(std::time::Duration::from_secs(3));
             let Some(dir) = downloads_dir() else { continue };
             let Ok(rd) = std::fs::read_dir(&dir) else { continue };
             let mut current: HashSet<String> = HashSet::new();
@@ -59,19 +108,21 @@ pub fn start_download_watcher<R: Runtime>(app: AppHandle<R>) {
                 if !is_complete_download(&path) {
                     continue;
                 }
-                let key = path.to_string_lossy().to_lowercase();
-                current.insert(key.clone());
-                if !seen.contains(&key) {
-                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+                let Some(sig) = file_signature(&path) else { continue };
+                current.insert(sig.clone());
+                if !seen.contains(&sig) {
+                    let len_before = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
                     // Небольшая задержка: файл мог ещё дописываться сразу после появления.
                     std::thread::sleep(std::time::Duration::from_millis(1200));
-                    if is_complete_download(&path) {
-                        let _ = app.emit(
-                            "download-detected",
-                            json!({
-                                "path": path.to_string_lossy(),
-                                "name": name,
-                            }),
+                    let len_after = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                    if len_after == len_before && is_complete_download(&path) {
+                        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+                        show_download_prompt(
+                            &app,
+                            PendingDownload {
+                                path: path.to_string_lossy().to_string(),
+                                name,
+                            },
                         );
                     }
                 }
@@ -79,6 +130,26 @@ pub fn start_download_watcher<R: Runtime>(app: AppHandle<R>) {
             seen = current;
         }
     });
+}
+
+#[tauri::command]
+pub fn cmd_security_pending_download() -> Option<PendingDownload> {
+    PENDING_DOWNLOAD
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+#[tauri::command]
+pub fn cmd_security_dismiss_download(app: AppHandle) -> bool {
+    {
+        let mut p = PENDING_DOWNLOAD.lock().unwrap_or_else(|e| e.into_inner());
+        *p = None;
+    }
+    if let Some(win) = app.get_webview_window("downloadcheck") {
+        let _ = win.hide();
+    }
+    true
 }
 
 fn sha256_file(path: &Path) -> Result<String, String> {
@@ -144,32 +215,16 @@ fn summarize_vt_report(v: &Value) -> (String, Value) {
     (verdict, json!({ "malicious": mal, "suspicious": sus, "total": total, "threats": names }))
 }
 
-/// Проверка файла на VirusTotal после согласия пользователя.
-/// С ключом API — хеш-проверка и при неизвестном файле авто-загрузка, затем открытие отчёта.
-/// Без ключа — открывает страницу загрузки VirusTotal и копирует путь файла в буфер.
-#[tauri::command]
-pub fn cmd_security_check_file(
-    state: State<'_, Arc<AppState>>,
-    path: String,
-    open: Option<bool>,
-) -> Result<Value, String> {
-    let p = Path::new(&path);
+fn security_check_file_blocking(path: &str, key: &str, should_open: bool) -> Result<Value, String> {
+    let p = Path::new(path);
     if !p.is_file() {
         return Err("Файл не найден".into());
     }
-    let key = state
-        .settings
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .vt_api_key
-        .trim()
-        .to_string();
     let hash = sha256_file(p)?;
     let report_url = format!("https://www.virustotal.com/gui/file/{hash}");
-    let should_open = open.unwrap_or(true);
 
     if key.is_empty() {
-        crate::shell::clipboard::copy_text(&path);
+        crate::shell::clipboard::copy_text(path);
         if should_open {
             open_url("https://www.virustotal.com/gui/home/upload");
         }
@@ -261,4 +316,26 @@ pub fn cmd_security_check_file(
         }
         Err(_) => Err("VirusTotal вернул некорректный ответ при загрузке".into()),
     }
+}
+
+/// Проверка файла на VirusTotal после согласия пользователя.
+/// С ключом API — хеш-проверка и при неизвестном файле авто-загрузка, затем открытие отчёта.
+/// Без ключа — открывает страницу загрузки VirusTotal и копирует путь файла в буфер.
+#[tauri::command]
+pub async fn cmd_security_check_file(
+    state: State<'_, Arc<AppState>>,
+    path: String,
+    open: Option<bool>,
+) -> Result<Value, String> {
+    let key = state
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .vt_api_key
+        .trim()
+        .to_string();
+    let should_open = open.unwrap_or(true);
+    tauri::async_runtime::spawn_blocking(move || security_check_file_blocking(&path, &key, should_open))
+        .await
+        .map_err(|e| format!("Ошибка проверки файла: {e}"))?
 }

@@ -45,6 +45,17 @@ fn parse_key_code(key: &str) -> Option<Code> {
         "enter" | "return" => Enter,
         "tab" => Tab,
         "escape" | "esc" => Escape,
+        "backspace" => Backspace,
+        "delete" | "del" => Delete,
+        "insert" | "ins" => Insert,
+        "home" => Home,
+        "end" => End,
+        "pageup" | "pgup" => PageUp,
+        "pagedown" | "pgdn" => PageDown,
+        "up" | "arrowup" => ArrowUp,
+        "down" | "arrowdown" => ArrowDown,
+        "left" | "arrowleft" => ArrowLeft,
+        "right" | "arrowright" => ArrowRight,
         "a" => KeyA, "b" => KeyB, "c" => KeyC, "d" => KeyD, "e" => KeyE, "f" => KeyF,
         "g" => KeyG, "h" => KeyH, "i" => KeyI, "j" => KeyJ, "k" => KeyK, "l" => KeyL,
         "m" => KeyM, "n" => KeyN, "o" => KeyO, "p" => KeyP, "q" => KeyQ, "r" => KeyR,
@@ -52,10 +63,78 @@ fn parse_key_code(key: &str) -> Option<Code> {
         "y" => KeyY, "z" => KeyZ,
         "0" => Digit0, "1" => Digit1, "2" => Digit2, "3" => Digit3, "4" => Digit4,
         "5" => Digit5, "6" => Digit6, "7" => Digit7, "8" => Digit8, "9" => Digit9,
+        "numpad0" => Numpad0, "numpad1" => Numpad1, "numpad2" => Numpad2, "numpad3" => Numpad3,
+        "numpad4" => Numpad4, "numpad5" => Numpad5, "numpad6" => Numpad6, "numpad7" => Numpad7,
+        "numpad8" => Numpad8, "numpad9" => Numpad9,
+        "minus" | "-" => Minus,
+        "equal" | "=" => Equal,
+        "bracketleft" | "[" => BracketLeft,
+        "bracketright" | "]" => BracketRight,
+        "backslash" | "\\" => Backslash,
+        "semicolon" | ";" => Semicolon,
+        "quote" | "'" => Quote,
+        "backquote" | "`" => Backquote,
+        "comma" | "," => Comma,
+        "period" | "." => Period,
+        "slash" | "/" => Slash,
         "f1" => F1, "f2" => F2, "f3" => F3, "f4" => F4, "f5" => F5, "f6" => F6,
         "f7" => F7, "f8" => F8, "f9" => F9, "f10" => F10, "f11" => F11, "f12" => F12,
         _ => return None,
     })
+}
+
+/// Каноническая запись сочетания для сравнения конфликтов:
+/// модификаторы в порядке ctrl+alt+shift+super, затем клавиша.
+pub fn normalize_gesture(gesture: &str) -> Option<String> {
+    let parts: Vec<&str> = gesture
+        .split('+')
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return None;
+    }
+    let mut ctrl = false;
+    let mut alt = false;
+    let mut shift = false;
+    let mut sup = false;
+    let mut code: Option<Code> = None;
+    for part in parts {
+        match part.to_lowercase().as_str() {
+            "ctrl" | "control" => ctrl = true,
+            "alt" => alt = true,
+            "shift" => shift = true,
+            "super" | "win" | "cmd" | "meta" => sup = true,
+            other => {
+                if code.is_some() {
+                    return None;
+                }
+                code = Some(parse_key_code(other)?);
+            }
+        }
+    }
+    let code = code?;
+    let mut out: Vec<&str> = Vec::new();
+    if ctrl { out.push("ctrl"); }
+    if alt { out.push("alt"); }
+    if shift { out.push("shift"); }
+    if sup { out.push("super"); }
+    let key = format!("{:?}", code).to_lowercase();
+    out.push(&key);
+    Some(out.join("+"))
+}
+
+fn action_label(id: &str) -> &'static str {
+    match id {
+        "palette" => "Палитра поиска",
+        "clipboard" => "История буфера",
+        "passwords" => "Быстрая вставка пароля",
+        "minipanel" => "Мини-панель",
+        "topmost" => "Закрепить окно поверх",
+        "screenshot" => "Скриншот + OCR",
+        "win_v" => "Win+V",
+        _ => "Другое действие",
+    }
 }
 
 fn clear_registered<R: Runtime>(app: &AppHandle<R>) {
@@ -125,39 +204,97 @@ where
 }
 
 /// Снимает старые и регистрирует все хоткеи из настроек. Возвращает статус каждого.
+/// Дубликаты сочетаний между действиями не регистрируются — оба действия получают
+/// статус «конфликт», чтобы пользователь видел причину в настройках.
 pub fn apply_all<R: Runtime>(app: &AppHandle<R>, settings: &AppSettings) -> Vec<HotkeyStatus> {
     clear_registered(app);
-    let mut out = Vec::new();
 
-    // Палитра: если основное сочетание занято, пробуем запасное Alt+Space.
-    let mut pal = register_action(app, "palette", &settings.hotkey, true, |app| show_palette(app));
-    if !pal.ok && !settings.hotkey.trim().is_empty() {
-        let fb = register_action(app, "palette", "Alt+Space", true, |app| show_palette(app));
-        if fb.ok {
-            pal = HotkeyStatus {
-                id: "palette".into(),
-                gesture: settings.hotkey.trim().to_string(),
-                active: "Alt+Space".into(),
-                ok: true,
-                message: "основное занято, используется Alt+Space".into(),
-            };
+    let items: Vec<(&str, &str, bool)> = vec![
+        ("palette", settings.hotkey.as_str(), true),
+        ("clipboard", settings.hotkey_clipboard.as_str(), true),
+        ("passwords", settings.hotkey_passwords.as_str(), true),
+        ("minipanel", settings.hotkey_minipanel.as_str(), true),
+        ("topmost", settings.hotkey_topmost.as_str(), true),
+        ("screenshot", settings.hotkey_screenshot.as_str(), true),
+        ("win_v", settings.hotkey_win_v.as_str(), settings.win_v_clipboard),
+    ];
+
+    // Поиск конфликтов среди включённых действий.
+    let mut conflict_with: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut seen: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for (id, gesture, enabled) in &items {
+        let g = gesture.trim();
+        if g.is_empty() || !*enabled {
+            continue;
+        }
+        if let Some(norm) = normalize_gesture(g) {
+            if let Some(prev) = seen.get(&norm) {
+                conflict_with.insert((*id).to_string(), action_label(prev).to_string());
+                conflict_with.insert(prev.clone(), action_label(id).to_string());
+            } else {
+                seen.insert(norm, (*id).to_string());
+            }
         }
     }
-    out.push(pal);
-    out.push(register_action(app, "clipboard", &settings.hotkey_clipboard, true, |app| show_palette_clip(app)));
-    out.push(register_action(app, "passwords", &settings.hotkey_passwords, true, |app| show_palette_passwords(app)));
-    out.push(register_action(app, "minipanel", &settings.hotkey_minipanel, true, |app| {
-        crate::shell::panel::toggle(app, None);
-    }));
-    out.push(register_action(app, "topmost", &settings.hotkey_topmost, true, |app| {
-        let _ = crate::shell::commands::run(app, "pinwindow");
-    }));
-    out.push(register_action(app, "screenshot", &settings.hotkey_screenshot, true, |app| {
-        let _ = crate::shell::commands::run(app, "screenshot");
-    }));
-    out.push(register_action(app, "win_v", &settings.hotkey_win_v, settings.win_v_clipboard, |app| {
-        show_palette_clip(app)
-    }));
+
+    let mut out = Vec::new();
+    for (id, gesture, enabled) in &items {
+        if let Some(other) = conflict_with.get(*id) {
+            out.push(HotkeyStatus {
+                id: (*id).into(),
+                gesture: gesture.trim().into(),
+                active: String::new(),
+                ok: false,
+                message: format!("конфликт с действием «{other}»"),
+            });
+            continue;
+        }
+        let stat = match *id {
+            "palette" => {
+                let mut pal = register_action(app, "palette", gesture, *enabled, |app| show_palette(app));
+                // Если основное сочетание занято системой/другой программой, пробуем Alt+Space.
+                let g = gesture.trim();
+                if !pal.ok && !g.is_empty() {
+                    let fb_norm = normalize_gesture("Alt+Space");
+                    let fb_busy = fb_norm
+                        .as_ref()
+                        .map(|n| {
+                            items.iter().any(|(oid, og, oe)| {
+                                *oid != "palette" && *oe && !og.trim().is_empty()
+                                    && normalize_gesture(og).as_deref() == Some(n.as_str())
+                            })
+                        })
+                        .unwrap_or(true);
+                    if !fb_busy {
+                        let fb = register_action(app, "palette", "Alt+Space", true, |app| show_palette(app));
+                        if fb.ok {
+                            pal = HotkeyStatus {
+                                id: "palette".into(),
+                                gesture: g.to_string(),
+                                active: "Alt+Space".into(),
+                                ok: true,
+                                message: "основное занято, используется Alt+Space".into(),
+                            };
+                        }
+                    }
+                }
+                pal
+            }
+            "clipboard" => register_action(app, "clipboard", gesture, *enabled, |app| show_palette_clip(app)),
+            "passwords" => register_action(app, "passwords", gesture, *enabled, |app| show_palette_passwords(app)),
+            "minipanel" => register_action(app, "minipanel", gesture, *enabled, |app| {
+                crate::shell::panel::toggle(app, None);
+            }),
+            "topmost" => register_action(app, "topmost", gesture, *enabled, |app| {
+                let _ = crate::shell::commands::run(app, "pinwindow");
+            }),
+            "screenshot" => register_action(app, "screenshot", gesture, *enabled, |app| {
+                let _ = crate::shell::commands::run(app, "screenshot");
+            }),
+            _ => register_action(app, "win_v", gesture, *enabled, |app| show_palette_clip(app)),
+        };
+        out.push(stat);
+    }
     out
 }
 
@@ -201,5 +338,26 @@ pub fn show_palette_passwords<R: Runtime>(app: &tauri::AppHandle<R>) {
         let _ = w.eval("window.dpPaletteMode && window.dpPaletteMode('passwords')");
     } else {
         show_palette(app);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gesture_normalization_detects_conflicts() {
+        assert_eq!(normalize_gesture("Ctrl+Shift+V").as_deref(), Some("ctrl+shift+keyv"));
+        assert_eq!(normalize_gesture("shift+ctrl+v").as_deref(), Some("ctrl+shift+keyv"));
+        assert_eq!(normalize_gesture("Win+V").as_deref(), Some("super+keyv"));
+        assert_eq!(normalize_gesture("Super+v").as_deref(), Some("super+keyv"));
+        assert!(normalize_gesture("Ctrl+Shift+").is_none());
+    }
+
+    #[test]
+    fn extended_keys_parse() {
+        assert!(parse_gesture("Ctrl+Alt+BracketLeft").is_some());
+        assert!(parse_gesture("Ctrl+Shift+ArrowUp").is_some());
+        assert!(parse_gesture("Alt+Minus").is_some());
     }
 }

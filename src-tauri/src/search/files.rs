@@ -20,42 +20,45 @@ const MAX_TEXT_SIZE: u64 = 1 * 1024 * 1024;
 /// Максимум символов содержимого одного файла в индексе (100 КБ).
 const MAX_CONTENT_CHARS: usize = 100_000;
 
-/// Корни по умолчанию: USERPROFILE и C:\Users\Public.
-/// Служебные каталоги внутри (AppData, Windows и т.п.) отсекаются в scan_tree.
+/// Корни по умолчанию: «Загрузки», «Рабочий стол» и «Документы» текущего
+/// пользователя (с учётом перенаправления в OneDrive). Служебные каталоги
+/// (AppData, Windows и т.п.) отсекаются в scan_tree.
 fn default_roots() -> Vec<PathBuf> {
-    let mut roots: Vec<PathBuf> = Vec::new();
-
-    if let Ok(p) = std::env::var("USERPROFILE") {
-        let d = Path::new(&p).to_path_buf();
-        if d.is_dir() {
-            roots.push(d);
+    let mut roots = crate::core::folders::default_user_roots();
+    if roots.is_empty() {
+        if let Ok(p) = std::env::var("USERPROFILE") {
+            let d = PathBuf::from(&p);
+            if d.is_dir() {
+                roots.push(d);
+            }
+        }
+        let public = std::env::var("PUBLIC").unwrap_or_else(|_| "C:\\Users\\Public".into());
+        let pubd = PathBuf::from(public);
+        if pubd.is_dir() {
+            roots.push(pubd);
         }
     }
-
-    let public = std::env::var("PUBLIC").unwrap_or_else(|_| "C:\\Users\\Public".into());
-    let pubd = Path::new(&public).to_path_buf();
-    if pubd.is_dir() {
-        roots.push(pubd);
-    }
-
     roots
 }
 
-/// Возвращает корни для сканирования: настроенные абсолютные пути, иначе — дефолтные.
+/// Возвращает абсолютные существующие корни для сканирования.
+/// Относительные имена из старых настроек («Desktop», «Downloads», …)
+/// разрешаются от профиля пользователя, а не молча отбрасываются.
 pub fn scan_roots(state: &AppState) -> Vec<String> {
     let roots: Vec<String> = state.settings.lock().unwrap_or_else(|e| e.into_inner()).roots.clone();
-
-    let valid: Vec<String> = roots
-        .iter()
-        .filter(|r| Path::new(r).is_absolute() && Path::new(r).is_dir())
-        .cloned()
-        .collect();
-
-    if valid.is_empty() {
-        default_roots().into_iter().map(|p| p.to_string_lossy().to_string()).collect()
-    } else {
-        valid
+    let mut out: Vec<String> = Vec::new();
+    for r in &roots {
+        if let Some(p) = crate::core::folders::resolve_root(r) {
+            let s = p.to_string_lossy().to_string();
+            if !out.iter().any(|x| x.eq_ignore_ascii_case(&s)) {
+                out.push(s);
+            }
+        }
     }
+    if out.is_empty() {
+        out = default_roots().into_iter().map(|p| p.to_string_lossy().to_string()).collect();
+    }
+    out
 }
 
 /// Ищет по имени (name_lower) и по содержимому (file_text.content в нижнем регистре).
@@ -252,7 +255,8 @@ fn scan_tree(conn: &rusqlite::Connection, start: &Path, refresh_text: bool, safe
                 continue;
             }
 
-            // Пропускаем служебные каталоги внутри профиля.
+            // Пропускаем служебные каталоги внутри профиля, но обычные папки
+            // (в том числе папки рабочего стола) тоже добавляем в индекс.
             if ft.is_dir() {
                 if depth >= max_depth {
                     continue;
@@ -261,6 +265,20 @@ fn scan_tree(conn: &rusqlite::Connection, start: &Path, refresh_text: bool, safe
                 if SKIP_DIRS.contains(&n.as_str()) {
                     continue;
                 }
+                let dir_name = entry.file_name().to_string_lossy().to_string();
+                let dir_parent = path.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+                let now = crate::data::repos::now_iso();
+                let _ = conn.execute(
+                    "INSERT INTO items (path, name, name_lower, kind, parent_dir, last_used_utc, use_count, indexed_at_utc)
+                     VALUES (?1, ?2, ?3, 'folder', ?4, NULL, 0, ?5)
+                     ON CONFLICT(path) DO UPDATE SET
+                        name = excluded.name,
+                        name_lower = excluded.name_lower,
+                        kind = 'folder',
+                        parent_dir = excluded.parent_dir,
+                        indexed_at_utc = excluded.indexed_at_utc",
+                    rusqlite::params![lower, dir_name, n, dir_parent, now],
+                );
                 stack.push((path.clone(), depth + 1));
                 continue;
             }

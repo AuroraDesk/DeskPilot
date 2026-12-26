@@ -1,7 +1,7 @@
 (() => {
   "use strict";
   const params = new URLSearchParams(location.search);
-  if (params.get("palette") === "1" || params.get("mini") === "1") return;
+  if (params.get("palette") === "1" || params.get("mini") === "1" || params.get("downloadcheck") === "1") return;
   const T = window.__TAURI__;
   if (!T || !T.core) return;
   const invoke = (cmd, args) => T.core.invoke(cmd, args || {});

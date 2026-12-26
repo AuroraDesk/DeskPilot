@@ -541,15 +541,15 @@
           </div>
           <div class="settings-page" data-page="keys" id="keys-page">
           <h3>Горячие клавиши</h3>
-          <p class="caption">У каждого действия своё сочетание. Формат: Ctrl+Alt+P, Alt+Space, Super+V. Пустое поле — действие отключено.</p>
-          <div class="hk-row"><span>Палитра поиска</span><input id="hk-palette" class="text-input hk-input" autocomplete="off" spellcheck="false" /></div>
-          <div class="hk-row"><span>История буфера</span><input id="hk-clipboard" class="text-input hk-input" autocomplete="off" spellcheck="false" /></div>
-          <div class="hk-row"><span>Быстрая вставка пароля</span><input id="hk-passwords" class="text-input hk-input" autocomplete="off" spellcheck="false" /></div>
-          <div class="hk-row"><span>Мини-панель у трея</span><input id="hk-minipanel" class="text-input hk-input" autocomplete="off" spellcheck="false" /></div>
-          <div class="hk-row"><span>Закрепить окно поверх</span><input id="hk-topmost" class="text-input hk-input" autocomplete="off" spellcheck="false" /></div>
-          <div class="hk-row"><span>Скриншот + OCR</span><input id="hk-screenshot" class="text-input hk-input" autocomplete="off" spellcheck="false" /></div>
-          <div class="hk-row"><span>История буфера по Win+V <small class="caption">(при включённой галочке в «Буфер»)</small></span><input id="hk-win_v" class="text-input hk-input" autocomplete="off" spellcheck="false" /></div>
-          <div class="hk-row"><span></span><span class="caption hk-status" id="hk-status-palette"></span></div>
+          <p class="caption">Кликните по полю и нажмите нужное сочетание клавиш — название вводить не нужно. Delete/Backspace или кнопка × удаляет сочетание. Esc отменяет ввод.</p>
+          <div class="hk-row"><span>Палитра поиска</span><span class="hk-field"><input id="hk-palette" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="palette" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
+          <div class="hk-row"><span>История буфера</span><span class="hk-field"><input id="hk-clipboard" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="clipboard" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
+          <div class="hk-row"><span>Быстрая вставка пароля</span><span class="hk-field"><input id="hk-passwords" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="passwords" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
+          <div class="hk-row"><span>Мини-панель у трея</span><span class="hk-field"><input id="hk-minipanel" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="minipanel" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
+          <div class="hk-row"><span>Закрепить окно поверх</span><span class="hk-field"><input id="hk-topmost" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="topmost" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
+          <div class="hk-row"><span>Скриншот + OCR</span><span class="hk-field"><input id="hk-screenshot" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="screenshot" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
+          <div class="hk-row"><span>История буфера по Win+V <small class="caption">(при включённой галочке в «Буфер»)</small></span><span class="hk-field"><input id="hk-win_v" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="win_v" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
+          <div class="hk-status-list" id="hk-status-list"></div>
           <div class="row">
             <button class="btn btn-primary" id="hk-save">Сохранить клавиши</button>
             <button class="btn" id="hk-reset">Сбросить по умолчанию</button>
@@ -642,7 +642,7 @@
           <ul id="desk-sort-list" class="plain-list small"></ul>
 
           <h3>Проверка скачанных файлов (VirusTotal)</h3>
-          <p class="caption">При появлении нового файла в «Загрузках» приложение предложит проверить его на VirusTotal. Нужен бесплатный API-ключ VirusTotal (Профиль → API key); с ключом файл загружается через официальный API и открывается отчёт в браузере. Без ключа открывается страница загрузки VirusTotal, а путь к файлу копируется в буфер. Данные отправляются в интернет только после вашего согласия.</p>
+          <p class="caption">При появлении нового файла в «Загрузках» поверх всех окон появляется окно с предложением проверить его на VirusTotal. Нужен бесплатный API-ключ VirusTotal (Профиль → API key); с ключом файл загружается через официальный API и открывается отчёт в браузере. Без ключа открывается страница загрузки VirusTotal, а путь к файлу копируется в буфер. Данные отправляются в интернет только после вашего согласия.</p>
           <div class="row">
             <input id="vt-api-key" type="password" class="text-input" placeholder="API-ключ VirusTotal (необязательно)" autocomplete="off" />
             <button class="btn btn-primary" id="vt-save-key">Сохранить ключ</button>
@@ -681,6 +681,11 @@
             <input type="file" id="import-settings-file" accept=".json,application/json" hidden />
           </div>
           <p class="caption" id="export-status"></p>
+          <h3>Сброс настроек</h3>
+          <p class="caption">Вернуть все настройки интерфейса, поиска и клавиш к базовым значениям. Файлы, сейф и лицензия не удаляются.</p>
+          <div class="row">
+            <button class="btn btn-danger" id="reset-all-settings">Сбросить настройки до базовых</button>
+          </div>
 
           <h3>Индексируемые папки</h3>
           <ul id="roots-list" class="plain-list"></ul>
@@ -789,6 +794,22 @@
         <button class="btn" id="pm-auth-cancel">Отмена</button>
         <button class="btn btn-primary" id="pm-auth-ok">Подтвердить</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Окно проверки скачанного файла (поверх всех окон) -->
+  <div class="downloadcheck-overlay" id="downloadcheck-overlay" hidden>
+    <div class="downloadcheck-card">
+      <div class="downloadcheck-head">
+        <b>Проверить скачанный файл?</b>
+      </div>
+      <div class="downloadcheck-name" id="downloadcheck-name">…</div>
+      <p class="caption">Проверить на VirusTotal? Файл отправляется только после вашего согласия.</p>
+      <div class="row">
+        <button class="btn btn-primary" id="downloadcheck-check">Проверить</button>
+        <button class="btn" id="downloadcheck-skip">Пропустить</button>
+      </div>
+      <p class="caption" id="downloadcheck-status"></p>
     </div>
   </div>
 

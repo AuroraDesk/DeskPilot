@@ -31,9 +31,7 @@ struct UndoPair {
 }
 
 fn desktop_dir() -> Option<PathBuf> {
-    let profile = std::env::var("USERPROFILE").ok()?;
-    let d = Path::new(&profile).join("Desktop");
-    if d.is_dir() { Some(d) } else { None }
+    crate::core::folders::desktop_dir()
 }
 
 fn undo_path() -> PathBuf {

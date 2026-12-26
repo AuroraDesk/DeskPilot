@@ -8,9 +8,9 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tauri::{AppHandle, Manager, State};
 
 use crate::core::config::AppSettings;
@@ -349,10 +349,49 @@ fn push_env_path(paths: &mut Vec<PathBuf>, var: &str, suffix: &str) {
     }
 }
 
+fn push_existing(paths: &mut Vec<PathBuf>, p: PathBuf) {
+    if p.is_dir() && !paths.iter().any(|x| x == &p) {
+        paths.push(p);
+    }
+}
+
+/// Добавляет кэши Chromium-браузера (Edge, Chrome, Яндекс, Brave, Vivaldi, Opera):
+/// все профили (`Default`, `Profile N`, …), а не только Default.
+fn push_chromium_caches(paths: &mut Vec<PathBuf>, base: &Path) {
+    let cache_dirs = [
+        "Cache", "Code Cache", "GPUCache", "DawnCache", "DawnGraphiteCache",
+        "DawnWebGPUCache", "GrShaderCache", "ShaderCache",
+    ];
+    let mut profiles: Vec<PathBuf> = Vec::new();
+    push_existing(&mut profiles, base.join("Default"));
+    if let Ok(rd) = std::fs::read_dir(base) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if n.starts_with("Profile ") || n == "Guest Profile" || n == "System Profile" {
+                push_existing(&mut profiles, e.path());
+            }
+        }
+    }
+    for prof in profiles {
+        for c in cache_dirs {
+            push_existing(paths, prof.join(c));
+        }
+        push_existing(paths, prof.join("Service Worker").join("CacheStorage"));
+    }
+    // Opera и подобные хранят кэш прямо в корне профиля.
+    for c in cache_dirs {
+        push_existing(paths, base.join(c));
+    }
+}
+
 fn cleanup_categories() -> Vec<CleanCat> {
     let mut temp_paths = Vec::new();
     push_env_path(&mut temp_paths, "TEMP", "");
+    push_env_path(&mut temp_paths, "TMP", "");
     push_env_path(&mut temp_paths, "LOCALAPPDATA", "Temp");
+    if let Ok(home) = std::env::var("USERPROFILE") {
+        push_existing(&mut temp_paths, Path::new(&home).join(r"AppData\Local\Temp"));
+    }
 
     let mut crash = Vec::new();
     push_env_path(&mut crash, "LOCALAPPDATA", r"CrashDumps");
@@ -365,12 +404,24 @@ fn cleanup_categories() -> Vec<CleanCat> {
     push_env_path(&mut thumbs, "LOCALAPPDATA", r"Microsoft\Windows\Explorer");
 
     let mut browser = Vec::new();
-    push_env_path(&mut browser, "LOCALAPPDATA", r"Microsoft\Edge\User Data\Default\Cache");
-    push_env_path(&mut browser, "LOCALAPPDATA", r"Microsoft\Edge\User Data\Default\Code Cache");
-    push_env_path(&mut browser, "LOCALAPPDATA", r"Microsoft\Edge\User Data\Default\GPUCache");
-    push_env_path(&mut browser, "LOCALAPPDATA", r"Google\Chrome\User Data\Default\Cache");
-    push_env_path(&mut browser, "LOCALAPPDATA", r"Google\Chrome\User Data\Default\Code Cache");
-    push_env_path(&mut browser, "LOCALAPPDATA", r"Google\Chrome\User Data\Default\GPUCache");
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let base = Path::new(&local);
+        push_chromium_caches(&mut browser, &base.join(r"Microsoft\Edge\User Data"));
+        push_chromium_caches(&mut browser, &base.join(r"Google\Chrome\User Data"));
+        push_chromium_caches(&mut browser, &base.join(r"Yandex\YandexBrowser\User Data"));
+        push_chromium_caches(&mut browser, &base.join(r"BraveSoftware\Brave-Browser\User Data"));
+        push_chromium_caches(&mut browser, &base.join(r"Vivaldi\User Data"));
+        push_chromium_caches(&mut browser, &base.join(r"Chromium\User Data"));
+        push_chromium_caches(&mut browser, &base.join(r"Opera Software\Opera Stable"));
+        // Firefox: кэш каждого профиля в LocalAppData\Mozilla\Firefox\Profiles\*\cache2
+        let ff_profiles = base.join(r"Mozilla\Firefox\Profiles");
+        if let Ok(rd) = std::fs::read_dir(&ff_profiles) {
+            for e in rd.flatten() {
+                push_existing(&mut browser, e.path().join("cache2"));
+                push_existing(&mut browser, e.path().join("startupCache"));
+            }
+        }
+    }
 
     let mut win = Vec::new();
     for p in [r"C:\Windows\Temp", r"C:\Windows\SoftwareDistribution\Download"] {
@@ -385,7 +436,7 @@ fn cleanup_categories() -> Vec<CleanCat> {
         CleanCat { id: "crash", name: "Дампы ошибок", paths: crash, prefix: None, recursive: true },
         CleanCat { id: "wer", name: "Отчёты об ошибках Windows", paths: wer, prefix: None, recursive: true },
         CleanCat { id: "thumbs", name: "Кэш миниатюр", paths: thumbs, prefix: Some("thumbcache_"), recursive: false },
-        CleanCat { id: "browser", name: "Кэш браузеров (Edge / Chrome)", paths: browser, prefix: None, recursive: true },
+        CleanCat { id: "browser", name: "Кэш браузеров (Edge, Chrome, Яндекс и др.)", paths: browser, prefix: None, recursive: true },
         CleanCat { id: "win", name: "Временные файлы Windows / Windows Update (нужны права)", paths: win, prefix: None, recursive: true },
     ]
 }
@@ -406,14 +457,43 @@ fn scan_path_files(p: &Path, prefix: Option<&str>, recursive: bool, count: &mut 
         *bytes += meta.len();
         return;
     }
-    if !meta.is_dir() || !recursive {
+    if !meta.is_dir() {
+        return;
+    }
+    // Для категории с префиксом (кэш миниатюр) просматриваем файлы прямо в папке.
+    if !recursive && prefix.is_none() {
         return;
     }
     if let Ok(rd) = std::fs::read_dir(p) {
         for e in rd.flatten() {
-            scan_path_files(&e.path(), prefix, true, count, bytes);
+            let cp = e.path();
+            let Ok(cm) = std::fs::symlink_metadata(&cp) else { continue };
+            if cm.file_type().is_symlink() {
+                continue;
+            }
+            if cm.is_dir() {
+                if recursive {
+                    scan_path_files(&cp, prefix, true, count, bytes);
+                }
+            } else if cm.is_file() {
+                scan_path_files(&cp, prefix, false, count, bytes);
+            }
         }
     }
+}
+
+fn remove_file_force(p: &Path) -> bool {
+    if std::fs::remove_file(p).is_ok() {
+        return true;
+    }
+    if let Ok(meta) = std::fs::metadata(p) {
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            perms.set_readonly(false);
+            let _ = std::fs::set_permissions(p, perms);
+        }
+    }
+    std::fs::remove_file(p).is_ok()
 }
 
 fn delete_path_files(p: &Path, prefix: Option<&str>, recursive: bool, removed: &mut u64, freed: &mut u64, skipped: &mut u64) {
@@ -429,21 +509,36 @@ fn delete_path_files(p: &Path, prefix: Option<&str>, recursive: bool, removed: &
                 return;
             }
         }
-        match std::fs::remove_file(p) {
-            Ok(()) => {
-                *removed += 1;
-                *freed += meta.len();
-            }
-            Err(_) => *skipped += 1,
+        if remove_file_force(p) {
+            *removed += 1;
+            *freed += meta.len();
+        } else {
+            *skipped += 1;
         }
         return;
     }
-    if !meta.is_dir() || !recursive {
+    if !meta.is_dir() {
+        return;
+    }
+    if !recursive && prefix.is_none() {
         return;
     }
     if let Ok(rd) = std::fs::read_dir(p) {
         for e in rd.flatten() {
-            delete_path_files(&e.path(), prefix, true, removed, freed, skipped);
+            let cp = e.path();
+            let Ok(cm) = std::fs::symlink_metadata(&cp) else { continue };
+            if cm.file_type().is_symlink() {
+                *skipped += 1;
+                continue;
+            }
+            if cm.is_dir() {
+                if recursive {
+                    delete_path_files(&cp, prefix, true, removed, freed, skipped);
+                    let _ = std::fs::remove_dir(&cp);
+                }
+            } else if cm.is_file() {
+                delete_path_files(&cp, prefix, false, removed, freed, skipped);
+            }
         }
     }
 }
@@ -457,8 +552,7 @@ fn recycle_bin_info() -> (u64, u64) {
     )
 }
 
-#[tauri::command]
-pub fn cmd_opt_cleanup_scan() -> Value {
+fn cleanup_scan_blocking() -> Value {
     let mut out = Vec::new();
     for cat in cleanup_categories() {
         let mut files = 0u64;
@@ -479,7 +573,13 @@ pub fn cmd_opt_cleanup_scan() -> Value {
 }
 
 #[tauri::command]
-pub fn cmd_opt_cleanup_apply(categories: Vec<String>) -> Value {
+pub async fn cmd_opt_cleanup_scan() -> Value {
+    tauri::async_runtime::spawn_blocking(cleanup_scan_blocking)
+        .await
+        .unwrap_or_else(|_| json!([]))
+}
+
+fn cleanup_apply_blocking(categories: Vec<String>) -> Value {
     let cats = cleanup_categories();
     let mut removed = 0u64;
     let mut freed = 0u64;
@@ -501,6 +601,13 @@ pub fn cmd_opt_cleanup_apply(categories: Vec<String>) -> Value {
         done_cleanup.push(cat.id.to_string());
     }
     json!({ "removed": removed, "freed_bytes": freed, "skipped": skipped, "categories": done_cleanup, "errors": errors })
+}
+
+#[tauri::command]
+pub async fn cmd_opt_cleanup_apply(categories: Vec<String>) -> Value {
+    tauri::async_runtime::spawn_blocking(move || cleanup_apply_blocking(categories))
+        .await
+        .unwrap_or_else(|e| json!({ "removed": 0, "freed_bytes": 0, "skipped": 0, "categories": [], "errors": [e.to_string()] }))
 }
 
 // ================= Анализ диска =================
@@ -681,8 +788,12 @@ pub fn cmd_opt_duplicates_delete(paths: Vec<String>) -> Value {
 // ================= Процессы, задачи, службы, диск, загрузка, питание =================
 
 #[tauri::command]
-pub fn cmd_opt_processes() -> Result<Value, String> {
-    let v = ps_json("Get-Process | Sort-Object CPU -Descending | Select-Object -First 30 Id,ProcessName,@{n='CpuSec';e={[math]::Round($_.CPU,1)}},@{n='WorkingSetMB';e={[math]::Round($_.WorkingSet64/1MB,1)}}")?;
+pub async fn cmd_opt_processes() -> Result<Value, String> {
+    let v = tauri::async_runtime::spawn_blocking(|| {
+        ps_json("Get-Process | Sort-Object CPU -Descending | Select-Object -First 40 Id,ProcessName,@{n='CpuSec';e={[math]::Round($_.CPU,1)}},@{n='WorkingSetMB';e={[math]::Round($_.WorkingSet64/1MB,1)}}")
+    })
+    .await
+    .map_err(|e| format!("Ошибка монитора процессов: {e}"))??;
     Ok(as_array(v))
 }
 
@@ -691,8 +802,25 @@ pub fn cmd_opt_process_kill(pid: u32) -> Result<Value, String> {
     if pid <= 4 {
         return Err("Системный процесс защищён".into());
     }
-    ps_script(&format!("Stop-Process -Id {} -Force -ErrorAction Stop", pid))?;
-    Ok(json!({ "ok": true }))
+    if pid == std::process::id() {
+        return Err("Нельзя завершить само приложение DeskPilot".into());
+    }
+    let mut cmd = Command::new("taskkill.exe");
+    cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
+    hide_window(&mut cmd);
+    let out = cmd
+        .output()
+        .map_err(|e| format!("Не удалось запустить taskkill: {e}"))?;
+    if out.status.success() {
+        return Ok(json!({ "ok": true }));
+    }
+    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let msg = if !err.is_empty() { err } else { stdout };
+    Err(format!(
+        "Не удалось завершить процесс {pid}: {}",
+        if msg.is_empty() { "возможно, нужны права администратора".to_string() } else { msg }
+    ))
 }
 
 #[tauri::command]
@@ -840,17 +968,105 @@ $paths = @(
     v
 }
 
-#[tauri::command]
-pub fn cmd_opt_program_uninstall(command: String) -> Result<Value, String> {
-    let cmdline = command.trim();
-    if cmdline.is_empty() || cmdline.len() > 2000 {
+/// Разбирает командную строку на аргументы с учётом кавычек Windows.
+fn split_windows_args(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => in_quotes = !in_quotes,
+            '\\' => {
+                if chars.peek() == Some(&'"') {
+                    cur.push('"');
+                    chars.next();
+                } else {
+                    cur.push('\\');
+                }
+            }
+            c if c.is_whitespace() && !in_quotes => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            _ => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// Разбирает UninstallString из реестра. Учитывает пробелы в пути даже без
+/// кавычек и превращает MsiExec /I{GUID} в /X{GUID} для прямого удаления.
+fn parse_uninstall_command(raw: &str) -> Result<(String, Vec<String>), String> {
+    let s = raw.trim();
+    if s.is_empty() || s.len() > 2000 {
         return Err("Не задана команда удаления".into());
     }
-    let mut cmd = Command::new("cmd.exe");
-    cmd.args(["/C", cmdline]);
+    let (exe, rest) = if let Some(after) = s.strip_prefix('"') {
+        if let Some(end) = after.find('"') {
+            (after[..end].to_string(), after[end + 1..].trim().to_string())
+        } else {
+            return Err("Некорректная команда удаления (незакрытая кавычка)".into());
+        }
+    } else {
+        // Путь без кавычек с пробелами: ищем самый длинный существующий файл-префикс.
+        let mut found: Option<(usize, String)> = None;
+        for (idx, ch) in s.char_indices() {
+            if ch == ' ' {
+                let pref = s[..idx].trim();
+                if Path::new(pref).is_file() {
+                    found = Some((idx, pref.to_string()));
+                }
+            }
+        }
+        if let Some((idx, pref)) = found {
+            (pref, s[idx..].trim().to_string())
+        } else {
+            let mut it = s.splitn(2, char::is_whitespace);
+            (it.next().unwrap_or("").to_string(), it.next().unwrap_or("").trim().to_string())
+        }
+    };
+    let exe = exe.trim().trim_matches('"').to_string();
+    if exe.is_empty() {
+        return Err("Не задан путь к деинсталлятору".into());
+    }
+    let mut args = split_windows_args(&rest);
+    let low = exe.to_lowercase();
+    if low == "msiexec" || low == "msiexec.exe" || low.ends_with("\\msiexec.exe") {
+        let sys = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let msiexec = Path::new(&sys).join("System32").join("msiexec.exe");
+        for a in args.iter_mut() {
+            let l = a.to_ascii_lowercase();
+            if (l.starts_with("/i") || l.starts_with("-i")) && a.len() >= 2 {
+                let mut na = String::from("/X");
+                na.push_str(&a[2..]);
+                *a = na;
+            }
+        }
+        return Ok((msiexec.to_string_lossy().to_string(), args));
+    }
+    if low.ends_with(".bat") || low.ends_with(".cmd") {
+        return Ok((
+            "cmd.exe".into(),
+            vec!["/S".into(), "/C".into(), format!("\"{s}\"")],
+        ));
+    }
+    Ok((exe, args))
+}
+
+#[tauri::command]
+pub fn cmd_opt_program_uninstall(command: String) -> Result<Value, String> {
+    let (exe, args) = parse_uninstall_command(&command)?;
+    let mut cmd = Command::new(&exe);
+    cmd.args(&args);
     hide_window(&mut cmd);
-    cmd.spawn().map_err(|e| format!("Не удалось запустить удаление: {e}"))?;
-    Ok(json!({ "ok": true }))
+    cmd.spawn()
+        .map_err(|e| format!("Не удалось запустить деинсталлятор «{exe}»: {e}. Возможно, требуются права администратора."))?;
+    Ok(json!({ "ok": true, "exe": exe }))
 }
 
 #[tauri::command]
@@ -917,19 +1133,23 @@ pub fn cmd_opt_maintenance_set(state: State<'_, Arc<AppState>>, enabled: bool, d
 
 fn safe_cleanup_run() -> Value {
     let cats = ["temp", "crash", "wer", "thumbs", "browser"];
-    let res = cmd_opt_cleanup_apply(cats.iter().map(|s| s.to_string()).collect());
-    res
+    cleanup_apply_blocking(cats.iter().map(|s| s.to_string()).collect())
 }
 
 #[tauri::command]
-pub fn cmd_opt_maintenance_run(state: State<'_, Arc<AppState>>) -> Result<Value, String> {
-    let res = safe_cleanup_run();
-    let now = now_unix();
-    save_settings(&state, |s| s.maintenance_last_run = now)?;
-    let report = json!({ "time": now, "result": res });
-    let p = PathBuf::from(&state.paths.data_directory).join("maintenance_report.json");
-    let _ = std::fs::write(&p, serde_json::to_string_pretty(&report).unwrap_or_default());
-    Ok(report)
+pub async fn cmd_opt_maintenance_run(state: State<'_, Arc<AppState>>) -> Result<Value, String> {
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<Value, String> {
+        let res = safe_cleanup_run();
+        let now = now_unix();
+        save_settings(&st, |s| s.maintenance_last_run = now)?;
+        let report = json!({ "time": now, "result": res });
+        let p = PathBuf::from(&st.paths.data_directory).join("maintenance_report.json");
+        let _ = std::fs::write(&p, serde_json::to_string_pretty(&report).unwrap_or_default());
+        Ok(report)
+    })
+    .await
+    .map_err(|e| format!("Ошибка обслуживания: {e}"))?
 }
 
 pub fn start_maintenance_scheduler(app: AppHandle) {
@@ -953,4 +1173,63 @@ pub fn start_maintenance_scheduler(app: AppHandle) {
             eprintln!("[maintenance] плановое обслуживание выполнено");
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_uninstall_msi_converts_to_remove() {
+        let (exe, args) = parse_uninstall_command(r#"MsiExec.exe /I{12345678-1234-1234-1234-1234567890AB}"#).unwrap();
+        assert!(exe.to_lowercase().ends_with("msiexec.exe"));
+        assert_eq!(args, vec!["/X{12345678-1234-1234-1234-1234567890AB}".to_string()]);
+    }
+
+    #[test]
+    fn parse_uninstall_quoted_path_with_spaces() {
+        let exe_path = std::env::current_exe().unwrap();
+        let cmd = format!("\"{}\" /SILENT", exe_path.to_string_lossy());
+        let (exe, args) = parse_uninstall_command(&cmd).unwrap();
+        assert_eq!(exe, exe_path.to_string_lossy());
+        assert_eq!(args, vec!["/SILENT".to_string()]);
+    }
+
+    #[test]
+    fn cleanup_respects_prefix_and_removes_nested_files() {
+        let root = std::env::temp_dir().join(format!("deskpilot-opt-test-{}", std::process::id()));
+        let sub = root.join("nested");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(root.join("thumbcache_1.db"), b"thumb").unwrap();
+        std::fs::write(root.join("plain.log"), b"plain").unwrap();
+        std::fs::write(sub.join("deep.log"), b"deep").unwrap();
+
+        let mut files = 0u64;
+        let mut bytes = 0u64;
+        scan_path_files(&root, Some("thumbcache_"), false, &mut files, &mut bytes);
+        assert_eq!(files, 1);
+
+        let mut removed = 0u64;
+        let mut freed = 0u64;
+        let mut skipped = 0u64;
+        delete_path_files(&root, Some("thumbcache_"), false, &mut removed, &mut freed, &mut skipped);
+        assert_eq!(removed, 1);
+        assert!(!root.join("thumbcache_1.db").exists());
+        assert!(root.join("plain.log").exists());
+
+        let mut files2 = 0u64;
+        let mut bytes2 = 0u64;
+        scan_path_files(&root, None, true, &mut files2, &mut bytes2);
+        assert_eq!(files2, 2);
+
+        let mut removed2 = 0u64;
+        let mut freed2 = 0u64;
+        let mut skipped2 = 0u64;
+        delete_path_files(&root, None, true, &mut removed2, &mut freed2, &mut skipped2);
+        assert_eq!(removed2, 2);
+        assert!(!root.join("plain.log").exists());
+        assert!(!sub.join("deep.log").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
