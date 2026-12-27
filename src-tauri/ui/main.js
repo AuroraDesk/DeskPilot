@@ -1,4 +1,4 @@
-﻿// DeskPilot 2 — фронтенд Tauri.
+// DeskPilot 2 — фронтенд Tauri.
 const tauri = window.__TAURI__;
 const qs = new URLSearchParams(location.search);
 const isPaletteWindow = qs.get("palette") === "1";
@@ -17,6 +17,9 @@ async function invoke(cmd, args) {
     return await tauri.core.invoke(cmd, args || {});
   } catch (e) {
     console.error(cmd, e);
+    const msg = cmd + ": " + (e && e.message ? e.message : String(e));
+    window.__lastError = msg;
+    try { if (tauri && tauri.core) tauri.core.invoke("cmd_client_log", { message: msg }).catch(() => {}); } catch (_) {}
     return null;
   }
 }
@@ -233,6 +236,17 @@ function rgba(hex, alpha) {
   return "rgba(" + c.r + "," + c.g + "," + c.b + "," + alpha.toFixed(3) + ")";
 }
 
+// Относительная яркость цвета (0 — чёрный, 1 — белый).
+function colorLuminance(hex) {
+  const c = hexToRgb(hex);
+  if (!c) return null;
+  const lin = (v) => {
+    const x = v / 255;
+    return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+}
+
 // SVG-курсор: возвращает CSS-значение для cursor (url(...) x y) или null для системного.
 function cursorCss(kind, color, size) {
   if (!kind || kind === "system") return null;
@@ -300,6 +314,17 @@ function applyCustomization(s) {
   const glow = normalizeHex(s.glow_color) || "";
   const curColor = normalizeHex(s.cursor_color) || "";
 
+  // Тёмный пользовательский профиль (например, «Неон» или «Лес»): светлая
+  // тема не должна подменять его поверхности белыми, иначе светлый текст
+  // становится нечитаемым на белом фоне.
+  const bgLum1 = bg1 ? colorLuminance(bg1) : null;
+  const bgLum2 = bg2 ? colorLuminance(bg2) : null;
+  const textLum = textColor ? colorLuminance(textColor) : null;
+  const customDark = (bgLum1 !== null && bgLum1 < 0.35)
+    || (bgLum2 !== null && bgLum2 < 0.35)
+    || (textLum !== null && textLum > 0.65);
+  document.body.classList.toggle("custom-dark", customDark);
+
   // Акцент: свой цвет важнее пресета.
   b.removeProperty("--accent");
   b.removeProperty("--accent-2");
@@ -349,14 +374,11 @@ function applyCustomization(s) {
     b.removeProperty("--glow-2");
   }
 
-  // Кастомный курсор.
-  applyCursor(s.cursor || "system", curColor || accentColor || "#2dd4bf", s.cursor_size || 18);
-
   // Прозрачность мини-панели.
   const panelEl = document.getElementById("mini-panel");
   if (panelEl) {
     const op = Math.max(0.6, Math.min(1, (parseInt(s.panel_opacity, 10) || 94) / 100));
-    const light = document.body.classList.contains("light-theme");
+    const light = document.body.classList.contains("light-theme") && !customDark;
     const rgb = light ? "246, 249, 253" : "10, 15, 32";
     panelEl.style.setProperty("--bg-panel", "rgba(" + rgb + ", " + op + ")");
   }
@@ -574,6 +596,7 @@ if (isPaletteWindow) {
   document.getElementById("ambient-glow").hidden = true;
   const overlay = document.getElementById("palette-overlay");
   overlay.hidden = false;
+  syncCursorPackTheme();
   invoke("cmd_get_settings").then(async (r) => {
     if (!r || !r.settings) return;
     window.__settings = r.settings;
@@ -747,12 +770,36 @@ if (isPaletteWindow) {
   setTimeout(() => input.focus(), 100);
 } else if (isDownloadCheckWindow) {
   initDownloadCheck();
+  syncCursorPackTheme();
 } else {
   initMain();
 }
 
+// Доступные имена для всех полей и кнопок без явной подписи (важно для скринридеров и проверок доступности).
+function ensureAccessibleControls() {
+  document.querySelectorAll("input, textarea, select").forEach((el, i) => {
+    if (el.hasAttribute("aria-label") || el.hasAttribute("aria-labelledby")) return;
+    if (el.id && document.querySelector('label[for="' + CSS.escape(el.id) + '"]')) return;
+    if (el.closest("label")) return;
+    let name = (el.getAttribute("placeholder") || el.getAttribute("title") || "").trim();
+    if (!name && el.id) name = el.id.replace(/[-_]+/g, " ").trim();
+    if (!name) {
+      const card = el.closest(".card, .settings-page, .view, .row, section");
+      const heading = card ? card.querySelector("h1, h2, h3, h4") : null;
+      if (heading) name = heading.textContent.trim();
+    }
+    el.setAttribute("aria-label", name || ("Поле ввода " + (i + 1)));
+  });
+  document.querySelectorAll("button").forEach((btn) => {
+    if (btn.hasAttribute("aria-label") || btn.getAttribute("title")) return;
+    const text = (btn.textContent || "").replace(/\s+/g, " ").trim();
+    if (!text) btn.setAttribute("aria-label", btn.id ? btn.id.replace(/[-_]+/g, " ") : "Кнопка");
+  });
+}
+
 // ======== ГЛАВНОЕ ОКНО ========
 async function initMain() {
+  ensureAccessibleControls();
   // Вкладки (навигация слева)
   const navItems = $$(".nav-item[data-tab]");
   navItems.forEach((item) => item.addEventListener("click", () => {
@@ -796,7 +843,9 @@ async function initMain() {
   initRules();
   initJournal();
   initClipboard();
+  initMacros();
   initSystem();
+  initCursorPacks();
   initSchedule();
   initLicense();
   initOnboarding();
@@ -1047,7 +1096,11 @@ async function initSettings() {
     const mode = btn.dataset.theme || "dark";
     setThemeActive(mode);
     applyTheme(mode);
-    await savePatch({ theme: mode === "light" ? "Light" : mode === "system" ? "System" : "Dark" }, "Тема сохранена");
+    const autoCb = $("#auto-theme-toggle");
+    if (autoCb) autoCb.checked = false;
+    // Ручной выбор темы имеет приоритет над авто-темой по времени.
+    await savePatch({ theme: mode === "light" ? "Light" : mode === "system" ? "System" : "Dark", auto_theme: false }, "Тема сохранена");
+    syncControls();
   }));
 
   // Масштаб интерфейса
@@ -1261,7 +1314,8 @@ async function initSettings() {
   $$("#profile-seg .seg2").forEach((btn) => btn.addEventListener("click", async () => {
     const p = PROFILES[btn.dataset.profile || "dark"];
     if (!p) return;
-    await savePatch(p, "Профиль применён");
+    // Применение готового профиля — ручной выбор: авто-тема отключается.
+    await savePatch(Object.assign({}, p, { auto_theme: false }), "Профиль применён");
     syncControls();
   }));
 
@@ -1702,17 +1756,23 @@ async function initClipboard() {
       list.innerHTML = '<li class="empty-hint">' + (q ? "Ничего не найдено" : "История буфера пуста — скопируйте что-нибудь") + "</li>";
       return;
     }
+    let thumbSlots = 24;
     arr.forEach((c) => {
       const li = document.createElement("li");
+      const autoThumb = c.kind === "image" && c.has_image && thumbSlots > 0;
+      if (autoThumb) thumbSlots--;
+      const metaKind = c.kind === "image" && String(c.text || "").startsWith("Скриншот")
+        ? "Скриншот"
+        : kindLabel(c.kind);
       li.innerHTML =
         '<span class="item-main">' +
           "<strong>" + iconForClip(c.kind) + " " + escapeHtml(previewText(c)) + "</strong>" +
-          '<div class="item-sub">' + escapeHtml(kindLabel(c.kind)) + " · " + escapeHtml(c.sub) + " · " + escapeHtml(c.ts) + (c.pinned ? " · 📌 закреплено" : "") + "</div>" +
+          '<div class="item-sub">' + escapeHtml(metaKind) + " · " + escapeHtml(c.sub) + " · " + escapeHtml(c.ts) + (c.pinned ? " · 📌 закреплено" : "") + "</div>" +
         "</span>" +
         '<span class="item-actions">' +
           '<button class="tool-btn" data-act="copy">Копировать</button>' +
           '<button class="tool-btn" data-act="paste">Вставить</button>' +
-          (c.has_image ? '<button class="tool-btn" data-act="preview">Показать</button>' : "") +
+          (c.has_image && !autoThumb ? '<button class="tool-btn" data-act="preview">Показать</button>' : "") +
           (c.kind === "image" ? '<button class="tool-btn" data-act="ocr">Текст (OCR)</button>' : "") +
           '<button class="tool-btn" data-act="pin">' + (c.pinned ? "Открепить" : "Закрепить") + "</button>" +
           '<button class="tool-btn danger" data-act="del">Удалить</button>' +
@@ -1746,15 +1806,64 @@ async function initClipboard() {
         }
       }));
       list.appendChild(li);
+      if (autoThumb) {
+        invoke("cmd_clip_thumb_data", { id: c.id, maxSide: 520 }).then((data) => {
+          if (!data || !li.isConnected) return;
+          const main = li.querySelector(".item-main");
+          if (!main || main.querySelector("img.clip-thumb")) return;
+          const img = document.createElement("img");
+          img.className = "clip-thumb";
+          img.alt = "Скриншот из буфера обмена";
+          img.title = "Скриншот сохранён в буфере обмена";
+          img.src = data;
+          main.appendChild(img);
+        });
+      }
     });
   }
 
   if (search) search.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(render, 150); });
+  const cleanupMsg = (text) => {
+    const el = $("#clip-cleanup-msg");
+    if (el) el.textContent = text || "";
+  };
   const clearBtn = $("#clip-clear");
   if (clearBtn) clearBtn.addEventListener("click", async () => {
     if (!window.confirm("Очистить историю буфера? Закреплённые записи останутся.")) return;
     await invoke("cmd_clip_clear", { keepPinned: true });
+    cleanupMsg("");
     render();
+  });
+  const dedupBtn = $("#clip-dedup");
+  if (dedupBtn) dedupBtn.addEventListener("click", async () => {
+    if (!window.confirm("Удалить повторяющиеся записи из истории буфера? Закреплённые записи останутся.")) return;
+    dedupBtn.disabled = true;
+    try {
+      const res = await invoke("cmd_clip_dedup");
+      const n = res && typeof res.removed === "number" ? res.removed : 0;
+      cleanupMsg(n ? "Удалено копий: " + n : "Копий в истории не найдено.");
+      render();
+    } finally {
+      dedupBtn.disabled = false;
+    }
+  });
+  const cleanImagesBtn = $("#clip-clean-images");
+  if (cleanImagesBtn) cleanImagesBtn.addEventListener("click", async () => {
+    const sel = $("#clip-old-age");
+    const days = parseInt(sel ? sel.value : "30", 10) || 0;
+    const ageText = days <= 0 ? "все скриншоты" : "скриншоты старше " + days + (days === 1 ? " дня" : " дней");
+    if (!window.confirm("Удалить " + ageText + " из истории буфера? Закреплённые записи останутся.")) return;
+    cleanImagesBtn.disabled = true;
+    try {
+      const res = await invoke("cmd_clip_delete_old_images", { olderThanDays: days });
+      const n = res && typeof res.removed === "number" ? res.removed : 0;
+      const files = res && typeof res.files_removed === "number" ? res.files_removed : 0;
+      const kb = res && res.bytes_freed ? Math.round(res.bytes_freed / 1024) : 0;
+      cleanupMsg(n ? "Удалено скриншотов: " + n + (files ? ", файлов: " + files : "") + (kb ? ", освобождено: " + kb + " КБ" : "") : "Подходящих старых скриншотов не найдено.");
+      render();
+    } finally {
+      cleanImagesBtn.disabled = false;
+    }
   });
   const addBtn = $("#clip-add-snippet");
   if (addBtn) addBtn.addEventListener("click", async () => {
@@ -1763,6 +1872,1181 @@ async function initClipboard() {
   });
 
   render();
+}
+
+// ======== МАКРОСЫ (запись и воспроизведение действий) ========
+async function initMacrosLegacy() {
+  const list = $("#macro-list");
+  if (!list) return;
+  const msgEl = $("#macro-msg");
+  const infoEl = $("#macro-record-info");
+  const chipEl = $("#macro-status-chip");
+  const startBtn = $("#macro-record-start");
+  const stopBtn = $("#macro-record-stop");
+  const cancelBtn = $("#macro-record-cancel");
+  const playStopBtn = $("#macro-play-stop");
+  const repeatEl = $("#macro-repeat");
+  const speedEl = $("#macro-speed");
+  const setMsg = (t) => { if (msgEl) msgEl.textContent = t || ""; };
+  const fmtDur = (ms) => {
+    const s = Math.max(0, Number(ms) || 0) / 1000;
+    if (s < 60) return s.toFixed(1).replace(".0", "") + " с";
+    return Math.floor(s / 60) + " мин " + Math.round(s % 60) + " с";
+  };
+  function renderList(items) {
+    list.innerHTML = "";
+    if (!items.length) {
+      list.innerHTML = '<li class="empty-hint">Макросов пока нет — нажмите «Начать запись», выполните действия и остановите запись.</li>';
+      return;
+    }
+    items.forEach((m) => {
+      const li = document.createElement("li");
+      const count = Number(m.event_count) || 0;
+      const dur = Number(m.duration_ms) || 0;
+      const when = m.updated_at ? new Date(m.updated_at * 1000).toLocaleString("ru-RU") : "";
+      li.innerHTML =
+        '<span class="item-main"><strong>' + escapeHtml(m.name || "Макрос") + '</strong>' +
+        '<div class="item-sub">Событий: ' + count + ' · Длительность: ' + fmtDur(dur) + (when ? ' · ' + escapeHtml(when) : '') + '</div></span>' +
+        '<span class="item-actions">' +
+          '<button class="tool-btn" data-act="play">▶ Воспроизвести</button>' +
+          '<button class="tool-btn" data-act="rename">Переименовать</button>' +
+          '<button class="tool-btn danger" data-act="del">Удалить</button>' +
+        '</span>';
+      li.querySelectorAll("button").forEach((btn) => btn.addEventListener("click", async () => {
+        const act = btn.dataset.act;
+        if (act === "play") {
+          const rep = Math.max(0, Math.min(9999, parseInt(repeatEl ? repeatEl.value : "1", 10) || 0));
+          const spd = Math.min(4, Math.max(0.25, parseFloat(speedEl ? speedEl.value : "1") || 1));
+          if (repeatEl) repeatEl.value = rep;
+          const res = await invoke("cmd_macro_play", { id: m.id, repeat: rep, speed: spd });
+          if (res) setMsg("Воспроизведение: " + (m.name || "макрос") + (rep === 0 ? " (бесконечно)" : " ×" + rep) + " · " + spd + "×");
+          else setMsg("Не удалось запустить макрос — возможно, идёт запись или другой макрос ещё воспроизводится.");
+        } else if (act === "rename") {
+          const nn = window.prompt("Новое название макроса:", m.name || "");
+          if (nn && nn.trim()) {
+            const itemsNext = await invoke("cmd_macro_rename", { id: m.id, name: nn.trim() });
+            if (Array.isArray(itemsNext)) renderList(itemsNext);
+          }
+        } else if (act === "del") {
+          if (!window.confirm("Удалить макрос «" + (m.name || "Макрос") + "»?")) return;
+          const itemsNext = await invoke("cmd_macro_delete", { id: m.id });
+          if (Array.isArray(itemsNext)) renderList(itemsNext);
+        }
+      }));
+      list.appendChild(li);
+    });
+  }
+  async function refresh() {
+    const items = await invoke("cmd_macro_list");
+    renderList(Array.isArray(items) ? items : []);
+  }
+  function applyStatus(st) {
+    const rec = !!(st && st.recording);
+    const play = !!(st && st.playing);
+    if (chipEl) {
+      chipEl.textContent = rec ? "Запись…" : play ? "Воспроизведение…" : "Готово";
+      chipEl.className = "chip" + (rec || play ? " chip-teal" : "");
+    }
+    if (infoEl) {
+      if (rec) infoEl.textContent = "Записано событий: " + (st.recorded_events || 0);
+      else if (play) infoEl.textContent = "Повтор " + ((st.done_loops || 0) + 1) + (st.repeat === 0 ? " (бесконечно)" : " из " + st.repeat);
+      else infoEl.textContent = "";
+    }
+    if (startBtn) startBtn.hidden = rec || play;
+    if (stopBtn) stopBtn.hidden = !rec;
+    if (cancelBtn) cancelBtn.hidden = !rec;
+    if (playStopBtn) playStopBtn.hidden = !play;
+  }
+  if (startBtn) startBtn.addEventListener("click", async () => {
+    const st = await invoke("cmd_macro_record_start");
+    if (st) { setMsg("Идёт запись — выполняйте действия в нужных окнах."); applyStatus(st); }
+    else setMsg("Не удалось начать запись: проверьте, не идёт ли уже воспроизведение.");
+  });
+  if (stopBtn) stopBtn.addEventListener("click", async () => {
+    stopBtn.disabled = true;
+    try {
+      const res = await invoke("cmd_macro_record_stop");
+      if (res && res.id) { setMsg("Макрос сохранён: " + res.name); await refresh(); }
+      else setMsg("Не удалось сохранить макрос — возможно, он пуст или перехват ещё не запустился.");
+      const st = await invoke("cmd_macro_status");
+      if (st) applyStatus(st);
+    } finally { stopBtn.disabled = false; }
+  });
+  if (cancelBtn) cancelBtn.addEventListener("click", async () => {
+    const st = await invoke("cmd_macro_record_cancel");
+    setMsg("Запись отменена.");
+    if (st) applyStatus(st);
+  });
+  if (playStopBtn) playStopBtn.addEventListener("click", async () => {
+    const st = await invoke("cmd_macro_stop");
+    setMsg("Останавливаю воспроизведение…");
+    if (st) applyStatus(st);
+  });
+  let prev = { recording: false, playing: false };
+  async function poll() {
+    const st = await invoke("cmd_macro_status");
+    if (st) {
+      const was = prev;
+      prev = { recording: !!st.recording, playing: !!st.playing };
+      applyStatus(st);
+      if ((was.recording && !st.recording) || (was.playing && !st.playing)) await refresh();
+    }
+    setTimeout(poll, 350);
+  }
+  await refresh();
+  poll();
+}
+
+// ======== МАКРОСЫ v2: шаги, редактор, папки/теги/избранное, импорт/экспорт ========
+async function initMacros() {
+  const list = $("#macro-list");
+  if (!list) return;
+  const msg = (t) => { const el = $("#macro-msg"); if (el) el.textContent = t || ""; };
+  const fmtDur = (ms) => {
+    const s = Math.max(0, Number(ms) || 0) / 1000;
+    if (s < 60) return s.toFixed(1).replace(".0", "") + " с";
+    return Math.floor(s / 60) + " мин " + Math.round(s % 60) + " с";
+  };
+  let all = [];
+  let detail = null;
+  let checked = new Set();
+  let lastShotPath = "";
+  let status = { recording: false, playing: false, paused: false };
+
+  const label = (ev) => {
+    switch (ev.type) {
+      case "move": return "Курсор → (" + ev.x + ", " + ev.y + ")";
+      case "button_down": return "Нажать " + ev.button + " (" + ev.x + ", " + ev.y + ")";
+      case "button_up": return "Отпустить " + ev.button + " (" + ev.x + ", " + ev.y + ")";
+      case "wheel": return "Прокрутка " + ev.delta + " в (" + ev.x + ", " + ev.y + ")";
+      case "key_down": return "Клавиша вниз (VK " + ev.vk + ")";
+      case "key_up": return "Клавиша вверх (VK " + ev.vk + ")";
+      case "wait": return "Пауза " + (ev.ms || 0) + " мс";
+      case "text": return "Ввести текст: " + ev.text;
+      case "type_secret": return "Ввести пароль из сейфа (ID " + ev.secret_id + ") — значение не хранится в макросе";
+      case "open_url": return "Открыть сайт: " + ev.url;
+      case "launch": return "Запустить: " + ev.path;
+      case "focus_window": return "Активировать окно: " + ev.title;
+      case "set_var": return "Переменная " + ev.name + " = " + ev.value;
+      case "calc_var": return "Вычислить " + ev.name + " = " + ev.expr;
+      case "repeat_start": return "Повтор блока ×" + ev.count;
+      case "repeat_end": return "Конец повтора";
+      case "foreach_file": return "Цикл по файлам: " + ev.folder + " / " + ev.pattern + " → {" + ev.var_name + "}";
+      case "foreach_end": return "Конец цикла";
+      case "if_window": return "Если окно " + (ev.negate ? "НЕ " : "") + "активно: " + ev.title;
+      case "if_pixel": return "Если пиксель (" + ev.x + "," + ev.y + ") #" + ev.color + " ±" + ev.tolerance;
+      case "if_image": return "Если найдено изображение: " + ev.path + " (допуск ±" + ev.tolerance + ")";
+      case "endif": return "Конец условия";
+      case "hotkey": return "Нажать " + ev.keys;
+      case "window_layout": return "Окно «" + ev.title + "» → (" + ev.x + ", " + ev.y + "), " + ev.width + "×" + ev.height;
+      default: return ev.type || "шаг";
+    }
+  };
+  const risky = (events) => events.some((e) => e.type === "open_url" || e.type === "launch");
+
+  const renderList = (items) => {
+    all = items || [];
+    list.innerHTML = "";
+    if (!all.length) {
+      list.innerHTML = '<li class="empty-hint">Макросов нет. Нажмите «Начать запись» или импортируйте JSON.</li>';
+      return;
+    }
+    all.forEach((m) => {
+      const li = document.createElement("li");
+      const parts = [];
+      parts.push("Шагов: " + (m.event_count || 0));
+      parts.push("Длительность: " + fmtDur(m.duration_ms));
+      if (m.folder) parts.push("Папка: " + m.folder);
+      if (m.tags) parts.push("Теги: " + m.tags);
+      if (m.window_title) parts.push("Окно: " + m.window_title);
+      if (m.hotkey) parts.push("Хоткей: " + m.hotkey);
+      li.innerHTML =
+        '<span class="item-main"><label class="opt-check"><input type="checkbox" class="macro-check" data-id="' + m.id + '"' + (checked.has(m.id) ? " checked" : "") + ' /></label> ' +
+        '<strong>' + (m.favorite ? "★ " : "") + escapeHtml(m.name || "Макрос") + '</strong>' +
+        '<div class="item-sub">' + escapeHtml(parts.join(" · ")) + '</div></span>' +
+        '<span class="item-actions">' +
+        '<button class="tool-btn" data-act="play" data-id="' + m.id + '">▶</button>' +
+        '<button class="tool-btn" data-act="steps" data-id="' + m.id + '">Шаги</button>' +
+        '<button class="tool-btn" data-act="star" data-id="' + m.id + '">' + (m.favorite ? "☆" : "★") + '</button>' +
+        '<button class="tool-btn" data-act="dup" data-id="' + m.id + '">Дублировать</button>' +
+        '<button class="tool-btn" data-act="rename" data-id="' + m.id + '">Переименовать</button>' +
+        '<button class="tool-btn danger" data-act="del" data-id="' + m.id + '">Удалить</button>' +
+        '</span>';
+      list.appendChild(li);
+    });
+  };
+
+  async function refresh() {
+    const q = ($("#macro-search") && $("#macro-search").value.trim()) || null;
+    const fav = !!($("#macro-fav-filter") && $("#macro-fav-filter").checked);
+    const items = await invoke("cmd_macro_list", { query: q, favoriteOnly: fav });
+    renderList(Array.isArray(items) ? items : []);
+  }
+  async function refreshRuns() {
+    const ul = $("#macro-runs");
+    if (!ul) return;
+    const runs = await invoke("cmd_macro_runs");
+    ul.innerHTML = "";
+    if (!Array.isArray(runs) || !runs.length) {
+      ul.innerHTML = '<li class="empty-hint">Запусков пока не было.</li>';
+      return;
+    }
+    runs.forEach((r) => {
+      const li = document.createElement("li");
+      const when = r.started_at ? new Date(r.started_at * 1000).toLocaleString("ru-RU") : "";
+      li.innerHTML = '<span class="item-main"><strong>' + escapeHtml(r.name || "—") + '</strong><div class="item-sub">' +
+        escapeHtml((when ? when + " · " : "") + "циклов: " + r.loops + " · " + fmtDur(r.duration_ms) + " · " + r.status) + '</div></span>';
+      ul.appendChild(li);
+    });
+  }
+
+  async function playMacro(id) {
+    if (status.recording || status.playing) { msg("Сначала остановите текущую запись или воспроизведение."); return; }
+    const d = await invoke("cmd_macro_get", { id });
+    if (!d) { msg("Макрос не найден."); return; }
+    const safeEl = $("#macro-safe-mode");
+    const needConfirm = !safeEl || safeEl.checked || risky(d.events || []);
+    if (needConfirm && !window.confirm("Запустить макрос «" + (d.name || "") + "»? Шагов: " + ((d.events || []).length) + (risky(d.events || []) ? " (есть сайты/программы/пароли)" : "") + ".")) return;
+    const rep = Math.max(0, Math.min(9999, parseInt(($("#macro-repeat") || {}).value || "1", 10) || 0));
+    const spd = Math.min(4, Math.max(0.25, parseFloat(($("#macro-speed") || {}).value || "1") || 1));
+    const maxSecs = Math.max(0, parseInt(($("#macro-max-secs") || {}).value || "300", 10) || 0);
+    const res = await invoke("cmd_macro_play", { id, repeat: rep, speed: spd, maxSecs });
+    if (res) { msg("Воспроизведение: " + (d.name || "макрос") + (rep === 0 ? " (бесконечно)" : " ×" + rep) + " · " + spd + "×"); }
+    else msg("Не удалось запустить макрос: проверьте, что запись остановлена и макрос не пуст.");
+  }
+
+  async function openEditor(id) {
+    const d = await invoke("cmd_macro_get", { id });
+    if (!d) { msg("Не удалось открыть макрос."); return; }
+    detail = d;
+    const ed = $("#macro-editor"); if (ed) ed.hidden = false;
+    const empty = $("#macro-editor-empty"); if (empty) empty.hidden = true;
+    $("#macro-edit-name").value = d.name || "";
+    $("#macro-edit-hotkey").value = d.hotkey || "";
+    $("#macro-edit-folder").value = d.folder || "";
+    $("#macro-edit-tags").value = d.tags || "";
+    $("#macro-edit-fav").checked = !!d.favorite;
+    $("#macro-edit-window").textContent = d.window_title ? "Записан в окне: " + d.window_title : "Окно записи не указано";
+    renderSteps();
+  }
+  function renderSteps() {
+    const ul = $("#macro-steps"); if (!ul || !detail) return;
+    const events = detail.events || [];
+    $("#macro-editor-title").textContent = "Редактор шагов: " + (detail.name || "");
+    $("#macro-editor-meta").textContent = "Шагов: " + events.length + " · " + fmtDur(events.reduce((s, e) => s + (Number(e.delay_ms) || 0), 0));
+    ul.innerHTML = "";
+    if (!events.length) { ul.innerHTML = '<li class="empty-hint">Шагов нет — добавьте шаг или паузу.</li>'; return; }
+    events.forEach((ev, i) => {
+      const li = document.createElement("li");
+      li.draggable = true;
+      li.dataset.i = i;
+      li.innerHTML = '<span class="macro-drag" title="Перетащить">☰</span><span class="macro-num">' + (i + 1) + '.</span>' +
+        '<span class="item-main"><div>' + escapeHtml(label(ev)) + '</div>' +
+        '<div class="item-sub">' + escapeHtml(ev.type || "") + '</div></span>' +
+        '<span class="item-actions">' +
+        'задержка <input class="text-input small-input macro-delay" data-i="' + i + '" type="number" min="0" max="30000" value="' + (Number(ev.delay_ms) || 0) + '" /> мс ' +
+        '<button class="tool-btn" data-act="edit" data-i="' + i + '">Изменить</button>' +
+        '<button class="tool-btn" data-act="up" data-i="' + i + '">↑</button>' +
+        '<button class="tool-btn" data-act="down" data-i="' + i + '">↓</button>' +
+        '<button class="tool-btn" data-act="copy" data-i="' + i + '">⧉</button>' +
+        '<button class="tool-btn danger" data-act="del" data-i="' + i + '">Удалить</button>' +
+        '</span>';
+      ul.appendChild(li);
+    });
+  }
+  function editStep(ev) {
+    const ask = (prompt, cur) => { const v = window.prompt(prompt, cur == null ? "" : String(cur)); return v == null ? null : v; };
+    let v;
+    switch (ev.type) {
+      case "wait": v = ask("Пауза, мс:", ev.ms); if (v == null) return; ev.ms = Math.max(0, parseInt(v, 10) || 0); break;
+      case "text": v = ask("Текст (можно {переменная}):", ev.text); if (v == null) return; ev.text = v; break;
+      case "type_secret": v = ask("ID записи в сейфе паролей:", ev.secret_id); if (v == null) return; ev.secret_id = parseInt(v, 10) || 0; break;
+      case "open_url": v = ask("URL:", ev.url); if (v == null) return; ev.url = v; break;
+      case "launch": v = ask("Путь/программа:", ev.path); if (v == null) return; ev.path = v; break;
+      case "focus_window": v = ask("Заголовок окна:", ev.title); if (v == null) return; ev.title = v; break;
+      case "set_var": v = ask("Имя=значение:", ev.name + "=" + ev.value); if (v == null) return; { const p = v.split("="); ev.name = (p.shift() || "").trim(); ev.value = p.join("="); } break;
+      case "calc_var": v = ask("Имя=выражение (например x+5):", ev.name + "=" + ev.expr); if (v == null) return; { const p = v.split("="); ev.name = (p.shift() || "").trim(); ev.expr = p.join("="); } break;
+      case "repeat_start": v = ask("Сколько раз повторить блок:", ev.count); if (v == null) return; ev.count = Math.max(1, parseInt(v, 10) || 1); break;
+      case "foreach_file": v = ask("Папка|маска|переменная:", ev.folder + "|" + ev.pattern + "|" + ev.var_name); if (v == null) return; { const p = v.split("|"); ev.folder = (p[0] || "").trim(); ev.pattern = (p[1] || "*").trim(); ev.var_name = (p[2] || "file").trim(); } break;
+      case "if_window": v = ask("Заголовок окна (префикс ! — НЕ активно):", ev.title); if (v == null) return; ev.negate = v.trim().startsWith("!"); ev.title = v.trim().replace(/^!/, ""); break;
+      case "if_pixel": v = ask("x|y|RRGGBB|допуск:", ev.x + "|" + ev.y + "|" + ev.color + "|" + ev.tolerance); if (v == null) return; { const p = v.split("|"); ev.x = parseInt(p[0], 10) || 0; ev.y = parseInt(p[1], 10) || 0; ev.color = (p[2] || "").trim(); ev.tolerance = Math.min(255, parseInt(p[3], 10) || 10); } break;
+      case "if_image": v = ask("Путь к картинке-образцу|допуск|! (отрицание):", ev.path + "|" + ev.tolerance + (ev.negate ? "|!" : "")); if (v == null) return; { const p = v.split("|"); ev.path = (p[0] || "").trim(); ev.tolerance = Math.min(255, parseInt(p[1], 10) || 10); ev.negate = (p[2] || "").trim() === "!"; } break;
+      case "hotkey": v = ask("Сочетание (Ctrl+S, Tab, Enter, Alt+F4):", ev.keys); if (v == null) return; ev.keys = v.trim(); break;
+      case "window_layout": v = ask("Заголовок окна|x|y|ширина|высота:", ev.title + "|" + ev.x + "|" + ev.y + "|" + ev.width + "|" + ev.height); if (v == null) return; { const p = v.split("|"); ev.title = (p[0] || "").trim(); ev.x = parseInt(p[1], 10) || 0; ev.y = parseInt(p[2], 10) || 0; ev.width = Math.max(1, parseInt(p[3], 10) || 800); ev.height = Math.max(1, parseInt(p[4], 10) || 600); } break;
+      default: msg("У этого шага нет параметров для редактирования — можно изменить задержку."); return;
+    }
+    renderSteps();
+  }
+  function addStep() {
+    if (!detail) return;
+    const type = $("#macro-add-type").value;
+    const ev = { type, delay_ms: 0 };
+    if (type === "wait") { const v = window.prompt("Пауза, мс:", "500"); if (v == null) return; ev.ms = Math.max(0, parseInt(v, 10) || 0); }
+    else if (type === "text") { const v = window.prompt("Текст:", ""); if (v == null) return; ev.text = v; }
+    else if (type === "type_secret") { const v = window.prompt("ID пароля из сейфа паролей (сейф должен быть разблокирован при запуске):", ""); if (v == null) return; ev.secret_id = parseInt(v, 10) || 0; }
+    else if (type === "open_url") { const v = window.prompt("URL:", "https://"); if (v == null) return; ev.url = v; }
+    else if (type === "launch") { const v = window.prompt("Путь/программа:", ""); if (v == null) return; ev.path = v; }
+    else if (type === "focus_window") { const v = window.prompt("Заголовок окна:", ""); if (v == null) return; ev.title = v; }
+    else if (type === "set_var") { const v = window.prompt("Имя=значение:", ""); if (v == null) return; const p = v.split("="); ev.name = (p.shift() || "").trim(); ev.value = p.join("="); }
+    else if (type === "calc_var") { const v = window.prompt("Имя=выражение:", ""); if (v == null) return; const p = v.split("="); ev.name = (p.shift() || "").trim(); ev.expr = p.join("="); }
+    else if (type === "repeat_start") { const v = window.prompt("Повторить блок N раз:", "2"); if (v == null) return; ev.count = Math.max(1, parseInt(v, 10) || 1); }
+    else if (type === "foreach_file") { const v = window.prompt("Папка|маска|переменная:", "C:\\Temp|*.txt|file"); if (v == null) return; const p = v.split("|"); ev.folder = p[0] || ""; ev.pattern = p[1] || "*"; ev.var_name = p[2] || "file"; }
+    else if (type === "if_window") { const v = window.prompt("Заголовок окна (префикс ! — НЕ активно):", ""); if (v == null) return; ev.negate = v.trim().startsWith("!"); ev.title = v.trim().replace(/^!/, ""); }
+    else if (type === "if_pixel") { const v = window.prompt("x|y|RRGGBB|допуск:", "0|0|FFFFFF|10"); if (v == null) return; const p = v.split("|"); ev.x = parseInt(p[0], 10) || 0; ev.y = parseInt(p[1], 10) || 0; ev.color = (p[2] || "").trim(); ev.tolerance = Math.min(255, parseInt(p[3], 10) || 10); }
+    else if (type === "if_image") { const v = window.prompt("Путь к PNG/BMP-образцу|допуск|! (отрицание):", "C:\\Temp\\button.png|20"); if (v == null) return; const p = v.split("|"); ev.path = (p[0] || "").trim(); ev.tolerance = Math.min(255, parseInt(p[1], 10) || 20); ev.negate = (p[2] || "").trim() === "!"; }
+    else if (type === "hotkey") { const v = window.prompt("Сочетание клавиш (Ctrl+S, Tab, Enter, Alt+F4):", "Tab"); if (v == null) return; ev.keys = v.trim(); }
+    else if (type === "window_layout") { const v = window.prompt("Заголовок окна|x|y|ширина|высота:", "Блокнот|0|0|960|1080"); if (v == null) return; const p = v.split("|"); ev.title = (p[0] || "").trim(); ev.x = parseInt(p[1], 10) || 0; ev.y = parseInt(p[2], 10) || 0; ev.width = Math.max(1, parseInt(p[3], 10) || 960); ev.height = Math.max(1, parseInt(p[4], 10) || 1080); }
+    ev.delay_ms = 0;
+    detail.events.push(ev);
+    renderSteps();
+  }
+  async function saveEditor() {
+    if (!detail) return;
+    const name = $("#macro-edit-name").value.trim() || detail.name;
+    const hotkey = ($("#macro-edit-hotkey")?.value || "").trim();
+    const folder = $("#macro-edit-folder").value.trim();
+    const tags = $("#macro-edit-tags").value.trim();
+    const favorite = $("#macro-edit-fav").checked;
+    const res = await invoke("cmd_macro_update", { id: detail.id, name, events: detail.events, folder, tags, favorite, hotkey });
+    if (Array.isArray(res)) {
+      renderList(res);
+      detail.name = name; detail.hotkey = hotkey; detail.folder = folder; detail.tags = tags; detail.favorite = favorite;
+      msg("Макрос сохранён (резервная копия создана автоматически)." + (hotkey ? " Хоткей: " + hotkey : ""));
+    } else msg("Не удалось сохранить макрос (проверьте формат хоткея).");
+  }
+
+  $("#macro-search")?.addEventListener("input", () => refresh());
+  $("#macro-fav-filter")?.addEventListener("change", () => refresh());
+  $("#macro-refresh")?.addEventListener("click", () => { refresh(); refreshRuns(); });
+  $("#macro-open-folder")?.addEventListener("click", () => invoke("cmd_macro_open_folder", { path: null }));
+  $("#macro-record-start")?.addEventListener("click", async () => {
+    const st = await invoke("cmd_macro_record_start");
+    if (st) { msg("Запись начнётся через 3 секунды — переключитесь в нужное окно."); applyStatus(st); }
+    else msg("Не удалось начать запись: возможно, идёт воспроизведение.");
+  });
+  $("#macro-record-stop")?.addEventListener("click", async () => {
+    const res = await invoke("cmd_macro_record_stop");
+    if (res && res.id) { msg("Макрос сохранён: " + res.name + (res.window_title ? " (окно: " + res.window_title + ")" : "")); refresh(); }
+    else msg("Не удалось сохранить макрос — возможно, он пуст.");
+    const st = await invoke("cmd_macro_status"); if (st) applyStatus(st);
+  });
+  $("#macro-record-cancel")?.addEventListener("click", async () => {
+    const st = await invoke("cmd_macro_record_cancel"); msg("Запись отменена."); if (st) applyStatus(st);
+  });
+  $("#macro-play-stop")?.addEventListener("click", async () => {
+    const st = await invoke("cmd_macro_stop"); msg("Останавливаю воспроизведение…"); if (st) applyStatus(st);
+  });
+  $("#macro-pause")?.addEventListener("click", async () => {
+    const st = status.paused ? await invoke("cmd_macro_resume") : await invoke("cmd_macro_pause");
+    if (st) { applyStatus(st); msg(st.paused ? "Пауза — нажмите «Продолжить»." : "Продолжаю выполнение."); }
+  });
+
+  list.addEventListener("change", (e) => {
+    const cb = e.target.closest(".macro-check");
+    if (!cb) return;
+    const id = Number(cb.dataset.id);
+    if (cb.checked) checked.add(id); else checked.delete(id);
+  });
+  list.addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-act]");
+    if (!btn) return;
+    const act = btn.dataset.act;
+    const id = Number(btn.dataset.id);
+    const m = all.find((x) => x.id === id);
+    if (act === "play") await playMacro(id);
+    else if (act === "steps") openEditor(id);
+    else if (act === "star") { const items = await invoke("cmd_macro_toggle_favorite", { id }); if (Array.isArray(items)) renderList(items); }
+    else if (act === "dup") { const items = await invoke("cmd_macro_duplicate", { id }); if (Array.isArray(items)) renderList(items); }
+    else if (act === "rename") {
+      const nn = window.prompt("Новое название макроса:", m ? m.name : "");
+      if (nn && nn.trim()) { const items = await invoke("cmd_macro_rename", { id, name: nn.trim() }); if (Array.isArray(items)) renderList(items); if (detail && detail.id === id) { detail.name = nn.trim(); renderSteps(); } }
+    } else if (act === "del") {
+      if (!window.confirm("Удалить макрос «" + (m ? m.name : "Макрос") + "»?")) return;
+      if (detail && detail.id === id) { detail = null; const ed = $("#macro-editor"); if (ed) ed.hidden = true; }
+      const items = await invoke("cmd_macro_delete", { id });
+      if (Array.isArray(items)) renderList(items);
+    }
+  });
+
+  const stepsEl = $("#macro-steps");
+  stepsEl?.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-act]"); if (!btn || !detail) return;
+    const act = btn.dataset.act; const i = Number(btn.dataset.i);
+    const evs = detail.events;
+    if (act === "edit") return editStep(evs[i]);
+    if (act === "del") evs.splice(i, 1);
+    else if (act === "copy") evs.splice(i + 1, 0, JSON.parse(JSON.stringify(evs[i])));
+    else if (act === "up" && i > 0) { [evs[i - 1], evs[i]] = [evs[i], evs[i - 1]]; }
+    else if (act === "down" && i < evs.length - 1) { [evs[i + 1], evs[i]] = [evs[i], evs[i + 1]]; }
+    renderSteps();
+  });
+  stepsEl?.addEventListener("change", (e) => {
+    const inp = e.target.closest(".macro-delay"); if (!inp || !detail) return;
+    const i = Number(inp.dataset.i);
+    detail.events[i].delay_ms = Math.max(0, Math.min(30000, parseInt(inp.value, 10) || 0));
+    renderSteps();
+  });
+  let dragIndex = null;
+  stepsEl?.addEventListener("dragstart", (e) => {
+    const li = e.target.closest("li[data-i]"); if (!li) return;
+    dragIndex = Number(li.dataset.i);
+    e.dataTransfer.effectAllowed = "move";
+    try { e.dataTransfer.setData("text/plain", String(dragIndex)); } catch (_) {}
+  });
+  stepsEl?.addEventListener("dragover", (e) => { if (dragIndex != null) e.preventDefault(); });
+  stepsEl?.addEventListener("drop", (e) => {
+    if (dragIndex == null || !detail) return;
+    e.preventDefault();
+    const li = e.target.closest("li[data-i]"); if (!li) return;
+    const to = Number(li.dataset.i);
+    const evs = detail.events;
+    if (to !== dragIndex) { const [moved] = evs.splice(dragIndex, 1); evs.splice(to, 0, moved); }
+    dragIndex = null;
+    renderSteps();
+  });
+  $("#macro-add-step")?.addEventListener("click", addStep);
+  $("#macro-add-pause")?.addEventListener("click", () => {
+    if (!detail) return;
+    detail.events.push({ type: "wait", ms: 500, delay_ms: 0 });
+    renderSteps();
+  });
+  $("#macro-preview-play")?.addEventListener("click", () => { if (detail) playMacro(detail.id); });
+  $("#macro-edit-save")?.addEventListener("click", saveEditor);
+  $("#macro-edit-close")?.addEventListener("click", () => {
+    detail = null; const ed = $("#macro-editor"); if (ed) ed.hidden = true;
+    const empty = $("#macro-editor-empty"); if (empty) empty.hidden = false;
+  });
+  $("#macro-preview")?.addEventListener("click", () => {
+    if (!detail) { msg("Сначала откройте макрос кнопкой «Шаги»."); return; }
+    const lines = (detail.events || []).map((e, i) => (i + 1) + ". " + label(e) + (Number(e.delay_ms) ? " [задержка " + e.delay_ms + " мс]" : ""));
+    window.alert("Предпросмотр макроса «" + (detail.name || "") + "» — шагов: " + lines.length + ":\n\n" + lines.join("\n"));
+  });
+  $("#macro-shot-region")?.addEventListener("click", async () => {
+    const x = parseInt(($("#macro-shot-x") || {}).value || "0", 10) || 0;
+    const y = parseInt(($("#macro-shot-y") || {}).value || "0", 10) || 0;
+    const w = Math.max(1, parseInt(($("#macro-shot-w") || {}).value || "800", 10) || 800);
+    const h = Math.max(1, parseInt(($("#macro-shot-h") || {}).value || "600", 10) || 600);
+    const shotMsg = $("#macro-shot-msg");
+    if (shotMsg) shotMsg.textContent = "Снимаю…";
+    const out = await invoke("cmd_macro_screenshot_region", { x, y, width: w, height: h });
+    if (typeof out === "string" && out) {
+      lastShotPath = out;
+      if (shotMsg) shotMsg.textContent = "Сохранено: " + out;
+      msg("Снимок участка сохранён: " + out);
+    } else if (shotMsg) shotMsg.textContent = "Не удалось сделать снимок";
+  });
+  $("#macro-shot-open")?.addEventListener("click", () => {
+    if (!lastShotPath) { msg("Сначала сделайте снимок участка — папка откроется по последнему снимку."); return; }
+    const dir = lastShotPath.replace(/[\\/][^\\/]+$/, "");
+    invoke("cmd_macro_open_folder", { path: dir });
+  });
+  async function runCleanup(auto) {
+    const days = Math.max(0, parseInt(($("#macro-cleanup-days") || {}).value || "30", 10) || 0);
+    const res = await invoke("cmd_macro_cleanup", { days });
+    const out = $("#macro-cleanup-msg");
+    if (out) out.textContent = typeof res === "string" ? res : "Очистка выполнена";
+    return res;
+  }
+  $("#macro-cleanup-run")?.addEventListener("click", () => runCleanup(false));
+  const autoCleanupCb = $("#macro-cleanup-auto");
+  if (autoCleanupCb) {
+    try {
+      if (localStorage.getItem("macroCleanupAuto") === "1") autoCleanupCb.checked = true;
+    } catch (_) {}
+    autoCleanupCb.addEventListener("change", () => {
+      try { localStorage.setItem("macroCleanupAuto", autoCleanupCb.checked ? "1" : "0"); } catch (_) {}
+      if (autoCleanupCb.checked) runCleanup(true);
+    });
+    try {
+      const last = Number(localStorage.getItem("macroCleanupLast") || "0");
+      if (autoCleanupCb.checked && Date.now() - last > 86400000) {
+        runCleanup(true).then(() => { try { localStorage.setItem("macroCleanupLast", String(Date.now())); } catch (_) {} });
+      }
+    } catch (_) {}
+  }
+  setInterval(() => {
+    try {
+      if (autoCleanupCb && autoCleanupCb.checked) {
+        const last = Number(localStorage.getItem("macroCleanupLast") || "0");
+        if (Date.now() - last > 86400000) runCleanup(true).then(() => localStorage.setItem("macroCleanupLast", String(Date.now())));
+      }
+    } catch (_) {}
+  }, 3600000);
+  async function createTemplate(name, events) {
+    const json = JSON.stringify({ format: "deskpilot-macro", version: 2, name, events });
+    const items = await invoke("cmd_macro_import_json", { json });
+    if (!Array.isArray(items)) { msg("Не удалось создать шаблон."); return; }
+    renderList(items);
+    const created = items.find((m) => m.name === name) || items[0];
+    if (created) await openEditor(created.id);
+    msg("Шаблон «" + name + "» создан — отредактируйте шаги под себя и сохраните.");
+  }
+  $("#macro-tpl-site")?.addEventListener("click", async () => {
+    const url = (window.prompt("Адрес сайта:", "https://") || "").trim();
+    if (!url) return;
+    await createTemplate("Открыть сайт", [
+      { type: "open_url", url, delay_ms: 0 },
+      { type: "wait", ms: 3000, delay_ms: 0 }
+    ]);
+  });
+  $("#macro-tpl-login")?.addEventListener("click", async () => {
+    const url = (window.prompt("Адрес страницы входа:", "https://") || "").trim();
+    if (!url) return;
+    const login = (window.prompt("Логин или email (оставьте пустым, если не нужно):", "") || "").trim();
+    const secretRaw = (window.prompt("ID пароля в сейфе паролей (0 — без пароля). Сейф должен быть разблокирован при запуске:", "1") || "0").trim();
+    const secretId = parseInt(secretRaw, 10) || 0;
+    const events = [
+      { type: "open_url", url, delay_ms: 0 },
+      { type: "wait", ms: 3000, delay_ms: 0 }
+    ];
+    if (login) {
+      events.push({ type: "text", text: login, delay_ms: 0 });
+      events.push({ type: "hotkey", keys: "Tab", delay_ms: 250 });
+    }
+    if (secretId > 0) events.push({ type: "type_secret", secret_id: secretId, delay_ms: 0 });
+    events.push({ type: "hotkey", keys: "Enter", delay_ms: 250 });
+    await createTemplate("Вход на сайт", events);
+  });
+  $("#macro-tpl-report")?.addEventListener("click", async () => {
+    const url = (window.prompt("Ссылка на отчёт или страницу скачивания:", "https://") || "").trim();
+    if (!url) return;
+    const path = (window.prompt("Куда сохранить файл (полный путь):", "C:\\Users\\Public\\report.pdf") || "").trim();
+    if (!path) return;
+    await createTemplate("Скачать отчёт", [
+      { type: "open_url", url, delay_ms: 0 },
+      { type: "wait", ms: 4000, delay_ms: 0 },
+      { type: "hotkey", keys: "Ctrl+S", delay_ms: 0 },
+      { type: "wait", ms: 1200, delay_ms: 0 },
+      { type: "text", text: path, delay_ms: 0 },
+      { type: "hotkey", keys: "Enter", delay_ms: 300 },
+      { type: "wait", ms: 800, delay_ms: 0 }
+    ]);
+  });
+  $("#macro-tpl-work")?.addEventListener("click", async () => {
+    const pathsRaw = (window.prompt("Пути к программам или файлам через ;", "notepad.exe") || "").trim();
+    if (!pathsRaw) return;
+    const titlesRaw = (window.prompt("Заголовки окон для расстановки через ; (можно пусто)", "Блокнот") || "").trim();
+    const paths = pathsRaw.split(";").map((s) => s.trim().replace(/^\"|\"$/g, "")).filter(Boolean);
+    const titles = titlesRaw.split(";").map((s) => s.trim()).filter(Boolean);
+    const events = [];
+    paths.forEach((p, i) => events.push({ type: "launch", path: p, delay_ms: i === 0 ? 0 : 1200 }));
+    events.push({ type: "wait", ms: 2000, delay_ms: 0 });
+    if (titles.length) {
+      const sw = Math.floor(window.screen && window.screen.availWidth ? window.screen.availWidth : 1920);
+      const sh = Math.floor(window.screen && window.screen.availHeight ? window.screen.availHeight : 1080);
+      const cols = Math.ceil(Math.sqrt(titles.length));
+      const rows = Math.ceil(titles.length / cols);
+      const cw = Math.floor(sw / cols);
+      const ch = Math.floor(sh / rows);
+      titles.forEach((title, i) => events.push({
+        type: "window_layout", title,
+        x: (i % cols) * cw, y: Math.floor(i / cols) * ch,
+        width: cw, height: ch, delay_ms: i === 0 ? 300 : 150
+      }));
+    }
+    await createTemplate("Рабочий режим", events);
+  });
+
+  const MACRO_LIBRARY = [
+    { name: "Свернуть все окна", events: [{ type: "hotkey", keys: "Super+D", delay_ms: 0 }] },
+    { name: "Переключить окно (Alt+Tab)", events: [{ type: "hotkey", keys: "Alt+Tab", delay_ms: 0 }] },
+    { name: "Заблокировать экран (Win+L)", events: [{ type: "hotkey", keys: "Super+L", delay_ms: 0 }] },
+    { name: "Сохранить документ (Ctrl+S)", events: [{ type: "hotkey", keys: "Ctrl+S", delay_ms: 0 }] },
+    { name: "Печать документа (Ctrl+P)", events: [{ type: "hotkey", keys: "Ctrl+P", delay_ms: 0 }] },
+    { name: "Диспетчер задач", events: [{ type: "hotkey", keys: "Ctrl+Shift+Esc", delay_ms: 0 }] },
+    { name: "Открыть Блокнот и напечатать", events: [{ type: "launch", path: "notepad.exe", delay_ms: 0 }, { type: "wait", ms: 1500, delay_ms: 0 }, { type: "text", text: "DeskPilot", delay_ms: 0 }] },
+    { name: "Открыть Калькулятор", events: [{ type: "launch", path: "calc.exe", delay_ms: 0 }, { type: "wait", ms: 1200, delay_ms: 0 }] },
+    { name: "Открыть Загрузки", events: [{ type: "launch", path: "%USERPROFILE%\\Downloads", delay_ms: 0 }, { type: "wait", ms: 1200, delay_ms: 0 }] },
+    { name: "Открыть сайт погоды", events: [{ type: "open_url", url: "https://yandex.ru/pogoda", delay_ms: 0 }, { type: "wait", ms: 3000, delay_ms: 0 }] },
+    { name: "Пауза 5 минут", events: [{ type: "wait", ms: 300000, delay_ms: 0 }] },
+    { name: "Рабочий режим: Блокнот + Калькулятор", events: [
+      { type: "launch", path: "notepad.exe", delay_ms: 0 },
+      { type: "launch", path: "calc.exe", delay_ms: 1000 },
+      { type: "wait", ms: 1500, delay_ms: 0 },
+      { type: "window_layout", title: "Блокнот", x: 0, y: 0, width: 960, height: 1040, delay_ms: 200 },
+      { type: "window_layout", title: "Калькулятор", x: 960, y: 0, width: 960, height: 1040, delay_ms: 200 }
+    ] },
+    { name: "Открыть отчёт по ссылке", events: [{ type: "open_url", url: "https://", delay_ms: 0 }, { type: "wait", ms: 3000, delay_ms: 0 }] }
+  ];
+  function renderLibrary() {
+    const ul = $("#macro-library-list"); if (!ul) return;
+    ul.innerHTML = "";
+    MACRO_LIBRARY.forEach((item, i) => {
+      const li = document.createElement("li");
+      li.innerHTML = '<span class="item-main"><strong>' + escapeHtml(item.name) + '</strong><div class="item-sub">Шагов: ' + item.events.length + '</div></span>' +
+        '<span class="item-actions"><button class="tool-btn" data-lib-import="' + i + '">Импортировать</button></span>';
+      ul.appendChild(li);
+    });
+  }
+  $("#macro-open-library")?.addEventListener("click", () => {
+    const box = $("#macro-library"); if (!box) return;
+    box.hidden = !box.hidden;
+    if (!box.hidden) renderLibrary();
+  });
+  $("#macro-library-list")?.addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-lib-import]"); if (!btn) return;
+    const item = MACRO_LIBRARY[Number(btn.dataset.libImport)]; if (!item) return;
+    await createTemplate(item.name, JSON.parse(JSON.stringify(item.events)));
+  });
+  $("#macro-import-file-btn")?.addEventListener("click", () => $("#macro-import-file")?.click());
+  $("#macro-import-file")?.addEventListener("change", async (e) => {
+    const file = e.target.files && e.target.files[0];
+    const status = $("#macro-import-msg");
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const items = await invoke("cmd_macro_import_json", { json: text });
+      if (Array.isArray(items)) {
+        renderList(items);
+        if (status) status.textContent = "Импортировано из файла: " + file.name;
+        msg("Макросы импортированы из файла " + file.name + ".");
+      } else if (status) status.textContent = "Не удалось импортировать файл";
+    } catch (err) {
+      if (status) status.textContent = "Ошибка чтения файла";
+    } finally { e.target.value = ""; }
+  });
+
+  $("#macro-export-selected")?.addEventListener("click", async () => {
+    if (!detail) { msg("Сначала откройте макрос кнопкой «Шаги»."); return; }
+    const json = await invoke("cmd_macro_export_json", { id: detail.id });
+    if (typeof json === "string") { $("#macro-json").value = json; msg("JSON выбранного макроса готов — скопируйте его из поля."); }
+  });
+  $("#macro-import-json")?.addEventListener("click", async () => {
+    const json = ($("#macro-json")?.value || "").trim();
+    if (!json) { msg("Вставьте JSON в поле ниже."); return; }
+    const items = await invoke("cmd_macro_import_json", { json });
+    if (Array.isArray(items)) { renderList(items); msg("Макросы импортированы."); } else msg("Не удалось импортировать JSON.");
+  });
+  $("#macro-merge-selected")?.addEventListener("click", async () => {
+    const ids = Array.from(checked);
+    if (ids.length < 2) { msg("Отметьте флажками хотя бы два макроса."); return; }
+    if (!window.confirm("Объединить шаги выбранных макросов (" + ids.length + ") в один новый макрос?")) return;
+    const items = await invoke("cmd_macro_merge", { ids, name: null });
+    if (Array.isArray(items)) { checked.clear(); renderList(items); msg("Создан объединённый макрос."); }
+  });
+
+  function applyStatus(st) {
+    if (!st) return;
+    status = st;
+    const chip = $("#macro-status-chip");
+    if (chip) {
+      chip.textContent = st.recording ? "Запись…" : st.playing ? (st.paused ? "Пауза" : "Воспроизведение…") : "Готово";
+      chip.className = "chip" + (st.recording || st.playing ? " chip-teal" : "");
+    }
+    const info = $("#macro-record-info");
+    if (info) {
+      if (st.recording) info.textContent = st.countdown_ms > 0 ? "Обратный отсчёт: " + Math.ceil(st.countdown_ms / 1000) + " с" : "Записано шагов: " + (st.recorded_events || 0);
+      else if (st.playing) info.textContent = "Повтор " + ((st.done_loops || 0) + 1) + (st.repeat === 0 ? " (бесконечно)" : " из " + st.repeat);
+      else info.textContent = "";
+    }
+    $("#macro-record-start").hidden = st.recording || st.playing;
+    $("#macro-record-stop").hidden = !st.recording;
+    $("#macro-record-cancel").hidden = !st.recording;
+    $("#macro-play-stop").hidden = !st.playing;
+    $("#macro-pause").hidden = !st.playing;
+    $("#macro-pause").textContent = st.paused ? "▶ Продолжить" : "⏸ Пауза";
+  }
+  let prev = { recording: false, playing: false };
+  async function poll() {
+    const st = await invoke("cmd_macro_status");
+    if (st) {
+      const was = prev;
+      prev = { recording: !!st.recording, playing: !!st.playing };
+      applyStatus(st);
+      if ((was.recording && !st.recording) || (was.playing && !st.playing)) { await refresh(); await refreshRuns(); }
+    }
+    setTimeout(poll, 500);
+  }
+  await refresh();
+  refreshRuns();
+  poll();
+}
+
+let __cursorAssets = null;
+const __cursorAssetCache = new Map();
+const CURSOR_APP_KEYS = ["arrow", "pointer", "text", "crosshair", "wait", "progress", "help", "not_allowed", "move", "ns", "we", "nwse", "nesw"];
+
+function cursorVarName(key) { return "--dp-cur-" + key.replace(/_/g, "-"); }
+
+function clampCursorSize(v) {
+  const n = parseInt(v, 10);
+  return Math.max(16, Math.min(96, Number.isFinite(n) ? n : 32));
+}
+
+function clampRenderCursorSize(v) {
+  const n = parseInt(v, 10);
+  return Math.max(16, Math.min(256, Number.isFinite(n) ? n : 32));
+}
+
+// Стандартные размеры Windows: 32, 48, 64, 80, 96 (шаг 16 от 32).
+function clampSystemCursorSize(v) {
+  const n = clampCursorSize(v);
+  if (n <= 32) return 32;
+  return Math.min(96, 32 + Math.round((n - 32) / 16) * 16);
+}
+
+function normalizeCursorState(st) {
+  if (!st) st = { pack: "", scope: "system", size: 32, effective_size: 32 };
+  st.scope = st.scope === "app" ? "app" : "system";
+  st.size = st.scope === "app" ? clampCursorSize(st.size || 32) : clampSystemCursorSize(st.size || 32);
+  st.effective_size = st.scope === "app" ? st.size : clampRenderCursorSize(st.effective_size || st.size || 32);
+  return st;
+}
+
+function cursorStateDisplaySize(st) {
+  if (!st) return 32;
+  if (st.scope === "app") return clampCursorSize(st.size || 32);
+  return clampRenderCursorSize(st.effective_size || st.size || 32);
+}
+
+function applyCursorPackCss(assets) {
+  const root = document.documentElement;
+  root.classList.add("dp-cursor-pack");
+  CURSOR_APP_KEYS.forEach((key) => {
+    const a = assets && assets[key];
+    if (a && a.url) {
+      const hs = Array.isArray(a.hotspot) ? a.hotspot : [0, 0];
+      root.style.setProperty(cursorVarName(key), 'url("' + a.url + '") ' + hs[0] + ' ' + hs[1] + ', auto');
+    } else {
+      root.style.removeProperty(cursorVarName(key));
+    }
+  });
+}
+
+function clearCursorPackCss() {
+  const root = document.documentElement;
+  root.classList.remove("dp-cursor-pack");
+  CURSOR_APP_KEYS.forEach((key) => root.style.removeProperty(cursorVarName(key)));
+  __cursorAssets = null;
+}
+
+async function getCursorAssets(packId, size) {
+  const sz = clampRenderCursorSize(size);
+  const key = packId + ":" + sz;
+  if (__cursorAssetCache.has(key)) return __cursorAssetCache.get(key);
+  const assets = await invoke("cmd_cursor_pack_assets", { packId, size: sz });
+  if (assets && assets.arrow) {
+    __cursorAssetCache.set(key, assets);
+    return assets;
+  }
+  return null;
+}
+
+async function syncCursorPackTheme() {
+  const raw = await invoke("cmd_cursor_state_get");
+  const st = normalizeCursorState(raw);
+  if (st.pack && st.scope === "app") {
+    const assets = await getCursorAssets(st.pack, st.size);
+    if (assets) {
+      __cursorAssets = assets;
+      applyCursorPackCss(assets);
+      return st;
+    }
+  }
+  clearCursorPackCss();
+  return st;
+}
+
+async function initCursorPacks() {
+  let state = await syncCursorPackTheme();
+  const box = $("#cursor-packs"); if (!box) return;
+  const msg = $("#cursor-pack-msg");
+  const appOnly = $("#cursor-app-only");
+  const hint = $("#cursor-scope-hint");
+  const sizeInput = $("#cursor-size");
+  const sizeVal = $("#cursor-size-val");
+  const sizePresets = $$(".cursor-size-preset");
+  const previewEmpty = $("#cursor-preview-empty");
+  const previewContent = $("#cursor-preview-content");
+  const previewTitle = $("#cursor-preview-title");
+  const previewSize = $("#cursor-preview-size");
+  const previewItems = $("#cursor-preview-items");
+  const sizeHint = $("#cursor-size-hint");
+  if (!state) state = normalizeCursorState({});
+  let currentSize = state.size;
+  const initialStoredSize = state.size;
+  const initialEffectiveSize = state.effective_size;
+  let previewPack = null;
+  let previewOverride = null;
+  let sizeTimer = null;
+  let packs = [];
+  let importFiles = [];
+
+  if (appOnly) appOnly.checked = state.scope === "app";
+
+  function isAppScope() { return !!(appOnly && appOnly.checked); }
+
+  function previewSizeNow() {
+    if (previewOverride != null) return isAppScope() ? clampCursorSize(previewOverride) : clampRenderCursorSize(previewOverride);
+    return cursorStateDisplaySize(state);
+  }
+
+  function updateHint() {
+    if (!hint) return;
+    const app = isAppScope();
+    hint.textContent = app
+      ? "Сейчас выбран режим «Только в приложении»: курсор изменится только внутри окон DeskPilot, системные курсоры Windows останутся прежними."
+      : "Сейчас выбран режим «Для всего ПК»: курсор будет изменён во всех программах Windows.";
+    if (sizeHint) {
+      let text = app
+        ? "Размер применяется к предпросмотру и выбранному набору внутри DeskPilot: от 16 до 96 px с шагом 4 px."
+        : "Для всего ПК доступны стандартные размеры Windows: 32, 48, 64, 80 и 96 px (шаг 16 px). Меньше 32 px можно выбрать только в режиме «Только в приложении».";
+      if (!app && state.effective_size && state.effective_size !== state.size) {
+        text += " Windows сейчас отображает курсор " + state.effective_size + " px.";
+      }
+      sizeHint.textContent = text;
+    }
+  }
+
+  function renderSizeUi() {
+    if (sizeInput) sizeInput.value = String(currentSize);
+    if (sizeVal) {
+      let label = currentSize + " px";
+      if (!isAppScope() && previewOverride == null && state.effective_size && state.effective_size !== currentSize) {
+        label += " (Windows: " + state.effective_size + " px)";
+      }
+      sizeVal.textContent = label;
+    }
+    sizePresets.forEach((b) => {
+      const s = Number(b.dataset.size);
+      b.classList.toggle("active", s === currentSize);
+      b.disabled = !isAppScope() && s < 32;
+    });
+  }
+
+  function applyScopeConstraints(scope) {
+    const app = scope === "app";
+    state.scope = app ? "app" : "system";
+    if (appOnly) appOnly.checked = app;
+    if (sizeInput) {
+      sizeInput.min = app ? "16" : "32";
+      sizeInput.max = "96";
+      sizeInput.step = app ? "4" : "16";
+    }
+    if (app) {
+      currentSize = clampCursorSize(currentSize);
+      state.effective_size = currentSize;
+    } else {
+      currentSize = clampSystemCursorSize(currentSize);
+    }
+    state.size = currentSize;
+    previewOverride = null;
+    renderSizeUi();
+    updateHint();
+    if (previewPack) showPreview(previewPack, null);
+  }
+  applyScopeConstraints(state.scope);
+
+  function markActive(st) {
+    box.querySelectorAll(".cursor-pack").forEach((b) => b.classList.toggle("active", !!(st && st.pack && b.dataset.cursorPack === st.pack)));
+  }
+
+  function renderPacks() {
+    const badge = (p) => p.imported ? '<em class="cursor-pack-badge">импорт</em>' : (p.custom ? '<em class="cursor-pack-badge">свой</em>' : "");
+    box.innerHTML = packs.map((p) => '<button class="cursor-pack" data-cursor-pack="' + escapeHtml(p.id) + '" title="Наведите для предпросмотра, нажмите, чтобы применить"><span class="cursor-dot" style="background:' + escapeHtml(p.accent) + '"></span><span><b>' + escapeHtml(p.name) + badge(p) + '</b><small>' + escapeHtml(p.description) + '</small></span></button>').join("");
+    markActive(state);
+  }
+
+  async function reloadPacks(previewId) {
+    packs = (await invoke("cmd_cursor_packs_list")) || [];
+    renderPacks();
+    if (previewId) {
+      previewPack = previewId;
+      await showPreview(previewId, null);
+    } else if (previewPack && !packs.some((p) => p.id === previewPack)) {
+      previewPack = null;
+    }
+  }
+
+  function renderPreview(pack, assets, size) {
+    if (!previewEmpty || !previewContent || !previewTitle || !previewItems) return;
+    previewEmpty.hidden = true;
+    previewContent.hidden = false;
+    previewTitle.textContent = pack.name;
+    if (previewSize) previewSize.textContent = size + " px";
+    const roles = [
+      ["arrow", "Обычный"], ["pointer", "Ссылка"], ["text", "Текст"],
+      ["crosshair", "Прицел"], ["not_allowed", "Запрещено"], ["wait", "Загрузка"]
+    ];
+    previewItems.innerHTML = roles.map(([key, label]) => {
+      const a = assets && assets[key];
+      if (!a || !a.url) return "";
+      return '<div class="cursor-preview-tile"><img src="' + a.url + '" alt="' + escapeHtml(label) + '" width="' + size + '" height="' + size + '" style="width:' + size + 'px;height:' + size + 'px" /><span>' + escapeHtml(label) + '</span></div>';
+    }).join("");
+  }
+
+  async function showPreview(packId, card) {
+    const pack = packs.find((p) => p.id === packId); if (!pack) return;
+    previewPack = packId;
+    const sz = previewSizeNow();
+    const reqKey = packId + ":" + sz;
+    const assets = await getCursorAssets(packId, sz);
+    if (previewPack !== packId || reqKey !== packId + ":" + previewSizeNow()) return;
+    if (!assets) {
+      if (previewEmpty && previewContent) {
+        previewEmpty.hidden = false;
+        previewContent.hidden = true;
+        previewEmpty.textContent = "Не удалось загрузить предпросмотр набора.";
+      }
+      return;
+    }
+    renderPreview(pack, assets, sz);
+    if (card && assets.arrow && assets.arrow.url) {
+      const hs = Array.isArray(assets.arrow.hotspot) ? assets.arrow.hotspot : [0, 0];
+      card.style.setProperty("cursor", 'url("' + assets.arrow.url + '") ' + hs[0] + ' ' + hs[1] + ', pointer', "important");
+    }
+  }
+
+  box.addEventListener("mouseover", (e) => {
+    const card = e.target.closest(".cursor-pack");
+    if (!card || (e.relatedTarget && card.contains(e.relatedTarget))) return;
+    showPreview(card.dataset.cursorPack, card);
+  });
+  box.addEventListener("mouseout", (e) => {
+    const card = e.target.closest(".cursor-pack");
+    if (!card || (e.relatedTarget && card.contains(e.relatedTarget))) return;
+    card.style.removeProperty("cursor");
+  });
+  box.addEventListener("focusin", (e) => {
+    const card = e.target.closest(".cursor-pack");
+    if (card) showPreview(card.dataset.cursorPack, card);
+  });
+  box.addEventListener("focusout", (e) => {
+    const card = e.target.closest(".cursor-pack");
+    if (card) card.style.removeProperty("cursor");
+  });
+
+  await reloadPacks(null);
+  markActive(state);
+
+  async function applyPack(packId) {
+    const scope = isAppScope() ? "app" : "system";
+    if (msg) msg.textContent = "Применяю…";
+    try {
+      const r = await invoke("cmd_cursor_pack_apply", { packId, scope, size: currentSize });
+      if (!r || !r.state) {
+        if (msg) msg.textContent = "Не удалось применить набор" + (window.__lastError ? ": " + window.__lastError : "");
+        return;
+      }
+      state = normalizeCursorState(r.state);
+      currentSize = state.size;
+      const displaySize = cursorStateDisplaySize(state);
+      if (r.assets) __cursorAssetCache.set(packId + ":" + displaySize, r.assets);
+      if (appOnly) appOnly.checked = state.scope === "app";
+      applyScopeConstraints(state.scope);
+      if (state.scope === "app" && r.assets) {
+        __cursorAssets = r.assets;
+        applyCursorPackCss(r.assets);
+      } else {
+        clearCursorPackCss();
+      }
+      markActive(state);
+      if (previewPack) showPreview(previewPack, null);
+      if (msg) msg.textContent = r.message || "Готово";
+    } catch (err) {
+      if (msg) msg.textContent = "Не удалось применить набор" + (window.__lastError ? ": " + window.__lastError : "");
+    }
+  }
+
+  async function persistSize(apply) {
+    clearTimeout(sizeTimer);
+    const scope = isAppScope() ? "app" : "system";
+    try {
+      const raw = await invoke("cmd_cursor_set_size", { size: currentSize, scope });
+      if (raw) {
+        state = normalizeCursorState(raw);
+        if (appOnly) appOnly.checked = state.scope === "app";
+        currentSize = state.size;
+        if (state.scope === "system" && !state.pack) previewOverride = null;
+        renderSizeUi();
+        updateHint();
+      }
+    } catch (err) {}
+    if (apply && state && state.pack) {
+      await applyPack(state.pack);
+    } else if (apply) {
+      previewOverride = null;
+      renderSizeUi();
+      updateHint();
+      if (previewPack) showPreview(previewPack, null);
+      if (msg) msg.textContent = state.scope === "app"
+        ? "Курсор приложения: " + currentSize + " px"
+        : (state.effective_size !== currentSize
+            ? "Windows использует " + state.effective_size + " px (выбрано " + currentSize + " px)"
+            : "Размер системного курсора Windows: " + currentSize + " px");
+    } else if (previewPack) {
+      showPreview(previewPack, null);
+    }
+  }
+
+  function setSize(value) {
+    const app = isAppScope();
+    currentSize = app ? clampCursorSize(value) : clampSystemCursorSize(value);
+    state.size = currentSize;
+    previewOverride = app ? currentSize : clampRenderCursorSize(currentSize);
+    renderSizeUi();
+    if (previewPack) showPreview(previewPack, null);
+  }
+
+  if (sizeInput) {
+    sizeInput.addEventListener("input", () => {
+      setSize(sizeInput.value);
+      clearTimeout(sizeTimer);
+      sizeTimer = setTimeout(() => persistSize(false), 400);
+    });
+    sizeInput.addEventListener("change", () => {
+      setSize(sizeInput.value);
+      persistSize(true);
+    });
+  }
+  sizePresets.forEach((btn) => btn.addEventListener("click", () => {
+    setSize(btn.dataset.size);
+    persistSize(true);
+  }));
+
+  box.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-cursor-pack]"); if (!btn) return;
+    await applyPack(btn.dataset.cursorPack);
+  });
+  if (appOnly) appOnly.addEventListener("change", async () => {
+    updateHint();
+    applyScopeConstraints(appOnly.checked ? "app" : "system");
+    if (state && state.pack) {
+      await applyPack(state.pack);
+    } else {
+      await persistSize(appOnly.checked ? false : true);
+    }
+  });
+  $("#cursor-restore-system")?.addEventListener("click", async () => {
+    if (msg) msg.textContent = "Восстанавливаю…";
+    try {
+      const r = await invoke("cmd_cursor_restore_system");
+      if (r && r.state) {
+        state = normalizeCursorState(r.state);
+        currentSize = state.size;
+        previewOverride = null;
+        if (appOnly) appOnly.checked = state.scope === "app";
+        applyScopeConstraints(state.scope);
+        markActive(state);
+        if (state.scope === "app" && state.pack) {
+          const assets = await getCursorAssets(state.pack, currentSize);
+          if (assets) applyCursorPackCss(assets);
+        } else {
+          clearCursorPackCss();
+        }
+        if (previewPack) showPreview(previewPack, null);
+        if (msg) msg.textContent = r.message || "Готово";
+      } else if (msg) msg.textContent = "Не удалось восстановить курсоры";
+    } catch (err) {
+      if (msg) msg.textContent = "Не удалось восстановить курсоры" + (window.__lastError ? ": " + window.__lastError : "");
+    }
+  });
+  $("#cursor-reset-app")?.addEventListener("click", async () => {
+    if (msg) msg.textContent = "Сбрасываю…";
+    try {
+      const r = await invoke("cmd_cursor_reset_app");
+      if (r && r.state) {
+        state = normalizeCursorState(r.state);
+        currentSize = state.size;
+        previewOverride = null;
+        if (appOnly) appOnly.checked = state.scope === "app";
+        applyScopeConstraints(state.scope);
+        clearCursorPackCss();
+        markActive(state);
+        if (previewPack) showPreview(previewPack, null);
+        if (msg) msg.textContent = r.message || "Курсор приложения сброшен";
+      }
+    } catch (err) {
+      if (msg) msg.textContent = "Не удалось сбросить курсор приложения" + (window.__lastError ? ": " + window.__lastError : "");
+    }
+  });
+
+  const importNameInput = $("#cursor-import-name");
+  const importFilesInput = $("#cursor-import-files");
+  const importBtn = $("#cursor-import-btn");
+  const importInfo = $("#cursor-import-info");
+  const customNameInput = $("#cursor-custom-name");
+  const customAccentInput = $("#cursor-custom-accent");
+  const customFillInput = $("#cursor-custom-fill");
+  const customCreateBtn = $("#cursor-custom-create");
+  const customInfo = $("#cursor-custom-info");
+
+  importFilesInput?.addEventListener("change", () => {
+    importFiles = Array.from(importFilesInput.files || []).filter((f) => /\.(cur|ani)$/i.test(f.name));
+    if (importInfo) {
+      importInfo.textContent = importFiles.length
+        ? "Выбрано файлов: " + importFiles.length + " — " + importFiles.map((f) => f.name).join(", ")
+        : "Файлы .cur/.ani не выбраны.";
+    }
+  });
+
+  function readFileAsBase64(file) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => {
+        const s = String(fr.result || "");
+        const i = s.indexOf(",");
+        resolve(i >= 0 ? s.slice(i + 1) : s);
+      };
+      fr.onerror = () => reject(fr.error || new Error("read error"));
+      fr.readAsDataURL(file);
+    });
+  }
+
+  importBtn?.addEventListener("click", async () => {
+    if (!importFiles.length) {
+      if (importInfo) importInfo.textContent = "Сначала выберите файлы .cur или .ani.";
+      return;
+    }
+    if (importInfo) importInfo.textContent = "Импортирую…";
+    try {
+      const payload = [];
+      for (const f of importFiles) {
+        if (f.size > 4 * 1024 * 1024) throw new Error("Файл " + f.name + " больше 4 МБ");
+        payload.push({ name: f.name, data: await readFileAsBase64(f) });
+      }
+      const name = (importNameInput && importNameInput.value.trim()) || "Импортированный набор";
+      const created = await invoke("cmd_cursor_pack_import", { name, files: payload });
+      if (!created || !created.id) throw new Error(window.__lastError || "Не удалось импортировать набор");
+      if (importNameInput) importNameInput.value = "";
+      if (importFilesInput) importFilesInput.value = "";
+      importFiles = [];
+      await reloadPacks(created.id);
+      if (importInfo) importInfo.textContent = "Набор «" + created.name + "» импортирован. Наведите на него для предпросмотра или нажмите, чтобы применить.";
+      if (msg) msg.textContent = "Набор «" + created.name + "» импортирован";
+    } catch (err) {
+      if (importInfo) importInfo.textContent = "Не удалось импортировать: " + (window.__lastError || (err && err.message) || err);
+    }
+  });
+
+  customCreateBtn?.addEventListener("click", async () => {
+    const name = customNameInput ? customNameInput.value.trim() : "";
+    if (!name) {
+      if (customInfo) customInfo.textContent = "Введите название набора.";
+      return;
+    }
+    if (customInfo) customInfo.textContent = "Создаю…";
+    try {
+      const created = await invoke("cmd_cursor_pack_save_custom", {
+        name,
+        accent: customAccentInput ? customAccentInput.value : "#22d3ee",
+        fill: customFillInput ? customFillInput.value : "#0c1224",
+      });
+      if (!created || !created.id) throw new Error(window.__lastError || "Не удалось создать набор");
+      if (customNameInput) customNameInput.value = "";
+      await reloadPacks(created.id);
+      if (customInfo) customInfo.textContent = "Набор «" + created.name + "» создан. Нажмите на него в списке, чтобы применить.";
+      if (msg) msg.textContent = "Набор «" + created.name + "» создан";
+    } catch (err) {
+      if (customInfo) customInfo.textContent = "Не удалось создать набор: " + (window.__lastError || (err && err.message) || err);
+    }
+  });
+
+  // Синхронизируем активный системный набор при запуске: размер берётся из фактического
+  // состояния Windows (в т.ч. после нестандартных/отклонённых размеров), файлы и предпросмотр совпадают.
+  if (state.scope === "system" && state.pack) {
+    await applyPack(state.pack);
+  }
 }
 
 async function initSystem() {
@@ -1811,6 +3095,90 @@ async function initSchedule() {
     const res = await invoke("cmd_save_settings", { settings });
     $("#schedule-status").textContent = res && res.ok ? "Интервал бэкапа сохранён" : "Ошибка";
   });
+
+  const powerLabels = { sleep: "Режим сна", lock: "Блокировка экрана", shutdown: "Выключение компьютера" };
+  let powerItems = [];
+  const powerStatus = (t) => { const el = $("#power-status"); if (el) el.textContent = t || ""; };
+  const fmtPowerAt = (ts) => new Date(Number(ts) * 1000).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const fmtPowerRemain = (sec) => {
+    if (sec <= 0) return "выполняется…";
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    return (h ? h + " ч " : "") + (m ? m + " мин " : "") + s + " с";
+  };
+  function renderPowerList() {
+    const ul = $("#power-list"); if (!ul) return;
+    ul.innerHTML = "";
+    if (!powerItems.length) { ul.innerHTML = '<li class="empty-hint">Активных таймеров нет.</li>'; return; }
+    const now = Date.now() / 1000;
+    powerItems.forEach((p) => {
+      const li = document.createElement("li");
+      li.innerHTML = '<span class="item-main"><strong>' + escapeHtml(powerLabels[p.action] || p.action) + '</strong>' +
+        '<div class="item-sub">' + escapeHtml(fmtPowerAt(p.run_at) + (p.repeat_daily ? " · ежедневно" : "") + " · осталось " + fmtPowerRemain(Math.ceil(p.run_at - now))) + '</div></span>' +
+        '<span class="item-actions"><button class="tool-btn danger" data-power-cancel="' + p.id + '">Отменить</button></span>';
+      ul.appendChild(li);
+    });
+  }
+  async function refreshPowerList() {
+    const items = await invoke("cmd_power_list");
+    if (Array.isArray(items)) { powerItems = items; renderPowerList(); }
+  }
+  function syncPowerMode() {
+    const mode = $("#power-mode") ? $("#power-mode").value : "after";
+    const after = $("#power-after-wrap"), at = $("#power-at-wrap");
+    if (after) after.hidden = mode !== "after";
+    if (at) at.hidden = mode !== "at";
+  }
+  $("#power-mode")?.addEventListener("change", syncPowerMode);
+  syncPowerMode();
+  $("#power-add")?.addEventListener("click", async () => {
+    const action = $("#power-action").value;
+    const mode = $("#power-mode").value;
+    let runAt, daily = false;
+    if (mode === "after") {
+      const minutes = Math.max(1, Math.min(10080, parseInt(($("#power-minutes") || {}).value || "30", 10) || 30));
+      runAt = Math.floor(Date.now() / 1000) + minutes * 60;
+    } else {
+      const t = ($("#power-time") || {}).value || "23:00";
+      const parts = t.split(":").map(Number);
+      const d = new Date();
+      d.setHours(parts[0] || 23, parts[1] || 0, 0, 0);
+      if (d.getTime() <= Date.now() + 3000) d.setDate(d.getDate() + 1);
+      runAt = Math.floor(d.getTime() / 1000);
+      daily = !!($("#power-daily") || {}).checked;
+    }
+    const label = powerLabels[action] || action;
+    if (!window.confirm("Запланировать: " + label + " — " + fmtPowerAt(runAt) + (daily ? " (ежедневно)" : "") + "?")) return;
+    const items = await invoke("cmd_power_add", { action, runAt, daily });
+    if (Array.isArray(items)) { powerItems = items; renderPowerList(); powerStatus("Таймер добавлен: " + label + " на " + fmtPowerAt(runAt)); }
+    else powerStatus("Не удалось добавить таймер.");
+  });
+  $("#power-list")?.addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-power-cancel]"); if (!btn) return;
+    const id = Number(btn.dataset.powerCancel);
+    const items = await invoke("cmd_power_cancel", { id });
+    if (Array.isArray(items)) { powerItems = items; renderPowerList(); powerStatus("Таймер отменён."); }
+  });
+  $("#power-cancel-all")?.addEventListener("click", async () => {
+    if (!window.confirm("Отменить все запланированные действия с питанием?")) return;
+    const items = await invoke("cmd_power_cancel_all");
+    powerItems = Array.isArray(items) ? items : [];
+    renderPowerList();
+    powerStatus("Все таймеры отменены.");
+  });
+  $("#power-now")?.addEventListener("click", async () => {
+    const action = $("#power-action").value;
+    const label = powerLabels[action] || action;
+    if (!window.confirm("Выполнить сейчас: " + label + "?")) return;
+    const res = await invoke("cmd_power_now", { action });
+    powerStatus(typeof res === "string" ? res : "Не удалось выполнить действие.");
+  });
+  $("#power-cancel-system")?.addEventListener("click", async () => {
+    const res = await invoke("cmd_power_cancel_system_shutdown");
+    powerStatus(typeof res === "string" ? res : "Нет запланированного выключения Windows.");
+  });
+  await refreshPowerList();
+  setInterval(renderPowerList, 1000);
+  setInterval(refreshPowerList, 5000);
 }
 
 // ======== Горячие клавиши: индивидуальные сочетания ========
@@ -1822,6 +3190,9 @@ const HOTKEY_FIELDS = [
   ["topmost", "hotkey_topmost", "Ctrl+Shift+T", "Закрепить окно поверх"],
   ["screenshot", "hotkey_screenshot", "Ctrl+Shift+S", "Скриншот + OCR"],
   ["win_v", "hotkey_win_v", "Super+V", "Win+V"],
+  ["macro_record", "hotkey_macro_record", "Ctrl+Alt+R", "Макрос: запись"],
+  ["macro_play", "hotkey_macro_play", "Ctrl+Alt+P", "Макрос: воспроизвести"],
+  ["macro_stop", "hotkey_macro_stop", "Ctrl+Alt+S", "Макрос: стоп"],
 ];
 
 const HOTKEY_CODE_NAMES = {

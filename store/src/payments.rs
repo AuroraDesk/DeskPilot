@@ -20,9 +20,19 @@ pub fn create_order_with_payment(
     email: &str,
     buyer_name: &str,
     telegram_chat_id: Option<i64>,
+    device_code: Option<&str>,
 ) -> Result<(Order, String), String> {
     let id = crate::license::random_hex_id();
     let now = now_unix();
+    let device_code_clean = if product.license_kind == "wallscape" && product.devices <= 1 {
+        crate::license::normalize_wallscape_device_code(device_code.unwrap_or(""))
+            .ok_or_else(|| {
+                "Укажите корректный код устройства WallScape (XXXX-XXXX-XXXX-XXXX из «Настройки → Лицензия»)"
+                    .to_string()
+            })?
+    } else {
+        String::new()
+    };
     let order = Order {
         id: id.clone(),
         product_id: product.id.clone(),
@@ -45,6 +55,7 @@ pub fn create_order_with_payment(
         paid_at: None,
         delivered: false,
         delivery_error: None,
+        device_code: device_code_clean,
     };
     app.db.insert_order(&order)?;
 
@@ -209,7 +220,12 @@ pub fn fulfill_order(app: &App, order_id: &str, payment_id: Option<&str>) -> Res
         .ok_or_else(|| "Товар заказа отсутствует в каталоге".to_string())?;
 
     if order.license_key.as_deref().map(|s| s.is_empty()).unwrap_or(true) {
-        let key = crate::license::sign_order_key(&app.license_seed, &product, &order)?;
+        let key = crate::license::sign_order_key(
+            &app.license_seed,
+            app.wallscape_license_seed.as_ref(),
+            &product,
+            &order,
+        )?;
         app.db.set_license(order_id, &key)?;
         order.license_key = Some(key);
     }

@@ -97,6 +97,12 @@ pub struct AppSettings {
     pub hotkey_passwords: String,
     /// Перехват Win+V для истории буфера (если включён флажок win_v_clipboard).
     pub hotkey_win_v: String,
+    /// Макросы: начать/остановить запись.
+    pub hotkey_macro_record: String,
+    /// Макросы: воспроизвести последний макрос.
+    pub hotkey_macro_play: String,
+    /// Макросы: остановить запись/воспроизведение.
+    pub hotkey_macro_stop: String,
 
     /// API-ключ VirusTotal для проверки скачанных файлов (необязательно, хранится локально).
     pub vt_api_key: String,
@@ -179,6 +185,9 @@ impl Default for AppSettings {
             hotkey_screenshot: "Ctrl+Shift+S".into(),
             hotkey_passwords: "Ctrl+Shift+P".into(),
             hotkey_win_v: "Super+V".into(),
+            hotkey_macro_record: "Ctrl+Alt+R".into(),
+            hotkey_macro_play: "Ctrl+Alt+P".into(),
+            hotkey_macro_stop: "Ctrl+Alt+S".into(),
             vt_api_key: String::new(),
             vt_prompt_downloads: true,
             update_feed_url: DEFAULT_UPDATE_FEED_URL.into(),
@@ -261,6 +270,9 @@ impl AppSettings {
         self.hotkey_screenshot = self.hotkey_screenshot.trim().to_string();
         self.hotkey_passwords = self.hotkey_passwords.trim().to_string();
         self.hotkey_win_v = self.hotkey_win_v.trim().to_string();
+        self.hotkey_macro_record = self.hotkey_macro_record.trim().to_string();
+        self.hotkey_macro_play = self.hotkey_macro_play.trim().to_string();
+        self.hotkey_macro_stop = self.hotkey_macro_stop.trim().to_string();
         self.vt_api_key = self.vt_api_key.trim().to_string();
         self.update_feed_url = self.update_feed_url.trim().chars().take(500).collect();
         if self.update_feed_url == LEGACY_UPDATE_FEED_URL {

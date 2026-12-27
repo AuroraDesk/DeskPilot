@@ -39,7 +39,20 @@ fn install_panic_logger() {
 
 /// Запускается из main.rs: собирает приложение Tauri с треем и инициализирует модули.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+#[cfg(windows)]
+fn enable_dpi_awareness() {
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetProcessDpiAwarenessContext(value: isize) -> i32;
+    }
+    // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+    unsafe { let _ = SetProcessDpiAwarenessContext(-4); }
+}
+#[cfg(not(windows))]
+fn enable_dpi_awareness() {}
+
 pub fn run() {
+    enable_dpi_awareness();
     install_panic_logger();
     // Состояние регистрируем ДО создания окон: webview стартует сразу при
     // создании окна и вызывает команды (в т.ч. cmd_get_settings), поэтому
@@ -104,11 +117,13 @@ pub fn run() {
         })
         .setup(|app| {
             // Фоновая индексация файлов (профиль + общие папки) + toast по завершении.
-            let idx_state = app.state::<Arc<AppState>>().inner().clone();
-            let handle = app.handle().clone();
-            std::thread::spawn(move || {
+  let idx_state = app.state::<Arc<AppState>>().inner().clone();
+  let handle = app.handle().clone();
+  let idx_handle = handle.clone();
+  shell::macros::set_app_handle(handle.clone());
+  std::thread::spawn(move || {
                 let n = search::files::rebuild_index(&idx_state);
-                show_toast(&handle, "DeskPilot", &format!("Индекс обновлён: {n} файлов"));
+                show_toast(&idx_handle, "DeskPilot", &format!("Индекс обновлён: {n} файлов"));
             });
 
             // Наблюдение за изменениями ФС (ReadDirectoryChangesW) → быстрая переиндексация.
@@ -122,6 +137,9 @@ pub fn run() {
 
             // Плановое обслуживание ПК.
             shell::optimizer::start_maintenance_scheduler(app.handle().clone());
+
+            // Планировщик сна, блокировки экрана и выключения компьютера.
+            shell::power_sched::start_scheduler(handle.clone());
 
             shell::tray::init_tray(app)?;
             {
@@ -137,6 +155,9 @@ pub fn run() {
 
             // Менеджер буфера обмена: фоновое прослушивание системного буфера.
             shell::clipboard::start(app.handle(), app.state::<Arc<AppState>>().inner().clone());
+
+            // Макросы: глобальный перехват мыши/клавиатуры для записи.
+            shell::macros::start_hooks();
 
             // Плановые задачи: правила по интервалу и резервные копии БД.
             let sched_state = app.state::<Arc<AppState>>().inner().clone();
@@ -256,13 +277,38 @@ pub fn run() {
             data::repos::cmd_export_settings,
             data::repos::cmd_import_settings,
             shell::clipboard::cmd_clip_list,
+            shell::clipboard::cmd_clip_dedup,
+            shell::clipboard::cmd_clip_delete_old_images,
             shell::clipboard::cmd_clip_delete,
             shell::clipboard::cmd_clip_clear,
             shell::clipboard::cmd_clip_pin,
             shell::clipboard::cmd_clip_add_snippet,
             shell::clipboard::cmd_clip_image_data,
+            shell::clipboard::cmd_clip_thumb_data,
             shell::clipboard::cmd_clip_copy,
             shell::clipboard::cmd_clip_ocr,
+            shell::macros::cmd_macro_list,
+            shell::macros::cmd_macro_status,
+            shell::macros::cmd_macro_record_start,
+            shell::macros::cmd_macro_record_stop,
+            shell::macros::cmd_macro_record_cancel,
+            shell::macros::cmd_macro_play,
+            shell::macros::cmd_macro_stop,
+            shell::macros::cmd_macro_get,
+            shell::macros::cmd_macro_rename,
+            shell::macros::cmd_macro_delete,
+            shell::macros::cmd_macro_pause,
+            shell::macros::cmd_macro_resume,
+            shell::macros::cmd_macro_update,
+            shell::macros::cmd_macro_duplicate,
+            shell::macros::cmd_macro_merge,
+            shell::macros::cmd_macro_toggle_favorite,
+            shell::macros::cmd_macro_export_json,
+            shell::macros::cmd_macro_import_json,
+            shell::macros::cmd_macro_runs,
+            shell::macros::cmd_macro_open_folder,
+            shell::macros::cmd_macro_screenshot_region,
+            shell::macros::cmd_macro_cleanup,
             cmd_set_win_v,
             shell::hotkey::cmd_hotkeys_apply,
             shell::desktop_sort::cmd_desktop_sort_preview,
@@ -288,6 +334,8 @@ pub fn run() {
             shell::safe::cmd_safe_pick_folder,
             shell::optimizer::cmd_opt_startup_list,
             shell::optimizer::cmd_opt_startup_set,
+            shell::optimizer::cmd_opt_startup_pick,
+            shell::optimizer::cmd_opt_startup_add,
             shell::optimizer::cmd_opt_cleanup_scan,
             shell::optimizer::cmd_opt_cleanup_apply,
             shell::optimizer::cmd_opt_disk_scan,
@@ -308,8 +356,31 @@ pub fn run() {
             shell::optimizer::cmd_opt_maintenance_info,
             shell::optimizer::cmd_opt_maintenance_set,
             shell::optimizer::cmd_opt_maintenance_run,
+            shell::power_sched::cmd_power_list,
+            shell::power_sched::cmd_power_add,
+            shell::power_sched::cmd_power_cancel,
+            shell::power_sched::cmd_power_cancel_all,
+            shell::power_sched::cmd_power_now,
+            shell::power_sched::cmd_power_cancel_system_shutdown,
+    cmd_client_log,
+    shell::cursors::cmd_cursor_packs_list,
+    shell::cursors::cmd_cursor_pack_apply,
+    shell::cursors::cmd_cursor_pack_save_custom,
+    shell::cursors::cmd_cursor_pack_import,
+    shell::cursors::cmd_cursor_restore_system,
+    shell::cursors::cmd_cursor_state_get,
+    shell::cursors::cmd_cursor_set_size,
+    shell::cursors::cmd_cursor_pack_assets,
+    shell::cursors::cmd_cursor_reset_app,
             shell::updater::cmd_updater_check,
             shell::updater::cmd_updater_install,
+            shell::workshop::cmd_workshop_get_url,
+            shell::workshop::cmd_workshop_set_url,
+            shell::workshop::cmd_workshop_site_url,
+            shell::workshop::cmd_workshop_list,
+            shell::workshop::cmd_workshop_like,
+            shell::workshop::cmd_workshop_download,
+            shell::workshop::cmd_workshop_publish,
             shell::passwords::cmd_pm_status,
             shell::passwords::cmd_pm_create,
             shell::passwords::cmd_pm_unlock,
@@ -353,8 +424,9 @@ pub fn run() {
             cmd_platform_info,
             cmd_notify,
             cmd_clean_temp,
-            mini_open_full,
-            mini_open_tab,
+mini_open_full,
+mini_open_tab,
+cmd_show_window,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
@@ -541,6 +613,30 @@ fn cmd_reindex(app: tauri::AppHandle, state: State<'_, Arc<AppState>>) -> i64 {
         }
     });
     0
+}
+
+/// Показать окно по метке (palette, main и т.п.).
+#[tauri::command]
+fn cmd_show_window(app: tauri::AppHandle, label: String) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window(&label) {
+        w.show().map_err(|e| e.to_string())?;
+        let _ = w.set_focus();
+    }
+    Ok(())
+}
+
+/// Запись ошибки интерфейса в `%LOCALAPPDATA%\DeskPilot\ui-errors.log`.
+#[tauri::command]
+fn cmd_client_log(message: String) {
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let dir = std::path::Path::new(&local).join("DeskPilot");
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("ui-errors.log")) {
+            use std::io::Write;
+            let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            let _ = writeln!(f, "[{ts}] {message}");
+        }
+    }
 }
 
 /// Развернуть мини-панель в полное главное окно.

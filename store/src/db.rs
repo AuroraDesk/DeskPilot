@@ -29,10 +29,42 @@ CREATE TABLE IF NOT EXISTS orders (
     created_at INTEGER NOT NULL,
     paid_at INTEGER,
     delivered INTEGER NOT NULL DEFAULT 0,
-    delivery_error TEXT
+    delivery_error TEXT,
+    device_code TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_orders_payment ON orders(provider, payment_id);
 CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created_at);
+
+CREATE TABLE IF NOT EXISTS workshop_items (
+    id TEXT PRIMARY KEY,
+    app TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    author TEXT NOT NULL DEFAULT '',
+    tags TEXT NOT NULL DEFAULT '[]',
+    version TEXT NOT NULL DEFAULT '1.0.0',
+    status TEXT NOT NULL DEFAULT 'pending',
+    package_file TEXT NOT NULL,
+    package_name TEXT NOT NULL,
+    package_size INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    cover_file TEXT NOT NULL DEFAULT '',
+    downloads INTEGER NOT NULL DEFAULT 0,
+    likes INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    published_at INTEGER,
+    manage_hash TEXT NOT NULL DEFAULT '',
+    moderation_note TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_workshop_status_app ON workshop_items(status, app, published_at);
+CREATE TABLE IF NOT EXISTS workshop_likes (
+    item_id TEXT NOT NULL,
+    client_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (item_id, client_hash)
+);
 "#;
 
 fn row_to_order(row: &Row<'_>) -> rusqlite::Result<Order> {
@@ -58,12 +90,18 @@ fn row_to_order(row: &Row<'_>) -> rusqlite::Result<Order> {
         paid_at: row.get(18)?,
         delivered: row.get::<_, i64>(19)? != 0,
         delivery_error: row.get(20)?,
+        device_code: row.get(21)?,
     })
 }
 
-const ORDER_COLS: &str = "id, product_id, product_name, email, buyer_name, amount_kopecks, currency, status, provider, payment_id, payment_url, license_key, license_kind, download_url, eula_url, instructions, telegram_chat_id, created_at, paid_at, delivered, delivery_error";
+const ORDER_COLS: &str = "id, product_id, product_name, email, buyer_name, amount_kopecks, currency, status, provider, payment_id, payment_url, license_key, license_kind, download_url, eula_url, instructions, telegram_chat_id, created_at, paid_at, delivered, delivery_error, device_code";
 
 impl Db {
+    /// Доступ к соединению для модулей, которые работают со своей схемой (например, мастерской).
+    pub(crate) fn lock_conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     pub fn open(path: &Path) -> Result<Self, String> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
@@ -72,6 +110,21 @@ impl Db {
         let conn = Connection::open(path).map_err(|e| format!("Не удалось открыть БД: {e}"))?;
         conn.execute_batch(SCHEMA)
             .map_err(|e| format!("Не удалось создать схему БД: {e}"))?;
+        // Миграция существующей БД: колонка кода устройства WallScape.
+        let has_device_code: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('orders') WHERE name = 'device_code'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        if has_device_code == 0 {
+            conn.execute(
+                "ALTER TABLE orders ADD COLUMN device_code TEXT NOT NULL DEFAULT ''",
+                [],
+            )
+            .map_err(|e| format!("Не удалось добавить колонку device_code: {e}"))?;
+        }
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -80,13 +133,13 @@ impl Db {
     pub fn insert_order(&self, o: &Order) -> Result<(), String> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
-            "INSERT INTO orders (id, product_id, product_name, email, buyer_name, amount_kopecks, currency, status, provider, payment_id, payment_url, license_key, license_kind, download_url, eula_url, instructions, telegram_chat_id, created_at, paid_at, delivered, delivery_error)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)",
+            "INSERT INTO orders (id, product_id, product_name, email, buyer_name, amount_kopecks, currency, status, provider, payment_id, payment_url, license_key, license_kind, download_url, eula_url, instructions, telegram_chat_id, created_at, paid_at, delivered, delivery_error, device_code)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)",
             params![
                 o.id, o.product_id, o.product_name, o.email, o.buyer_name, o.amount_kopecks,
                 o.currency, o.status, o.provider, o.payment_id, o.payment_url, o.license_key,
                 o.license_kind, o.download_url, o.eula_url, o.instructions, o.telegram_chat_id,
-                o.created_at, o.paid_at, if o.delivered { 1 } else { 0 }, o.delivery_error
+                o.created_at, o.paid_at, if o.delivered { 1 } else { 0 }, o.delivery_error, o.device_code
             ],
         )
         .map_err(|e| format!("Не удалось сохранить заказ: {e}"))?;

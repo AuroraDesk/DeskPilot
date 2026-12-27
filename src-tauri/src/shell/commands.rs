@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Manager, Runtime, State};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -248,7 +248,8 @@ pub fn run<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<(), String> {
         }
         "screenshot" => {
             let path = screenshot_to_pictures()?;
-            crate::shell::clipboard::copy_text(&path);
+            let state = app.state::<Arc<AppState>>();
+            crate::shell::clipboard::copy_screenshot(state.inner(), std::path::Path::new(&path));
             if crate::core::license::is_pro() {
                 ocr_screenshot_in_background(app, &path);
             }
@@ -286,9 +287,9 @@ pub fn cmd_windows_accent() -> Option<String> {
 
 /// Сделать скриншот по команде из UI.
 #[tauri::command]
-pub fn cmd_screenshot(app: AppHandle) -> Result<String, String> {
+pub fn cmd_screenshot(app: AppHandle, state: State<'_, Arc<AppState>>) -> Result<String, String> {
     let path = screenshot_to_pictures()?;
-    crate::shell::clipboard::copy_text(&path);
+    crate::shell::clipboard::copy_screenshot(state.inner(), std::path::Path::new(&path));
     ocr_screenshot_in_background(&app, &path);
     Ok(path)
 }

@@ -1,4 +1,5 @@
 use serde_json::{json, Value};
+use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 use tiny_http::{Header, Method, Request, Response, Server};
@@ -26,6 +27,58 @@ fn read_body(req: &mut Request) -> Vec<u8> {
 fn read_json_body(req: &mut Request) -> Result<Value, String> {
     let body = read_body(req);
     serde_json::from_slice(&body).map_err(|e| format!("Некорректный JSON: {e}"))
+}
+
+fn read_body_limited(req: &mut Request, limit: usize) -> Result<Vec<u8>, (u16, String)> {
+    if let Some(len) = req.body_length() {
+        if len > limit {
+            return Err((413, "Слишком большой запрос".into()));
+        }
+    }
+    let mut buf = Vec::new();
+    let mut reader = req.as_reader().take((limit as u64) + 1);
+    if let Err(e) = reader.read_to_end(&mut buf) {
+        return Err((400, format!("Не удалось прочитать тело запроса: {e}")));
+    }
+    if buf.len() > limit {
+        return Err((413, "Слишком большой запрос".into()));
+    }
+    Ok(buf)
+}
+
+fn read_json_limited(req: &mut Request, limit: usize) -> Result<Value, (u16, String)> {
+    let body = read_body_limited(req, limit)?;
+    serde_json::from_slice(&body).map_err(|e| (400, format!("Некорректный JSON: {e}")))
+}
+
+fn is_admin(app: &App, req: &Request, query: &str) -> bool {
+    let expected = app.cfg.admin_token.trim();
+    if expected.is_empty() {
+        return false;
+    }
+    let from_header = header_value(req, "X-Admin-Token");
+    let from_query = query_param(query, "token");
+    let got = from_header.or(from_query).unwrap_or_default();
+    got.trim() == expected
+}
+
+fn ascii_filename(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.').trim();
+    if trimmed.is_empty() {
+        "download.bin".to_string()
+    } else {
+        trimmed.chars().take(90).collect()
+    }
 }
 
 fn respond_json(req: Request, code: u16, value: Value) {
@@ -150,7 +203,7 @@ document.getElementById('pay-btn').addEventListener('click', async () => {{
     location.href = {success};
   }} catch (e) {{ btn.disabled = false; msg.textContent = 'Ошибка: ' + e.message; }}
 }});
-</script></body></html>"#,
+</script><script src="/site.js"></script></body></html>"#,
         esc_html(&order.product_name),
         esc_html(&order.email),
         order.amount_kopecks as f64 / 100.0,
@@ -168,6 +221,51 @@ fn handle_request(app: &App, mut req: Request, method: &str, path: &str, query: 
         ("GET", "/api/products") => {
             respond_json(req, 200, json!({ "products": app.catalog.active() }));
         }
+        ("GET", "/api/site-info") => {
+            respond_json(
+                req,
+                200,
+                json!({
+                    "support_email": app.cfg.support_email,
+                    "developer_email": app.cfg.developer_email,
+                    "telegram_bot_url": app.cfg.telegram_bot_url,
+                    "telegram_channel_url": app.cfg.telegram_channel_url,
+                    "discord_url": app.cfg.discord_url,
+                    "workshop_max_mb": app.cfg.workshop_max_mb,
+                }),
+            );
+        }
+        ("GET", "/catalog") | ("GET", "/catalog.html") => {
+            serve_file(req, &app.cfg.web_dir, "catalog.html", false);
+        }
+        ("GET", "/documents") | ("GET", "/documents.html") => {
+            serve_file(req, &app.cfg.web_dir, "documents.html", false);
+        }
+        ("GET", "/support") | ("GET", "/support.html") => {
+            serve_file(req, &app.cfg.web_dir, "support.html", false);
+        }
+        ("GET", "/workshop") | ("GET", "/workshop.html") => {
+            serve_file(req, &app.cfg.web_dir, "workshop.html", false);
+        }
+        ("GET", "/workshop-admin") | ("GET", "/workshop-admin.html") => {
+            serve_file(req, &app.cfg.web_dir, "workshop-admin.html", false);
+        }
+        ("GET", "/terms") | ("GET", "/terms.html") => {
+            serve_file(req, &app.cfg.web_dir, "terms.html", false);
+        }
+        ("GET", "/license") | ("GET", "/legal/eula") | ("GET", "/eula") => {
+            if app.cfg.web_dir.join("legal/eula-deskpilot.html").is_file() {
+                serve_file(req, &app.cfg.web_dir, "legal/eula-deskpilot.html", false);
+            } else {
+                match std::fs::read_to_string(&app.cfg.eula_file) {
+                    Ok(t) => respond_text(req, 200, "text/plain; charset=utf-8", t),
+                    Err(_) => respond_text(req, 404, "text/plain; charset=utf-8", "EULA не найден".into()),
+                }
+            }
+        }
+        ("GET", "/legal/eula-wallscape") | ("GET", "/legal/eula-wallscape.txt") => {
+            serve_file(req, &app.cfg.web_dir, "legal/eula-wallscape.html", false);
+        }
         ("POST", "/api/orders") => {
             let body = match read_json_body(&mut req) {
                 Ok(v) => v,
@@ -176,13 +274,37 @@ fn handle_request(app: &App, mut req: Request, method: &str, path: &str, query: 
             let product_id = body.get("product_id").and_then(|v| v.as_str()).unwrap_or("").trim().to_lowercase();
             let email = body.get("email").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
             let name = body.get("name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let device_code = body
+                .get("device_code")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
             let Some(product) = app.catalog.find(&product_id) else {
                 return respond_json(req, 404, json!({"error": "Товар не найден"}));
             };
             if !is_valid_email(&email) {
                 return respond_json(req, 400, json!({"error": "Укажите корректный email"}));
             }
-            match crate::payments::create_order_with_payment(app, &product, &email, &name, None) {
+            if product.license_kind == "wallscape"
+                && product.devices <= 1
+                && crate::license::normalize_wallscape_device_code(&device_code).is_none()
+            {
+                return respond_json(
+                    req,
+                    400,
+                    json!({"error": "Укажите корректный код устройства WallScape из «Настройки → Лицензия» (формат XXXX-XXXX-XXXX-XXXX)"}),
+                );
+            }
+            let device_arg = if device_code.is_empty() { None } else { Some(device_code.as_str()) };
+            match crate::payments::create_order_with_payment(
+                app,
+                &product,
+                &email,
+                &name,
+                None,
+                device_arg,
+            ) {
                 Ok((order, payment_url)) => respond_json(
                     req,
                     201,
@@ -282,13 +404,11 @@ fn handle_request(app: &App, mut req: Request, method: &str, path: &str, query: 
                 None => respond_json(req, 404, json!({"error": "Заказ не найден"})),
             }
         }
-        ("GET", "/legal/eula") | ("GET", "/eula") => {
-            match std::fs::read_to_string(&app.cfg.eula_file) {
-                Ok(t) => respond_text(req, 200, "text/plain; charset=utf-8", t),
-                Err(_) => respond_text(req, 404, "text/plain; charset=utf-8", "EULA не найден".into()),
-            }
-        }
         _ => {
+            if path == "/api/workshop" || path.starts_with("/api/workshop/") {
+                handle_workshop(app, req, method, path, query);
+                return;
+            }
             if method == "GET" {
                 if let Some(id) = path.strip_prefix("/api/orders/") {
                     if !id.is_empty() && !id.contains('/') {
@@ -313,6 +433,181 @@ fn handle_request(app: &App, mut req: Request, method: &str, path: &str, query: 
             respond_json(req, 404, json!({"error": "not found"}));
         }
     }
+}
+
+fn handle_workshop(app: &App, mut req: Request, method: &str, path: &str, query: &str) {
+    let path = path.trim_end_matches('/');
+    let err_response = |req: Request, err: (u16, String)| {
+        respond_json(req, err.0, json!({"error": err.1}));
+    };
+
+    if method == "GET" && path == "/api/workshop/items" {
+        let app_filter = query_param(query, "app").unwrap_or_default();
+        let kind = query_param(query, "kind").unwrap_or_default();
+        let q = query_param(query, "q").unwrap_or_default();
+        let sort = query_param(query, "sort").unwrap_or_default();
+        let limit = query_param(query, "limit").and_then(|v| v.parse::<i64>().ok()).unwrap_or(24);
+        let offset = query_param(query, "offset").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+        let client_id = query_param(query, "client_id").unwrap_or_default();
+        return match crate::workshop::list_items(app, &app_filter, &kind, &q, &sort, limit, offset, &client_id) {
+            Ok(v) => respond_json(req, 200, v),
+            Err(e) => err_response(req, e),
+        };
+    }
+
+    if method == "GET" && path == "/api/workshop/admin/items" {
+        if !is_admin(app, &req, query) {
+            return respond_json(req, 401, json!({"error": "unauthorized"}));
+        }
+        let status = query_param(query, "status").unwrap_or_default();
+        return match crate::workshop::admin_list(app, &status) {
+            Ok(v) => respond_json(req, 200, v),
+            Err(e) => err_response(req, e),
+        };
+    }
+
+    if method == "POST" && path == "/api/workshop/publish" {
+        let max_body = (app.cfg.workshop_max_mb as usize)
+            .saturating_mul(1024 * 1024)
+            .saturating_mul(4)
+            / 3
+            + 6 * 1024 * 1024;
+        let body = match read_json_limited(&mut req, max_body) {
+            Ok(v) => v,
+            Err(e) => return err_response(req, e),
+        };
+        return match crate::workshop::publish(app, &body) {
+            Ok(v) => respond_json(req, 201, v),
+            Err(e) => err_response(req, e),
+        };
+    }
+
+    if let Some(rest) = path.strip_prefix("/api/workshop/items/") {
+        let parts: Vec<&str> = rest.split('/').filter(|p| !p.is_empty()).collect();
+        if parts.is_empty() {
+            return respond_json(req, 404, json!({"error": "not found"}));
+        }
+        let id = parts[0];
+        let action = parts.get(1).copied();
+        if parts.len() > 2 {
+            return respond_json(req, 404, json!({"error": "not found"}));
+        }
+        match (method, action) {
+            ("GET", None) => {
+                let client_id = query_param(query, "client_id").unwrap_or_default();
+                return match crate::workshop::get_item(app, id, &client_id) {
+                    Ok(v) => respond_json(req, 200, v),
+                    Err(e) => err_response(req, e),
+                };
+            }
+            ("GET", Some("cover")) => {
+                return match crate::workshop::cover_file(app, id) {
+                    Ok((bytes, mime)) => {
+                        let resp = Response::from_data(bytes)
+                            .with_status_code(200)
+                            .with_header(hdr("Content-Type", mime))
+                            .with_header(hdr("Cache-Control", "public, max-age=300"))
+                            .with_header(hdr("X-Content-Type-Options", "nosniff"));
+                        let _ = req.respond(resp);
+                    }
+                    Err(e) => err_response(req, e),
+                };
+            }
+            ("GET", Some("download")) => {
+                return match crate::workshop::download_package(app, id) {
+                    Ok((bytes, name)) => {
+                        let mut resp = Response::from_data(bytes)
+                            .with_status_code(200)
+                            .with_header(hdr("Content-Type", "application/octet-stream"))
+                            .with_header(hdr("Content-Disposition", &format!("attachment; filename=\"{}\"", ascii_filename(&name))))
+                            .with_header(hdr("Cache-Control", "no-store"))
+                            .with_header(hdr("X-Content-Type-Options", "nosniff"));
+                        let _ = &mut resp;
+                        let _ = req.respond(resp);
+                    }
+                    Err(e) => err_response(req, e),
+                };
+            }
+            ("POST", Some("like")) => {
+                let body = match read_json_limited(&mut req, 8192) {
+                    Ok(v) => v,
+                    Err(e) => return err_response(req, e),
+                };
+                let client_id = body.get("client_id").and_then(|v| v.as_str()).unwrap_or("");
+                return match crate::workshop::toggle_like(app, id, client_id) {
+                    Ok(v) => respond_json(req, 200, v),
+                    Err(e) => err_response(req, e),
+                };
+            }
+            ("POST", Some("status")) => {
+                let body = match read_json_limited(&mut req, 8192) {
+                    Ok(v) => v,
+                    Err(e) => return err_response(req, e),
+                };
+                let token = body.get("manage_token").and_then(|v| v.as_str()).unwrap_or("");
+                return match crate::workshop::get_status(app, id, token) {
+                    Ok(v) => respond_json(req, 200, v),
+                    Err(e) => err_response(req, e),
+                };
+            }
+            _ => {}
+        }
+    }
+
+    if let Some(rest) = path.strip_prefix("/api/workshop/admin/items/") {
+        let parts: Vec<&str> = rest.split('/').filter(|p| !p.is_empty()).collect();
+        if parts.len() == 2 && method == "GET" && parts[1] == "download" {
+            if !is_admin(app, &req, query) {
+                return respond_json(req, 401, json!({"error": "unauthorized"}));
+            }
+            return match crate::workshop::admin_download_package(app, parts[0]) {
+                Ok((bytes, name)) => {
+                    let resp = Response::from_data(bytes)
+                        .with_status_code(200)
+                        .with_header(hdr("Content-Type", "application/octet-stream"))
+                        .with_header(hdr("Content-Disposition", &format!("attachment; filename=\"{}\"", ascii_filename(&name))))
+                        .with_header(hdr("Cache-Control", "no-store"))
+                        .with_header(hdr("X-Content-Type-Options", "nosniff"));
+                    let _ = req.respond(resp);
+                }
+                Err(e) => err_response(req, e),
+            };
+        }
+        if parts.len() == 2 && method == "POST" {
+            if !is_admin(app, &req, query) {
+                return respond_json(req, 401, json!({"error": "unauthorized"}));
+            }
+            let id = parts[0];
+            let action = parts[1];
+            let reason = if action == "reject" {
+                let body = match read_body_limited(&mut req, 8192) {
+                    Ok(b) => b,
+                    Err(e) => return err_response(req, e),
+                };
+                if body.is_empty() {
+                    String::new()
+                } else {
+                    match serde_json::from_slice::<Value>(&body) {
+                        Ok(v) => v.get("reason").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                        Err(e) => return err_response(req, (400, format!("Некорректный JSON: {e}"))),
+                    }
+                }
+            } else {
+                String::new()
+            };
+            let decision = match action {
+                "approve" => "approve",
+                "reject" => "reject",
+                _ => return respond_json(req, 404, json!({"error": "not found"})),
+            };
+            return match crate::workshop::admin_moderate(app, id, decision, &reason) {
+                Ok(v) => respond_json(req, 200, v),
+                Err(e) => err_response(req, e),
+            };
+        }
+    }
+
+    respond_json(req, 404, json!({"error": "not found"}));
 }
 
 pub fn serve(app: Arc<App>, server: Server) {

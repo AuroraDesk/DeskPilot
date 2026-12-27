@@ -1,7 +1,7 @@
 /// Глобальные хоткеи через tauri-plugin-global-shortcut: каждое действие настраивается отдельно.
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 use crate::core::config::AppSettings;
@@ -132,6 +132,9 @@ fn action_label(id: &str) -> &'static str {
         "minipanel" => "Мини-панель",
         "topmost" => "Закрепить окно поверх",
         "screenshot" => "Скриншот + OCR",
+        "macro_record" => "Макрос: запись",
+        "macro_play" => "Макрос: воспроизвести",
+        "macro_stop" => "Макрос: стоп",
         "win_v" => "Win+V",
         _ => "Другое действие",
     }
@@ -216,6 +219,9 @@ pub fn apply_all<R: Runtime>(app: &AppHandle<R>, settings: &AppSettings) -> Vec<
         ("minipanel", settings.hotkey_minipanel.as_str(), true),
         ("topmost", settings.hotkey_topmost.as_str(), true),
         ("screenshot", settings.hotkey_screenshot.as_str(), true),
+        ("macro_record", settings.hotkey_macro_record.as_str(), true),
+        ("macro_play", settings.hotkey_macro_play.as_str(), true),
+        ("macro_stop", settings.hotkey_macro_stop.as_str(), true),
         ("win_v", settings.hotkey_win_v.as_str(), settings.win_v_clipboard),
     ];
 
@@ -291,8 +297,24 @@ pub fn apply_all<R: Runtime>(app: &AppHandle<R>, settings: &AppSettings) -> Vec<
             "screenshot" => register_action(app, "screenshot", gesture, *enabled, |app| {
                 let _ = crate::shell::commands::run(app, "screenshot");
             }),
+            "macro_record" => register_action(app, "macro_record", gesture, *enabled, |app| {
+                crate::shell::macros::hotkey_toggle_record(app);
+            }),
+            "macro_play" => register_action(app, "macro_play", gesture, *enabled, |app| {
+                crate::shell::macros::hotkey_play_recent(app);
+            }),
+            "macro_stop" => register_action(app, "macro_stop", gesture, *enabled, |app| {
+                crate::shell::macros::hotkey_stop(app);
+            }),
             _ => register_action(app, "win_v", gesture, *enabled, |app| show_palette_clip(app)),
         };
+        out.push(stat);
+    }
+    let state = app.state::<Arc<AppState>>().inner().clone();
+    for (mid, gesture) in crate::shell::macros::macro_hotkeys(&state) {
+        let stat = register_action(app, &format!("macro_exec_{mid}"), &gesture, true, move |app| {
+            crate::shell::macros::play_macro_by_id(app, mid);
+        });
         out.push(stat);
     }
     out

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Модерация мастерской — Aurora Desk</title>
+  <meta name="robots" content="noindex,nofollow" />
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/workshop.css" />
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/"><span class="logo-mark">AD</span><span class="logo-text">Aurora Desk</span></a>
+    <nav class="nav" aria-label="Основная навигация">
+      <a href="/catalog">Каталог</a>
+      <a href="/workshop">Мастерская</a>
+      <a href="/support">Поддержка</a>
+    </nav>
+  </header>
+
+  <main class="workshop-page admin-shell">
+    <div class="admin-head">
+      <div>
+        <div class="breadcrumbs"><a href="/">Главная</a><span>/</span><a href="/workshop">Мастерская</a><span>/</span><span>Модерация</span></div>
+        <div class="eyebrow">Только для администратора</div>
+        <h1 style="font-size:clamp(28px,4vw,42px)">Модерация мастерской</h1>
+        <p class="lead muted">Проверяйте новые работы перед публикацией в каталоге. Пакет можно скачать и проверить локально; обложка и описание видны сразу.</p>
+      </div>
+    </div>
+
+    <form class="admin-auth" id="admin-auth-form">
+      <label class="field">
+        <span>Токен администратора (ADMIN_TOKEN)</span>
+        <input id="admin-token" type="password" autocomplete="off" placeholder="Введите токен" />
+      </label>
+      <button class="btn primary" type="submit">Войти</button>
+      <button class="btn ghost" type="button" id="admin-logout" hidden>Выйти</button>
+    </form>
+    <p class="error" id="admin-error" hidden></p>
+
+    <div id="admin-panel" hidden>
+      <div class="admin-tabs" id="admin-tabs">
+        <button class="ws-tab active" type="button" data-status="pending">На модерации</button>
+        <button class="ws-tab" type="button" data-status="approved">Опубликованные</button>
+        <button class="ws-tab" type="button" data-status="rejected">Отклонённые</button>
+        <button class="ws-tab" type="button" data-status="all">Все</button>
+      </div>
+      <div class="admin-list" id="admin-list"></div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-main">
+      <div>© 2026 Aurora Desk. Служебная страница.</div>
+      <div class="footer-links">
+        <a href="/workshop">Мастерская</a>
+        <a href="/support">Поддержка</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/workshop-admin.js"></script>
+</body>
+</html>

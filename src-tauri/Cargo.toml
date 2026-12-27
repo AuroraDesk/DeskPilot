@@ -26,7 +26,7 @@ path = "src/bin/license-tool.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri = { version = "2", features = ["tray-icon", "image-png", "protocol-asset"] }
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-opener = "2"
@@ -34,6 +34,7 @@ tauri-plugin-notification = "2"
 raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["bmp", "png"] }
 base64 = "0.22"
 argon2 = "0.5"
 aes-gcm = "0.10"
@@ -54,6 +55,9 @@ windows = { version = "0.62", features = [
   "Win32_Security",
   "Win32_Storage_FileSystem",
   "Win32_System_IO",
+  "Win32_System_Threading",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
   "Win32_System_LibraryLoader",
   "Win32_System_DataExchange",
   "Win32_System_Memory",
@@ -63,6 +67,7 @@ windows = { version = "0.62", features = [
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
   "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_HiDpi",
   "Win32_System_TaskScheduler",
   "Win32_UI_Shell",
   "Win32_UI_Shell_Common",

@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <h1 class="sr-only">DeskPilot — локальный помощник рабочего стола</h1>
   <div class="app-shell" id="app-shell">
     <!-- Собственная шапка окна (окно без стандартной рамки) -->
     <header class="titlebar" id="titlebar">
@@ -47,6 +48,15 @@
         </button>
         <button class="nav-item" data-tab="clipboard">
           <span class="nav-ico">📋</span><span>Буфер</span>
+        </button>
+        <button class="nav-item" data-tab="macros">
+          <span class="nav-ico">⏺</span><span>Макросы</span>
+        </button>
+        <button class="nav-item" data-tab="workshop">
+          <span class="nav-ico">🛍</span><span>Мастерская</span>
+        </button>
+                <button class="nav-item" data-tab="cursors">
+          <span class="nav-ico">➤</span><span>Курсоры</span>
         </button>
         <button class="nav-item" data-tab="safe" id="nav-safe">
           <span class="nav-ico">🔐</span><span>Сейф</span>
@@ -108,6 +118,7 @@
         <div class="card">
           <div class="card-head"><h2>Буфер обмена</h2>
             <span class="row">
+              <button class="btn" id="clip-dedup" title="Удалить повторяющиеся записи, оставив одну">Удалить копии</button>
               <button class="btn btn-danger" id="clip-clear">Очистить (кроме закреплённых)</button>
             </span>
           </div>
@@ -116,6 +127,18 @@
             <button class="btn btn-primary" id="clip-add-snippet">Добавить сниппет</button>
           </div>
           <p class="caption">История копирования хранится локально. Ctrl+Shift+V — быстрый вызов в палитре: Enter — скопировать, Alt+Enter — вставить в активное окно.</p>
+          <div class="row">
+            <span class="color-name">Старые скриншоты</span>
+            <select id="clip-old-age" class="text-input" title="Насколько давние скриншоты удалить">
+              <option value="1">старше 1 дня</option>
+              <option value="7">старше 7 дней</option>
+              <option value="30" selected>старше 30 дней</option>
+              <option value="90">старше 90 дней</option>
+              <option value="0">все скриншоты</option>
+            </select>
+            <button class="btn btn-danger" id="clip-clean-images">Очистить</button>
+          </div>
+          <p class="caption" id="clip-cleanup-msg"></p>
           <ul id="clip-list" class="plain-list small"></ul>
         </div>
       </section>
@@ -156,6 +179,34 @@
             <button class="btn btn-primary" id="save-backup">Сохранить</button>
           </div>
           <p class="caption" id="schedule-status"></p>
+        </div>
+
+        <div class="card" style="margin-top:14px">
+          <div class="card-head"><h2>Автоматическое управление питанием</h2></div>
+          <p class="caption">Режим сна, блокировка экрана или выключение компьютера по таймеру. Действие выполняется автоматически, пока DeskPilot запущен (в том числе в трее). Для выключения даётся 15 секунд на отмену.</p>
+          <div class="row">
+            <span class="color-name" style="width:auto">Действие</span>
+            <select id="power-action" class="text-input small-input">
+              <option value="sleep">Режим сна</option>
+              <option value="lock">Экран блокировки</option>
+              <option value="shutdown">Выключение компьютера</option>
+            </select>
+            <span class="color-name" style="width:auto">Когда</span>
+            <select id="power-mode" class="text-input small-input">
+              <option value="after">Через время</option>
+              <option value="at">В заданное время</option>
+            </select>
+            <span id="power-after-wrap">через <input id="power-minutes" class="text-input small-input" type="number" min="1" max="10080" value="30" /> мин.</span>
+            <span id="power-at-wrap" hidden><input id="power-time" class="text-input small-input" type="time" value="23:00" /> <label class="opt-check"><input type="checkbox" id="power-daily" /> ежедневно</label></span>
+            <button class="btn btn-primary btn-mini" id="power-add">Запланировать</button>
+            <button class="btn btn-mini" id="power-now">Выполнить сейчас</button>
+          </div>
+          <div class="row">
+            <button class="btn btn-mini" id="power-cancel-all">Отменить все таймеры</button>
+            <button class="btn btn-mini" id="power-cancel-system">Отменить выключение Windows</button>
+            <span class="caption" id="power-status"></span>
+          </div>
+          <ul id="power-list" class="plain-list small"></ul>
         </div>
       </section>
 
@@ -227,7 +278,15 @@
         <div class="opt-grid">
           <div class="card opt-card">
             <div class="card-head"><h3>Автозагрузка</h3><button class="btn btn-mini" id="opt-startup-refresh">Обновить</button></div>
-            <p class="caption">Отключайте лишние программы при старте Windows. Для HKCU и папки пользователя доступно включение обратно.</p>
+            <p class="caption">Отключайте лишние программы при старте Windows и добавляйте свои приложения. Для HKCU и папки пользователя доступно включение обратно.</p>
+            <div class="row">
+              <input id="opt-startup-path" class="text-input" placeholder="Путь к приложению (.exe или .lnk)" autocomplete="off" />
+              <button class="btn btn-mini" id="opt-startup-pick">Обзор…</button>
+            </div>
+            <div class="row">
+              <button class="btn btn-primary" id="opt-startup-add">Добавить в автозагрузку</button>
+            </div>
+            <p class="caption" id="opt-startup-msg"></p>
             <ul id="opt-startup-list" class="plain-list small opt-result"></ul>
           </div>
 
@@ -299,7 +358,263 @@
         </div>
       </section>
 
-      <!-- ===== НАСТРОЙКИ ===== -->
+      <!-- ===== МАКРОСЫ ===== -->
+      <section id="view-macros" class="view">
+        <div class="card">
+          <div class="card-head"><h2>Макросы</h2><span class="chip" id="macro-status-chip">Готово</span></div>
+          <p class="caption">Запись мыши, клавиатуры и окна; шаги автоматизации: ввод текста, сайты, программы, переменные, циклы и условия. После запуска записи идёт обратный отсчёт 3 секунды.</p>
+          <div class="row">
+            <button class="btn btn-primary" id="macro-record-start">● Начать запись</button>
+            <button class="btn btn-danger" id="macro-record-stop" hidden>■ Остановить и сохранить</button>
+            <button class="btn" id="macro-record-cancel" hidden>Отменить запись</button>
+            <span class="caption" id="macro-record-info"></span>
+          </div>
+          <p class="caption" id="macro-hotkeys-hint">Горячие клавиши: Ctrl+Alt+R — запись/остановить, Ctrl+Alt+P — воспроизвести последний, Ctrl+Alt+S — остановить. Их можно изменить в «Настройки → Клавиши».</p>
+          <div class="row">
+            <span class="color-name">Повторы</span>
+            <input id="macro-repeat" class="text-input small-input" type="number" min="0" max="9999" value="1" title="0 — бесконечно" />
+            <span class="color-name" style="width:auto">Скорость</span>
+            <select id="macro-speed" class="text-input small-input" title="Скорость воспроизведения">
+              <option value="0.25">0.25×</option>
+              <option value="0.5">0.5×</option>
+              <option value="1" selected>1×</option>
+              <option value="1.5">1.5×</option>
+              <option value="2">2×</option>
+              <option value="4">4×</option>
+            </select>
+            <span class="color-name" style="width:auto">Лимит, с</span>
+            <input id="macro-max-secs" class="text-input small-input" type="number" min="0" max="86400" value="300" title="0 — без ограничения" />
+            <button class="btn" id="macro-pause" hidden>⏸ Пауза</button>
+            <button class="btn btn-danger" id="macro-play-stop" hidden>■ Стоп</button>
+            <label class="opt-check"><input type="checkbox" id="macro-safe-mode" checked /> подтверждать запуск</label>
+          </div>
+          <p class="caption" id="macro-msg"></p>
+          <div class="row">
+            <span class="color-name" style="width:auto" title="X и Y — абсолютные координаты виртуального рабочего стола (все мониторы)">Скриншот участка</span>
+            X <input id="macro-shot-x" class="text-input small-input" type="number" value="0" />
+            Y <input id="macro-shot-y" class="text-input small-input" type="number" value="0" />
+            Ш <input id="macro-shot-w" class="text-input small-input" type="number" min="1" value="800" />
+            В <input id="macro-shot-h" class="text-input small-input" type="number" min="1" value="600" />
+            <button class="btn btn-mini" id="macro-shot-region">📷 Сделать снимок</button>
+            <button class="btn btn-mini" id="macro-shot-open">Открыть папку скриншотов</button>
+            <span class="caption" id="macro-shot-msg"></span>
+          </div>
+          <div class="row">
+            <span class="color-name" style="width:auto">Очистка старше</span>
+            <input id="macro-cleanup-days" class="text-input small-input" type="number" min="0" value="30" /> дн.
+            <button class="btn btn-mini" id="macro-cleanup-run">Очистить буфер и скриншоты</button>
+            <label class="opt-check"><input type="checkbox" id="macro-cleanup-auto" /> автоочистка при запуске и раз в сутки</label>
+            <span class="caption" id="macro-cleanup-msg"></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Сохранённые макросы</h2><button class="btn btn-mini" id="macro-open-folder">Открыть папку бэкапов</button></div>
+          <div class="row">
+            <input id="macro-search" class="text-input" placeholder="Поиск: имя, папка, тег" />
+            <label class="opt-check"><input type="checkbox" id="macro-fav-filter" /> Только избранные</label>
+            <button class="btn btn-mini" id="macro-refresh">Обновить</button>
+          </div>
+          <div class="row">
+            <span class="color-name" style="width:auto">Шаблоны:</span>
+            <button class="btn btn-mini" id="macro-tpl-site">Открыть сайт</button>
+            <button class="btn btn-mini" id="macro-tpl-login">Вход на сайт</button>
+            <button class="btn btn-mini" id="macro-tpl-report">Скачать отчёт</button>
+            <button class="btn btn-mini" id="macro-tpl-work">Рабочий режим</button>
+          </div>
+          <ul id="macro-list" class="plain-list small"></ul>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2 id="macro-editor-title">Редактор шагов</h2><span class="caption" id="macro-editor-meta"></span></div>
+          <p class="caption" id="macro-editor-empty">Выберите макрос → «Шаги», чтобы открыть список шагов, менять задержки, переставлять и добавлять новые шаги.</p>
+          <div id="macro-editor" hidden>
+            <div class="row">
+              <input id="macro-edit-name" class="text-input" placeholder="Название" />
+              <input id="macro-edit-hotkey" class="text-input" placeholder="Хоткей, напр. Ctrl+Alt+1" />
+              <input id="macro-edit-folder" class="text-input" placeholder="Папка" />
+              <input id="macro-edit-tags" class="text-input" placeholder="Теги через запятую" />
+              <label class="opt-check"><input type="checkbox" id="macro-edit-fav" /> Избранное</label>
+            </div>
+            <p class="caption" id="macro-edit-window"></p>
+            <div class="row">
+              <select id="macro-add-type" class="text-input small-input">
+                <option value="wait">Пауза (мс)</option>
+                <option value="text">Ввести текст</option>
+                <option value="type_secret">Ввести пароль из сейфа (ID)</option>
+                <option value="open_url">Открыть сайт</option>
+                <option value="launch">Запустить программу/файл</option>
+                <option value="focus_window">Активировать окно</option>
+                <option value="set_var">Переменная</option>
+                <option value="calc_var">Вычисление</option>
+                <option value="repeat">Повтор блока</option>
+                <option value="repeat_end">Конец повтора</option>
+                <option value="foreach">Цикл по файлам</option>
+                <option value="foreach_end">Конец цикла</option>
+                <option value="if_window">Если окно активно</option>
+                <option value="if_pixel">Если пиксель цвета</option>
+                <option value="if_image">Если найдено изображение</option>
+                <option value="endif">Конец условия</option>
+                <option value="hotkey">Нажать сочетание клавиш</option>
+                <option value="window_layout">Переместить/изменить окно</option>
+              </select>
+              <button class="btn btn-mini" id="macro-add-step">Добавить шаг</button>
+              <button class="btn btn-mini" id="macro-add-pause">Вставить паузу 500 мс</button>
+              <button class="btn btn-mini" id="macro-preview">Предпросмотр</button>
+              <button class="btn btn-mini" id="macro-preview-play">▶ Запустить макрос</button>
+              <button class="btn btn-primary btn-mini" id="macro-edit-save">Сохранить макрос</button>
+              <button class="btn btn-mini" id="macro-edit-close">Закрыть</button>
+            </div>
+            <p class="caption">Шаги можно перетаскивать за Markdown-ссылку или стрелками ↑/↓, менять задержку и параметры, дублировать и удалять. В тексте доступны переменные вида <code>{имя}</code>.</p>
+            <ul id="macro-steps" class="plain-list small"></ul>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Импорт, экспорт, объединение</h2></div>
+          <textarea id="macro-json" class="text-input" rows="3" placeholder="Сюда появится JSON выбранного макроса для экспорта; сюда же можно вставить JSON для импорта"></textarea>
+          <div class="row">
+            <button class="btn btn-mini" id="macro-export-selected">Экспорт выбранного в JSON</button>
+            <button class="btn btn-mini" id="macro-import-json">Импорт JSON</button>
+            <button class="btn btn-mini" id="macro-merge-selected">Объединить отмеченные</button>
+          </div>
+          <p class="caption">Отмечайте макросы флажками в списке, чтобы объединить их шаги в один макрос.</p>
+          <h3>Журнал запусков</h3>
+          <ul id="macro-runs" class="plain-list small"></ul>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>Готовые макросы</h2></div>
+          <p class="caption">Импортируйте готовый макрос из встроенной библиотеки или загрузите JSON-файл с макросами (один макрос или массив).</p>
+          <div class="row">
+            <button class="btn btn-mini btn-primary" id="macro-open-library">Библиотека готовых макросов</button>
+            <input type="file" id="macro-import-file" accept=".json,application/json" hidden />
+            <button class="btn btn-mini" id="macro-import-file-btn">Импорт из файла JSON</button>
+            <span class="caption" id="macro-import-msg"></span>
+          </div>
+          <div id="macro-library" hidden>
+            <ul id="macro-library-list" class="plain-list small"></ul>
+          </div>
+        </div>
+      </section>
+
+            <!-- ===== КУРСОРЫ ===== -->
+      <section id="view-cursors" class="view">
+        <div class="card">
+          <div class="card-head"><h2>Наборы курсоров</h2><span class="caption">Кастомные курсоры DeskPilot</span></div>
+          <p class="caption">Выберите понравившийся набор и укажите, где его применять. Галочка «Только в приложении» меняет курсор внутри окон DeskPilot, без галочки — для всего компьютера (Windows).</p>
+          <label class="switch-row">
+            <span>Только в приложении (не менять курсоры Windows)</span>
+            <input type="checkbox" id="cursor-app-only" class="switch" />
+          </label>
+          <p class="caption" id="cursor-scope-hint">Сейчас выбран режим «Для всего ПК»: курсор будет изменён во всех программах Windows.</p>
+          <h3>Размер курсоров</h3>
+          <div class="row cursor-size-row">
+            <input type="range" id="cursor-size" class="range" min="16" max="96" step="4" value="32" />
+            <span class="opt-label" id="cursor-size-val">32 px</span>
+            <span class="cursor-size-presets">
+              <button class="btn btn-mini cursor-size-preset" data-size="24">24</button>
+              <button class="btn btn-mini cursor-size-preset" data-size="32">32</button>
+              <button class="btn btn-mini cursor-size-preset" data-size="48">48</button>
+              <button class="btn btn-mini cursor-size-preset" data-size="64">64</button>
+            </span>
+          </div>
+          <p class="caption" id="cursor-size-hint">Размер применяется к предпросмотру и выбранному набору. В режиме «Для всего ПК» доступны стандартные размеры Windows: 32, 48, 64, 80 и 96 px (шаг 16 px). Предпросмотр всегда синхронизируется с фактическим размером системного курсора.</p>
+          <div class="cursor-layout">
+            <div class="cursor-packs-col">
+              <h3>Выберите набор</h3>
+              <div id="cursor-packs" class="cursor-packs cursor-packs-compact"></div>
+            </div>
+            <div class="cursor-preview-col">
+              <h3>Предпросмотр</h3>
+              <div id="cursor-preview" class="cursor-preview-panel">
+                <div id="cursor-preview-empty" class="cursor-preview-empty">Наведите курсор на набор — здесь появится его предпросмотр в размере системного курсора.</div>
+                <div id="cursor-preview-content" hidden>
+                  <div class="cursor-preview-head"><b id="cursor-preview-title"></b><span class="caption" id="cursor-preview-size"></span></div>
+                  <div id="cursor-preview-items" class="cursor-preview-items"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="cursor-tools-grid">
+            <div class="cursor-tool-card">
+              <h3>Импортировать свой набор</h3>
+              <p class="caption">Выберите файлы .cur или .ani. Роли распознаются по имени: arrow.cur (или normal.cur), help.cur, working.cur, busy.cur, cross.cur, text.cur, pen.cur, unavail.cur, sizens.cur, sizewe.cur, sizenwse.cur, sizenesw.cur, sizeall.cur, uparrow.cur, hand.cur, pin.cur. Обязательна стрелка.</p>
+              <div class="row cursor-tool-row">
+                <input type="text" id="cursor-import-name" class="input" placeholder="Название набора" maxlength="48" />
+                <label class="btn btn-mini cursor-file-btn">Выбрать файлы<input type="file" id="cursor-import-files" accept=".cur,.ani" multiple hidden /></label>
+                <button class="btn btn-mini" id="cursor-import-btn">Импортировать</button>
+              </div>
+              <p class="caption" id="cursor-import-info"></p>
+            </div>
+            <div class="cursor-tool-card">
+              <h3>Создать свой набор</h3>
+              <p class="caption">Задайте название, цвет контура и заливки — DeskPilot нарисует все 16 системных курсоров в едином стиле.</p>
+              <div class="row cursor-tool-row">
+                <input type="text" id="cursor-custom-name" class="input" placeholder="Название набора" maxlength="48" />
+                <label class="caption cursor-color-label">Контур <input type="color" id="cursor-custom-accent" value="#22d3ee" /></label>
+                <label class="caption cursor-color-label">Заливка <input type="color" id="cursor-custom-fill" value="#0c1224" /></label>
+                <button class="btn btn-mini" id="cursor-custom-create">Создать набор</button>
+              </div>
+              <p class="caption" id="cursor-custom-info"></p>
+            </div>
+          </div>
+          <div class="row" style="margin-top:12px">
+            <button class="btn btn-mini" id="cursor-restore-system">Вернуть системные курсоры Windows</button>
+            <button class="btn btn-mini" id="cursor-reset-app">Сбросить курсор приложения</button>
+            <span class="caption" id="cursor-pack-msg"></span>
+          </div>
+          <p class="caption">В системном режиме исходные курсоры Windows резервируются перед изменением и могут быть возвращены кнопкой выше. Импортированные и созданные наборы сохраняются в профиле пользователя.</p>
+        </div>
+      </section>
+
+<!-- ===== НАСТРОЙКИ ===== -->
+      <!-- ===== МАСТЕРСКАЯ ===== -->
+      <section id="view-workshop" class="view">
+        <div class="card">
+          <div class="card-head"><h2>Мастерская</h2><span class="chip" id="ws-status">Загрузка…</span></div>
+          <p class="caption">Темы оформления и наборы макросов сообщества для DeskPilot. Установка применяет тему или добавляет макросы в вашу библиотеку. Публикация проходит модерацию на сайте.</p>
+          <div class="row ws-toolbar">
+            <input id="ws-search" class="text-input" type="search" autocomplete="off" placeholder="Поиск по названию, автору или тегу" style="flex:1;min-width:180px" />
+            <select id="ws-sort" class="text-input" style="width:auto">
+              <option value="new">Сначала новые</option>
+              <option value="popular">Популярные</option>
+              <option value="downloads">Больше скачиваний</option>
+              <option value="likes">Больше лайков</option>
+            </select>
+            <button class="btn" id="ws-refresh" type="button">Обновить</button>
+            <button class="btn" id="ws-open-site" type="button">Открыть сайт</button>
+          </div>
+          <div class="ws-url-row">
+            <label for="ws-url" class="caption">Адрес мастерской (сайт Aurora Desk)</label>
+            <div class="row" style="margin-top:6px">
+              <input id="ws-url" class="text-input" type="url" spellcheck="false" autocomplete="off" style="flex:1;min-width:220px" />
+              <button class="btn" id="ws-url-save" type="button">Сохранить адрес</button>
+            </div>
+            <p class="caption">Должен начинаться с https://; для локального теста подойдёт http://localhost:8080.</p>
+          </div>
+          <div id="ws-list" class="ws-grid"></div>
+          <div id="ws-empty" class="caption" hidden>Работ пока нет или ничего не найдено.</div>
+        </div>
+        <div class="card" style="margin-top:14px">
+          <div class="card-head"><h2>Поделиться своей темой</h2><span class="chip" id="ws-pub-chip">Оформление</span></div>
+          <p class="caption">Текущая тема оформления DeskPilot (тёмная/светлая, акценты, цвета фона, свечение, плотность) будет упакована в JSON-пакет <code>deskpilot.package/1</code> и отправлена на модерацию в Мастерскую.</p>
+          <div class="row" style="margin-top:10px">
+            <input id="ws-pub-title" class="text-input" maxlength="80" placeholder="Название темы" style="flex:1;min-width:180px" />
+            <input id="ws-pub-author" class="text-input" maxlength="60" placeholder="Автор" style="width:180px" />
+          </div>
+          <div class="row" style="margin-top:10px">
+            <input id="ws-pub-tags" class="text-input" maxlength="160" placeholder="Теги через запятую: тёмная, неон" style="flex:1" />
+          </div>
+          <textarea id="ws-pub-desc" class="text-input" rows="3" maxlength="4000" placeholder="Описание темы" style="width:100%;margin-top:10px;resize:vertical"></textarea>
+          <label class="caption ws-check"><input id="ws-pub-license" type="checkbox" /> Подтверждаю, что это моя тема (или у меня есть право её публиковать), и согласен с правилами мастерской.</label>
+          <div class="row" style="margin-top:10px;align-items:center">
+            <button class="btn btn-primary" id="ws-pub-submit" type="button">Опубликовать тему</button>
+            <span class="caption" id="ws-pub-status"></span>
+          </div>
+        </div>
+      </section>
+
       <section id="view-settings" class="view">
         <div class="card">
           <div class="card-head"><h2>Настройки</h2><span class="chip chip-teal" id="settings-status"></span></div>
@@ -416,25 +731,6 @@
             <span class="opt-label" id="glow-strength-val">45%</span>
           </div>
 
-          <h3>Курсор</h3>
-          <div class="segmented" id="cursor-seg">
-            <button class="seg2 active" data-cursor="system">Системный</button>
-            <button class="seg2" data-cursor="dot">Точка</button>
-            <button class="seg2" data-cursor="ring">Кольцо</button>
-            <button class="seg2" data-cursor="arrow">Стрелка</button>
-          </div>
-          <div class="color-row" style="margin-top:10px">
-            <span class="color-name">Цвет курсора</span>
-            <input type="color" class="color-pick" id="pick-cursor" value="#2dd4bf" />
-            <input type="text" class="text-input hex-input" id="hex-cursor" placeholder="авто" maxlength="7" spellcheck="false" />
-            <button class="btn btn-mini" id="reset-cursor">Сброс</button>
-          </div>
-          <div class="row">
-            <span class="color-name">Размер</span>
-            <input type="range" id="cursor-size" class="range" min="8" max="40" step="2" value="18" />
-            <span class="opt-label" id="cursor-size-val">18px</span>
-          </div>
-
           <h3>Фон окна (Mica / Acrylic)</h3>
           <div class="segmented" id="backdrop-seg">
             <button class="seg2 active" data-backdrop="off">Обычный</button>
@@ -549,6 +845,9 @@
           <div class="hk-row"><span>Закрепить окно поверх</span><span class="hk-field"><input id="hk-topmost" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="topmost" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
           <div class="hk-row"><span>Скриншот + OCR</span><span class="hk-field"><input id="hk-screenshot" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="screenshot" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
           <div class="hk-row"><span>История буфера по Win+V <small class="caption">(при включённой галочке в «Буфер»)</small></span><span class="hk-field"><input id="hk-win_v" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="win_v" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
+          <div class="hk-row"><span>Макрос: запись / остановить</span><span class="hk-field"><input id="hk-macro_record" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="macro_record" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
+          <div class="hk-row"><span>Макрос: воспроизвести последний</span><span class="hk-field"><input id="hk-macro_play" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="macro_play" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
+          <div class="hk-row"><span>Макрос: остановить</span><span class="hk-field"><input id="hk-macro_stop" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="macro_stop" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
           <div class="hk-status-list" id="hk-status-list"></div>
           <div class="row">
             <button class="btn btn-primary" id="hk-save">Сохранить клавиши</button>
@@ -606,6 +905,8 @@
           <div class="license-card">
             <div class="license-line"><span>Продукт:</span><b>DeskPilot <span id="about-version">2.0.0</span></b></div>
             <div class="license-line"><span>Команда:</span><b>Aurora Desk</b></div>
+            <div class="license-line"><span>Поддержка:</span><b><a href="mailto:support@auroradesk.test" id="about-support-email" style="color:var(--accent-2);text-decoration:none">support@auroradesk.test</a></b></div>
+            <div class="license-line"><span>Разработчик:</span><b><a href="mailto:developer@auroradesk.test" id="about-developer-email" style="color:var(--accent-2);text-decoration:none">developer@auroradesk.test</a></b></div>
             <p class="caption">© 2026 Aurora Desk. Все права защищены.</p>
           </div>
           <h3>Лицензия DeskPilot</h3>
@@ -846,5 +1147,6 @@
   <script src="main.js"></script>
   <script src="safe.js"></script>
   <script src="optimizer.js"></script>
+  <script src="workshop.js"></script>
 </body>
 </html>

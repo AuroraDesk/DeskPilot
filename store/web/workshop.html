@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Мастерская — Aurora Desk</title>
+  <meta name="description" content="Мастерская Aurora Desk: пользовательские обои WallScape, темы и наборы макросов DeskPilot. Скачивайте работы сообщества и публикуйте свои." />
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/workshop.css" />
+</head>
+<body>
+  <header class="site-header">
+    <a class="logo" href="/"><span class="logo-mark">AD</span><span class="logo-text">Aurora Desk</span></a>
+    <nav class="nav" aria-label="Основная навигация">
+      <a href="/catalog">Каталог</a>
+      <a href="/workshop">Мастерская</a>
+      <a href="/documents">Документы</a>
+      <a href="/terms">Соглашение</a>
+      <a href="/support">Поддержка</a>
+      <a class="tg-link" href="https://t.me/Aur0ra_Desk_BOT" target="_blank" rel="noopener" data-site-link="telegram_bot">Telegram-бот</a>
+    </nav>
+  </header>
+
+  <main class="workshop-page">
+    <section class="page-hero">
+      <div class="breadcrumbs"><a href="/">Главная</a><span>/</span><span>Мастерская</span></div>
+      <div class="eyebrow">Aurora Workshop</div>
+      <h1>Мастерская работ для WallScape и DeskPilot</h1>
+      <p class="lead">Создавайте живые обои в студии WallScape, собирайте темы и наборы макросов в DeskPilot — и делитесь ими с сообществом. Всё в одном каталоге: выбирайте приложение, скачивайте одним кликом и публикуйте собственные работы.</p>
+      <div class="hero-actions">
+        <button class="btn primary" type="button" id="ws-open-publish">Опубликовать работу</button>
+        <a class="btn ghost" href="#how">Как это работает</a>
+      </div>
+      <div class="ws-stats-bar">
+        <div class="ws-stat"><b id="ws-stat-total">—</b>работ в каталоге</div>
+        <div class="ws-stat"><b>WallScape</b>свои обои из студии</div>
+        <div class="ws-stat"><b>DeskPilot</b>темы и наборы макросов</div>
+        <div class="ws-stat"><b>Проверка</b>новые публикации проходят модерацию</div>
+      </div>
+    </section>
+
+    <section class="section" id="catalog" style="padding-top:10px">
+      <div class="workshop-toolbar">
+        <div class="ws-tabs" id="ws-app-tabs" role="tablist" aria-label="Приложение">
+          <button class="ws-tab active" type="button" data-app="">Все</button>
+          <button class="ws-tab" type="button" data-app="wallscape">WallScape</button>
+          <button class="ws-tab" type="button" data-app="deskpilot">DeskPilot</button>
+        </div>
+        <label class="ws-search">
+          <input id="ws-search" type="search" autocomplete="off" placeholder="Поиск по названию, автору или тегу" aria-label="Поиск по мастерской" />
+        </label>
+        <select class="ws-select" id="ws-sort" aria-label="Сортировка">
+          <option value="new">Сначала новые</option>
+          <option value="popular">Популярные</option>
+          <option value="downloads">Больше скачиваний</option>
+          <option value="likes">Больше лайков</option>
+        </select>
+      </div>
+      <div class="ws-chips" id="ws-kind-chips" aria-label="Тип работы"></div>
+      <div class="ws-count muted" id="ws-count-line"></div>
+      <div class="workshop-grid" id="ws-grid">
+        <div class="ws-loading">Загружаем работы мастерской…</div>
+      </div>
+      <p class="error" id="ws-error" hidden></p>
+      <div class="ws-load-more-wrap"><button class="btn ghost" type="button" id="ws-more" hidden>Показать ещё</button></div>
+    </section>
+
+    <section class="section" id="how">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">Как это работает</div>
+          <h2>Создавайте, публикуйте, устанавливайте</h2>
+        </div>
+      </div>
+      <div class="ws-how-grid">
+        <article class="ws-how-card">
+          <b>01 · WallScape</b>
+          <h3>Свои обои в студии</h3>
+          <p>В WallScape откройте раздел «Студия»: выберите эффект, цвета, скорость и подпись, смотрите живое превью и сохраняйте обои в библиотеку. Готовую работу можно экспортировать в <code>.wsw</code> или сразу опубликовать здесь.</p>
+        </article>
+        <article class="ws-how-card">
+          <b>02 · DeskPilot</b>
+          <h3>Темы и наборы макросов</h3>
+          <p>В DeskPilot настройте оформление и нажмите «Поделиться темой» во вкладке «Мастерская» или соберите набор макросов. Пакет <code>.json</code> устанавливается одной кнопкой из каталога.</p>
+        </article>
+        <article class="ws-how-card">
+          <b>03 · Публикация</b>
+          <h3>Загрузите файл и обложку</h3>
+          <p>Нажмите «Опубликовать работу», заполните описание, приложите пакет и обложку. После проверки модератором работа появится в каталоге и станет доступна в приложениях.</p>
+        </article>
+      </div>
+      <div class="ws-note">
+        <b>Правила простые:</b> публикуйте только свои работы или материалы с разрешения автора; не загружайте чужие платные сборки, вирусы и рекламу. Для обоев WallScape используйте формат <code>.wsw</code> (пресет из студии или веб-обои с манифестом <code>wallscape.web/1</code>), для DeskPilot — JSON-пакет <code>deskpilot.package/1</code>. Размер пакета — до <span id="ws-max-mb">40</span> МБ, обложка — до 2 МБ (PNG, JPEG или WebP).
+      </div>
+    </section>
+
+    <section class="section" id="ws-my" hidden>
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">Ваши загрузки</div>
+          <h2>Мои публикации</h2>
+        </div>
+        <div class="catalog-note">Список хранится только в этом браузере. Токен управления нужен, чтобы проверить статус после модерации.</div>
+      </div>
+      <div class="ws-my-list" id="ws-my-list"></div>
+      <details style="margin-top:16px">
+        <summary class="muted" style="cursor:pointer;font-size:13px">Проверить статус по номеру и токену</summary>
+        <form id="ws-status-form" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:12px">
+          <label class="field" style="margin:0;flex:1;min-width:180px"><span>Номер публикации</span><input id="ws-status-id" type="text" placeholder="wallscape-…" autocomplete="off" /></label>
+          <label class="field" style="margin:0;flex:1;min-width:220px"><span>Токен управления</span><input id="ws-status-token" type="text" placeholder="Токен из ответа при публикации" autocomplete="off" /></label>
+          <button class="btn ghost" type="submit">Проверить</button>
+        </form>
+        <div id="ws-status-result" class="caption"></div>
+      </details>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-main">
+      <div>© 2026 Aurora Desk. Все права защищены.</div>
+      <div class="footer-links">
+        <a href="/catalog">Каталог</a>
+        <a href="/workshop">Мастерская</a>
+        <a href="/documents">Документы</a>
+        <a href="/terms">Пользовательское соглашение</a>
+        <a href="/support">Поддержка</a>
+      </div>
+    </div>
+    <div class="footer-contacts">
+      <span>Поддержка: <a href="mailto:support@auroradesk.test" data-contact="support">support@auroradesk.test</a></span>
+      <span>Разработчик: <a href="mailto:developer@auroradesk.test" data-contact="developer">developer@auroradesk.test</a></span>
+    </div>
+  </footer>
+
+  <!-- Подробности работы -->
+  <div class="modal-backdrop" id="ws-detail-modal" hidden>
+    <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="ws-detail-title">
+      <button class="modal-close" type="button" id="ws-detail-close" aria-label="Закрыть">×</button>
+      <div id="ws-detail-content" class="ws-loading">Загружаем…</div>
+    </div>
+  </div>
+
+  <!-- Публикация -->
+  <div class="modal-backdrop" id="ws-publish-modal" hidden>
+    <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="ws-publish-title">
+      <button class="modal-close" type="button" id="ws-publish-close" aria-label="Закрыть">×</button>
+      <div class="eyebrow">Публикация в мастерской</div>
+      <h2 id="ws-publish-title">Поделиться своей работой</h2>
+      <form id="ws-publish-form" class="ws-form" novalidate>
+        <div class="ws-form-grid">
+          <label class="field"><span>Приложение</span>
+            <select id="ws-pub-app">
+              <option value="wallscape">WallScape — живые обои</option>
+              <option value="deskpilot">DeskPilot — темы и макросы</option>
+            </select>
+          </label>
+          <label class="field"><span>Тип работы</span>
+            <select id="ws-pub-kind"></select>
+          </label>
+        </div>
+        <div class="ws-form-grid">
+          <label class="field"><span>Название</span><input id="ws-pub-title" type="text" maxlength="80" required placeholder="Например, «Ночной океан»" /></label>
+          <label class="field"><span>Автор</span><input id="ws-pub-author" type="text" maxlength="60" required placeholder="Ваше имя или ник" /></label>
+        </div>
+        <div class="ws-form-grid">
+          <label class="field"><span>Версия</span><input id="ws-pub-version" type="text" maxlength="24" value="1.0.0" /></label>
+          <label class="field"><span>Теги через запятую</span><input id="ws-pub-tags" type="text" maxlength="160" placeholder="неон, космос, тёмная" /></label>
+        </div>
+        <label class="field"><span>Описание</span><textarea id="ws-pub-description" maxlength="4000" placeholder="Расскажите, что внутри, как установить и какие настройки рекомендуете"></textarea></label>
+        <div class="ws-form-grid">
+          <label class="field"><span>Файл работы</span>
+            <input id="ws-pub-package" type="file" required accept=".wsw,.json,application/json" />
+            <span class="caption" id="ws-pub-package-hint">Для WallScape подойдёт файл .wsw из студии (обои-пресет или веб-обои).</span>
+          </label>
+          <label class="field"><span>Обложка (необязательно)</span>
+            <input id="ws-pub-cover" type="file" accept="image/png,image/jpeg,image/webp" />
+            <span class="caption">PNG, JPEG или WebP до 2 МБ. Без обложки карточка получит аккуратный градиент.</span>
+          </label>
+        </div>
+        <label class="field ws-check"><input id="ws-pub-license" type="checkbox" required /><span>Подтверждаю, что я автор работы или у меня есть право её публиковать, и согласен с правилами мастерской. Публикация проходит проверку модератором.</span></label>
+        <p class="error" id="ws-pub-error" hidden></p>
+        <div class="ws-form-actions">
+          <button class="btn primary" type="submit" id="ws-pub-submit">Отправить на публикацию</button>
+          <button class="btn ghost" type="button" id="ws-pub-cancel">Отмена</button>
+        </div>
+      </form>
+      <div class="ws-success" id="ws-pub-success" hidden>
+        <h3 id="ws-pub-success-title">Заявка отправлена</h3>
+        <p id="ws-pub-success-text"></p>
+        <p class="caption">Сохраните токен управления — он показывается один раз и нужен для проверки статуса.</p>
+        <code class="ws-token" id="ws-pub-success-token"></code>
+        <div class="ws-form-actions">
+          <button class="btn primary" type="button" id="ws-pub-check">Проверить статус</button>
+          <button class="btn ghost" type="button" id="ws-pub-another">Опубликовать ещё</button>
+          <button class="btn ghost" type="button" id="ws-pub-done">Готово</button>
+        </div>
+        <p class="caption" id="ws-pub-check-result"></p>
+      </div>
+    </div>
+  </div>
+
+  <script src="/workshop.js"></script>
+  <script src="/site.js"></script>
+</body>
+</html>

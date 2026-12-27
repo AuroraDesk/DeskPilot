@@ -40,6 +40,43 @@ fn answer_callback(app: &App, id: &str) {
     let _ = api_call(app, "answerCallbackQuery", Some(&payload));
 }
 
+/// Telegram принимает в inline-кнопках только публичные HTTP(S)-адреса:
+/// localhost/127.0.0.1 и приватные сети дают 400 «Wrong HTTP URL».
+fn is_telegram_button_url(url: &str) -> bool {
+    let u = url.trim();
+    let rest = u
+        .strip_prefix("https://")
+        .or_else(|| u.strip_prefix("http://"));
+    let Some(rest) = rest else { return false };
+    let host_port = rest.split('/').next().unwrap_or("");
+    let host = if host_port.starts_with('[') {
+        host_port
+            .split(']')
+            .next()
+            .unwrap_or("")
+            .trim_start_matches('[')
+            .to_ascii_lowercase()
+    } else {
+        host_port
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    };
+    if host.is_empty() || host == "localhost" || host.ends_with(".localhost") {
+        return false;
+    }
+    if host == "::1" || host == "0.0.0.0" {
+        return false;
+    }
+    if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
+        if ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified() {
+            return false;
+        }
+    }
+    true
+}
+
 fn send_catalog(app: &App, chat_id: i64) {
     let products = app.catalog.active();
     if products.is_empty() {
@@ -55,8 +92,11 @@ fn send_catalog(app: &App, chat_id: i64) {
             }])
         })
         .collect();
-    let text = "Aurora Desk — приложения для продуктивной работы.\n\nВыберите товар, чтобы посмотреть описание и купить:";
-    send_message(app, chat_id, text, Some(json!({ "inline_keyboard": rows })));
+    let text = format!(
+        "Aurora Desk — приложения для продуктивной работы.\n\nВыберите товар, чтобы посмотреть описание и купить:\n\nПоддержка: {}\nРазработчик: {}",
+        app.cfg.support_email, app.cfg.developer_email
+    );
+    send_message(app, chat_id, &text, Some(json!({ "inline_keyboard": rows })));
 }
 
 fn send_product(app: &App, chat_id: i64, product_id: &str) {
@@ -75,13 +115,27 @@ fn send_product(app: &App, chat_id: i64, product_id: &str) {
             text.push_str(&format!("\n• {f}"));
         }
     }
+    if p.license_kind == "wallscape" {
+        if p.devices > 1 {
+            text.push_str(&format!(
+                "\n\nЛицензия действует на {} Mac (по условиям тарифа); ключ не привязан к одному устройству, код устройства при покупке не требуется.",
+                p.devices
+            ));
+        } else {
+            text.push_str("\n\nЛицензия привязана к одному Mac — при покупке понадобится код устройства из «Настройки → Лицензия».");
+        }
+    }
     let eula = abs_url(&app.cfg.public_base_url, &p.eula_url);
-    let keyboard = json!({
-        "inline_keyboard": [[
-            { "text": format!("Купить — {} {}", p.price_rub, p.currency), "callback_data": format!("buy:{}", p.id) },
-            { "text": "EULA", "url": eula }
-        ]]
-    });
+    let mut buy_row = vec![json!({
+        "text": format!("Купить — {} {}", p.price_rub, p.currency),
+        "callback_data": format!("buy:{}", p.id)
+    })];
+    // На локальном PUBLIC_BASE_URL (localhost) Telegram отклоняет всю клавиатуру
+    // из-за невалидного URL, поэтому кнопку EULA добавляем только для публичного адреса.
+    if is_telegram_button_url(&eula) {
+        buy_row.push(json!({ "text": "EULA", "url": eula }));
+    }
+    let keyboard = json!({ "inline_keyboard": [buy_row] });
     send_message(app, chat_id, &text, Some(keyboard));
 }
 
@@ -122,8 +176,9 @@ pub fn paid_text(app: &App, order: &Order) -> String {
     let dl = abs_url(&app.cfg.public_base_url, &order.download_url);
     let eula = abs_url(&app.cfg.public_base_url, &order.eula_url);
     format!(
-        "Оплата получена! Спасибо за покупку.\n\nТовар: {}\nЗаказ: {}\n\nЛицензионный ключ:\n{}\n\nСкачать: {}\nEULA: {}\n\nАктивация:\n{}",
-        order.product_name, order.id, key, dl, eula, order.instructions
+        "Оплата получена! Спасибо за покупку.\n\nТовар: {}\nЗаказ: {}\n\nЛицензионный ключ:\n{}\n\nСкачать: {}\nEULA: {}\n\nАктивация:\n{}\n\nПоддержка: {}\nРазработчик: {}",
+        order.product_name, order.id, key, dl, eula, order.instructions,
+        app.cfg.support_email, app.cfg.developer_email
     )
 }
 
@@ -145,20 +200,27 @@ pub fn handle_update(app: &App, update: &Value) {
         if let Some(pid) = data.strip_prefix("product:") {
             send_product(app, chat_id, pid);
         } else if let Some(pid) = data.strip_prefix("buy:") {
-            if app.catalog.find(pid).is_none() {
+            let Some(product) = app.catalog.find(pid) else {
                 send_message(app, chat_id, "Товар не найден.", None);
                 return;
-            }
+            };
+            let needs_device = product.license_kind == "wallscape" && product.devices <= 1;
             app.tg_pending
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .insert(chat_id, pid.to_string());
-            send_message(
-                app,
-                chat_id,
-                "Отправьте email одним сообщением — на него придёт чек, ссылка на скачивание и лицензионный ключ.\n\nДля отмены: /cancel",
-                None,
-            );
+                .insert(
+                    chat_id,
+                    crate::PendingOrder {
+                        product_id: pid.to_string(),
+                        email: None,
+                    },
+                );
+            let prompt = if needs_device {
+                "Напишите email обычным сообщением прямо в этот чат (например, buyer@example.ru) — прикреплять файл не нужно. После email пришлём запрос кода устройства WallScape («Настройки → Лицензия», формат XXXX-XXXX-XXXX-XXXX). Ключ будет привязан к этому Mac.\n\nДля отмены: /cancel"
+            } else {
+                "Напишите email обычным сообщением прямо в этот чат (например, buyer@example.ru) — прикреплять файл не нужно. На него придёт чек, ссылка на скачивание и лицензионный ключ.\n\nДля отмены: /cancel"
+            };
+            send_message(app, chat_id, prompt, None);
         }
         return;
     }
@@ -183,7 +245,10 @@ pub fn handle_update(app: &App, update: &Value) {
         send_message(
             app,
             chat_id,
-            "Aurora Desk Store\n/start — каталог товаров\n/products — каталог\n/order <номер> — статус заказа и ключ\n/cancel — отменить ввод\n\nОплата и выдача ключа происходят автоматически.",
+            &format!(
+                "Aurora Desk Store\n/start — каталог товаров\n/products — каталог\n/order <номер> — статус заказа и ключ\n/cancel — отменить ввод\n\nОплата и выдача ключа происходят автоматически.\n\nПоддержка: {}\nРазработчик: {}",
+                app.cfg.support_email, app.cfg.developer_email
+            ),
             None,
         );
         return;
@@ -199,36 +264,82 @@ pub fn handle_update(app: &App, update: &Value) {
         .unwrap_or_else(|e| e.into_inner())
         .get(&chat_id)
         .cloned();
-    let Some(product_id) = pending else {
+    let Some(pending) = pending else {
         send_catalog(app, chat_id);
         return;
     };
-    if !is_valid_email(text) {
-        send_message(app, chat_id, "Некорректный email. Пример: buyer@example.ru\nДля отмены: /cancel", None);
-        return;
-    }
-    app.tg_pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&chat_id);
-    let Some(product) = app.catalog.find(&product_id) else {
+    let Some(product) = app.catalog.find(&pending.product_id) else {
+        app.tg_pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&chat_id);
         send_message(app, chat_id, "Товар больше недоступен.", None);
         return;
     };
-    let buyer = buyer_name_from_msg(msg);
-    match crate::payments::create_order_with_payment(app, &product, text, &buyer, Some(chat_id)) {
-        Ok((order, url)) => {
-            let keyboard = json!({
-                "inline_keyboard": [[
-                    { "text": format!("Оплатить {} {}", product.price_rub, product.currency), "url": url }
-                ]]
-            });
+    let (email, device_code) = if pending.email.is_none() {
+        if !is_valid_email(text) {
+            send_message(app, chat_id, "Некорректный email. Пример: buyer@example.ru\nДля отмены: /cancel", None);
+            return;
+        }
+        if product.license_kind == "wallscape" && product.devices <= 1 {
+            app.tg_pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(
+                    chat_id,
+                    crate::PendingOrder {
+                        product_id: pending.product_id.clone(),
+                        email: Some(text.to_string()),
+                    },
+                );
             send_message(
                 app,
                 chat_id,
-                &format!(
-                    "Заказ {} создан.\nТовар: {}\nСумма: {} {}\nEmail: {}\n\nПосле оплаты ключ и ссылка придут сюда автоматически.",
-                    order.id, product.name, product.price_rub, product.currency, order.email
-                ),
-                Some(keyboard),
+                "Email принят. Теперь пришлите код устройства WallScape — он показан в приложении в разделе «Настройки → Лицензия» (формат XXXX-XXXX-XXXX-XXXX, например ABCD-EFGH-JKMN-PQRS).\n\nКлюч будет привязан к этому Mac. Для отмены: /cancel",
+                None,
             );
+            return;
+        }
+        (text.to_string(), None)
+    } else {
+        let email = pending.email.clone().unwrap_or_default();
+        let Some(code) = crate::license::normalize_wallscape_device_code(text) else {
+            send_message(
+                app,
+                chat_id,
+                "Некорректный код устройства. Нужно 16 символов из «Настройки → Лицензия» WallScape, например ABCD-EFGH-JKMN-PQRS.\n\nДля отмены: /cancel",
+                None,
+            );
+            return;
+        };
+        (email, Some(code))
+    };
+    app.tg_pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&chat_id);
+    let buyer = buyer_name_from_msg(msg);
+    match crate::payments::create_order_with_payment(
+        app,
+        &product,
+        &email,
+        &buyer,
+        Some(chat_id),
+        device_code.as_deref(),
+    ) {
+        Ok((order, url)) => {
+            let keyboard = if is_telegram_button_url(&url) {
+                Some(json!({
+                    "inline_keyboard": [[
+                        { "text": format!("Оплатить {} {}", product.price_rub, product.currency), "url": url.clone() }
+                    ]]
+                }))
+            } else {
+                None
+            };
+            let mut text = format!(
+                "Заказ {} создан.\nТовар: {}\nСумма: {} {}\nEmail: {}\n\nПосле оплаты ключ и ссылка придут сюда автоматически.",
+                order.id, product.name, product.price_rub, product.currency, order.email
+            );
+            // Для локального mock-платежа кнопка с localhost была бы отклонена Telegram API.
+            if keyboard.is_none() {
+                text.push_str(&format!("\n\nСсылка на тестовую оплату: {url}"));
+            }
+            send_message(app, chat_id, &text, keyboard);
         }
         Err(e) => {
             eprintln!("[telegram] ошибка создания заказа: {e}");

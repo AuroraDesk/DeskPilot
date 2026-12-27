@@ -67,6 +67,37 @@
     }
   }
   if (q("opt-startup-refresh")) q("opt-startup-refresh").addEventListener("click", loadStartup);
+  if (q("opt-startup-pick")) q("opt-startup-pick").addEventListener("click", async () => {
+    try {
+      const p = await invoke("cmd_opt_startup_pick");
+      if (p && q("opt-startup-path")) q("opt-startup-path").value = p;
+      msg("opt-startup-msg", "");
+    } catch (e) {
+      if (String(e) !== "Выбор отменён") msg("opt-startup-msg", String(e));
+    }
+  });
+  if (q("opt-startup-add")) q("opt-startup-add").addEventListener("click", async () => {
+    const input = q("opt-startup-path");
+    const path = ((input && input.value) || "").trim();
+    if (!path) {
+      msg("opt-startup-msg", "Укажите путь к приложению или выберите файл кнопкой «Обзор…»");
+      return;
+    }
+    const btn = q("opt-startup-add");
+    btn.disabled = true;
+    try {
+      await invokeStrict("cmd_opt_startup_add", { path });
+      msg("opt-startup-msg", "Приложение добавлено в автозагрузку.");
+      if (input) input.value = "";
+      status("Готово");
+      await loadStartup();
+    } catch (e) {
+      msg("opt-startup-msg", "Не удалось добавить: " + String(e));
+      status("Ошибка");
+    } finally {
+      btn.disabled = false;
+    }
+  });
 
   // ---------- Очистка ----------
   let cleanCats = [];

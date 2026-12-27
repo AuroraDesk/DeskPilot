@@ -30,9 +30,11 @@ dist/
 # Магазин: временные данные, outbox, скачанные сборки и кэш сборки
 /store/target/
 /store/data/
+/store/.env
 /store/downloads/*.zip
 /store/downloads/*.exe
 /store/downloads/*.msi
+/store/downloads/*.dmg
 !/store/downloads/.gitkeep
 
 # Секреты продавца: приватный ключ лицензий (никогда не коммитить и не класть в установщик)

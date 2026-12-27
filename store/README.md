@@ -16,7 +16,8 @@
   - `/healthz` — проверка живости.
 - **Лицензии** — сервер подписывает ключи приватным ключом Ed25519 из переменной окружения `LICENSE_PRIVATE_KEY_B64`:
   - товар с `license_kind: "deskpilot"` получает ключ формата `DP1.<payload>.<signature>` — полностью совместимый с DeskPilot (проверка офлайн, как раньше);
-  - товар с `license_kind: "generic"` получает `<KEY_PREFIX>1.<payload>.<signature>` — формат для будущих приложений Aurora Desk.
+  - товар с `license_kind: "generic"` получает `<KEY_PREFIX>1.<payload>.<signature>` — формат для будущих приложений Aurora Desk;
+  - товар с `license_kind: "wallscape"` получает ключ WallScape `WS1-...` (Ed25519), который подписывается ключом из `WALLSCAPE_LICENSE_PRIVATE_KEY` / `WALLSCAPE_LICENSE_PRIVATE_KEY_FILE` (локально `.secrets/wallscape_private.pem`). При `devices <= 1` ключ привязан к коду устройства покупателя, при `devices > 1` выпускается без привязки к одному устройству (`anyDevice = 1`) и код устройства для заказа не требуется.
 - **Письма** — `EMAIL_PROVIDER=resend` (Resend API) или `log` (сохраняет `.eml` в `data/outbox` для локального теста).
 - **Telegram-бот** — long polling или webhook, регистрируется автоматически при старте:
   - `/start` / `/products` — каталог всех товаров;
@@ -28,17 +29,30 @@
 
 ## Локальный запуск
 
-Из корня репозитория (PowerShell):
+Магазин автоматически читает `store/.env` (или `.env` в текущей папке). Уже заданные переменные окружения имеют приоритет над файлом. Для локального запуска достаточно заполнить `store/.env` по образцу `.env.example`:
+
+```dotenv
+PAYMENT_PROVIDER=mock
+EMAIL_PROVIDER=log
+PUBLIC_BASE_URL=http://localhost:8080
+TELEGRAM_BOT_TOKEN=ТОКЕН_ИЗ_BOTFATHER
+TELEGRAM_MODE=polling
+```
+
+Приватный ключ лицензий локально подхватывается из `.secrets\license_key.txt` (он в `.gitignore`); в продакшене задайте `LICENSE_PRIVATE_KEY_B64` в секретах хостинга. Затем из корня репозитория:
 
 ```powershell
-$env:LICENSE_PRIVATE_KEY_B64 = (Get-Content .secrets\license_key.txt -Raw).Trim()
-$env:PAYMENT_PROVIDER = "mock"
-$env:EMAIL_PROVIDER = "log"
-$env:PUBLIC_BASE_URL = "http://localhost:8080"
-$env:ADMIN_TOKEN = "dev-admin-token"
 Copy-Item dist\DeskPilot-2.0.0-windows-x64.zip store\downloads\DeskPilot-2.0.0-windows-x64.zip -Force
+.\store\target\release\aurora-store.exe
+```
+
+Или запуск через Cargo:
+
+```powershell
 cargo run --manifest-path store\Cargo.toml
 ```
+
+Не коммитьте `store/.env` — файл уже добавлен в `.gitignore`.
 
 Откройте `http://localhost:8080`, выберите товар, введите email, нажмите «Купить» → откроется тестовая страница оплаты → «Оплатить (тест)». После этого откроется страница заказа с ключом; письмо появится в `store/data/outbox/*.eml`. Скопируйте ключ в DeskPilot («Настройки → Лицензия»).
 
@@ -64,6 +78,7 @@ Invoke-RestMethod http://localhost:8080/api/orders/$($order.order_id)
 | `EMAIL_PROVIDER`, `RESEND_API_KEY`, `EMAIL_FROM` | Отправка писем |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_MODE`, `TELEGRAM_WEBHOOK_URL`, `TELEGRAM_WEBHOOK_SECRET` | Telegram-бот |
 | `LICENSE_PRIVATE_KEY_B64` | Приватный ключ Ed25519 (32 байта base64), **только в секретах хостинга** |
+| `WALLSCAPE_LICENSE_PRIVATE_KEY` / `WALLSCAPE_LICENSE_PRIVATE_KEY_FILE` | PEM-ключ Ed25519 для ключей WallScape `WS1-` (локально `.secrets/wallscape_private.pem`) |
 | `ADMIN_TOKEN` | Доступ к `/api/admin/orders` |
 | `STORE_DATA_DIR`, `STORE_DOWNLOADS_DIR` | Папка БД/outbox и папка сборок |
 
@@ -83,7 +98,7 @@ Invoke-RestMethod http://localhost:8080/api/orders/$($order.order_id)
 Для другого платёжного сервиса: `PAYMENT_PROVIDER=generic`, задайте `GENERIC_WEBHOOK_SECRET` и отправляйте на `/api/payments/webhook/generic` JSON:
 
 ```json
-{"order_id":"...","payment_id":"...","status":"paid","amount_kopecks":99000}
+{"order_id":"...","payment_id":"...","status":"paid","amount_kopecks":99900}
 ```
 
 с заголовком `X-Signature: sha256=<hex HMAC-SHA256(raw_body, secret)>`.
@@ -115,11 +130,12 @@ Invoke-RestMethod http://localhost:8080/api/orders/$($order.order_id)
   "name": "My App Pro",
   "tagline": "Короткое описание",
   "description": "Подробное описание",
-  "price_rub": 1490,
+  "price_rub": 650,
   "currency": "RUB",
   "license_kind": "generic",
   "plan": "pro",
   "days": 0,
+  "devices": 1,
   "key_prefix": "MYAPP",
   "download_url": "/downloads/MyApp-1.0.0.zip",
   "eula_url": "/legal/eula",
@@ -131,6 +147,17 @@ Invoke-RestMethod http://localhost:8080/api/orders/$($order.order_id)
 ```
 
 Для DeskPilot-совместимых приложений используйте `"license_kind": "deskpilot"` — ключ `DP1...` подойдёт любому приложению с тем же публичным ключом. Для остальных — `"license_kind": "generic"`, ключ будет `<KEY_PREFIX>1.<payload>.<sig>` (payload — JSON с `product_id`, `product_name`, `name`, `email`, `plan`, `exp`, `issued`, подпись Ed25519).
+
+## Мастерская (Aurora Workshop)
+
+Раздел «Мастерская» на сайте (`/workshop`) — общий каталог пользовательских работ для WallScape и DeskPilot; отдельная служебная страница модерации — `/workshop-admin`.
+
+- **Форматы:** WallScape — `.wsw` с `format: "wallscape.wallpaper/1"` (пресет студии) или `wallscape.web/1` (текстовые файлы веб-обоев); DeskPilot — JSON `deskpilot.package/1` с `kind: "theme"` или `"macros"`.
+- **API:** `GET /api/workshop/items` (фильтры `app`, `kind`, `q`, `sort`, `limit`, `offset`, `client_id`), `GET /api/workshop/items/{id}`, `/cover`, `/download`, `POST /api/workshop/items/{id}/like`, `POST /api/workshop/items/{id}/status`, `POST /api/workshop/publish`; модерация: `GET /api/workshop/admin/items?status=pending` и `POST /api/workshop/admin/items/{id}/approve|reject` с заголовком `X-Admin-Token`.
+- **Модерация:** новые публикации получают статус `pending` и попадают в каталог только после `approve`. Для локального теста можно включить `WORKSHOP_AUTO_APPROVE=1`.
+- **Хранение:** пакеты и обложки лежат в `store/data/workshop/<id>/`, метаданные — в таблицах `workshop_items` и `workshop_likes` SQLite. На бесплатном Render без постоянного диска файлы и БД теряются при перезапуске — для постоянной работы нужен volume/VPS.
+- **Переменные:** `STORE_WORKSHOP_DIR` (папка файлов), `WORKSHOP_MAX_MB` (лимит пакета, по умолчанию 40 МБ), `WORKSHOP_AUTO_APPROVE=0|1`.
+- **Приложения:** WallScape подключается к адресу сайта из «Студия / Мастерская → Адрес мастерской», DeskPilot — из вкладки «Мастерская → Адрес мастерской`. По умолчанию используется `https://aurora-desk-store.onrender.com`; адрес можно сменить на свой домен или `http://localhost:8080` для теста.
 
 ## Безопасность
 

@@ -6,6 +6,8 @@
   const form = document.getElementById("order-form");
   const productIdEl = document.getElementById("order-product-id");
   const emailEl = document.getElementById("order-email");
+  const deviceField = document.getElementById("order-device-field");
+  const deviceCodeEl = document.getElementById("order-device-code");
   const nameEl = document.getElementById("order-name");
   const submitBtn = document.getElementById("order-submit");
   const orderErr = document.getElementById("order-error");
@@ -27,6 +29,14 @@
     document.getElementById("modal-product-name").textContent = product.name;
     document.getElementById("modal-product-tagline").textContent = product.tagline || "";
     document.getElementById("modal-product-price").innerHTML = priceHtml(product);
+    const eulaLink = document.getElementById("order-eula-link");
+    if (eulaLink) eulaLink.href = product.eula_url || "/legal/eula";
+    const needsDevice = product.license_kind === "wallscape" && Number(product.devices || 1) <= 1;
+    if (deviceField) deviceField.hidden = !needsDevice;
+    if (deviceCodeEl) {
+      deviceCodeEl.required = needsDevice;
+      deviceCodeEl.value = "";
+    }
     orderErr.hidden = true;
     orderErr.textContent = "";
     submitBtn.disabled = false;
@@ -66,9 +76,20 @@
     });
   }
 
+  const requestedProduct = (new URLSearchParams(window.location.search).get("product") || "").trim().toLowerCase();
+  function filterProducts(products) {
+    if (!requestedProduct) return products;
+    return products.filter((p) => String(p.id || "").toLowerCase().startsWith(requestedProduct));
+  }
+  if (requestedProduct) {
+    const note = document.querySelector(".catalog-note");
+    if (note) note.textContent = "Показаны только товары выбранного приложения.";
+    const h2 = document.querySelector("#products .section-head h2");
+    if (h2) h2.textContent = requestedProduct === "deskpilot" ? "DeskPilot" : requestedProduct === "wallscape" ? "WallScape" : "Выбранное приложение";
+  }
   fetch("/api/products")
     .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
-    .then((data) => renderProducts(data.products || []))
+    .then((data) => renderProducts(filterProducts(data.products || [])))
     .catch((e) => {
       errEl.hidden = false;
       errEl.textContent = "Не удалось загрузить каталог: " + e.message;
@@ -80,13 +101,14 @@
     orderErr.hidden = true;
     const email = emailEl.value.trim();
     if (!email) return;
+    const deviceCode = deviceCodeEl && deviceField && !deviceField.hidden ? deviceCodeEl.value.trim() : "";
     submitBtn.disabled = true;
     submitBtn.textContent = "Создаём заказ…";
     try {
       const r = await fetch("/api/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ product_id: productIdEl.value, email: email, name: nameEl.value.trim() }),
+        body: JSON.stringify({ product_id: productIdEl.value, email: email, name: nameEl.value.trim(), device_code: deviceCode }),
       });
       const data = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));

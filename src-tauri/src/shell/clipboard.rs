@@ -4,6 +4,7 @@
 //! Прослушивание системного буфера — через скрытое окно с `AddClipboardFormatListener`
 //! (WM_CLIPBOARDUPDATE). Всё хранится локально в SQLite.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -37,8 +38,13 @@ fn now_ms() -> u64 {
 
 /// FNV-1a 64: быстрый хэш для дедупликации записей.
 fn hash_str(s: &str) -> String {
+    hash_bytes(s.as_bytes())
+}
+
+/// FNV-1a 64 по произвольным байтам (для содержимого изображений).
+fn hash_bytes(data: &[u8]) -> String {
     let mut h: u64 = 0xcbf29ce484222325;
-    for b in s.as_bytes() {
+    for b in data {
         h ^= *b as u64;
         h = h.wrapping_mul(0x100000001b3);
     }
@@ -55,6 +61,64 @@ pub struct ClipItemDto {
     pub files: Vec<String>,
     pub has_image: bool,
     pub pinned: bool,
+}
+
+#[derive(Serialize)]
+pub struct ClipCleanupResult {
+    pub removed: usize,
+    pub files_removed: usize,
+    pub bytes_freed: u64,
+}
+
+fn clip_dedupe_key(kind: &str, text: &str, files: &str, image_path: &str) -> String {
+    match kind {
+        "image" => {
+            if image_path.is_empty() {
+                format!("image|{}", text)
+            } else {
+                format!("image|{}", image_path.to_lowercase())
+            }
+        }
+        "files" => format!("files|{}", files.to_lowercase()),
+        _ => format!("{kind}|{text}"),
+    }
+}
+
+/// Удаляет неиспользуемые файлы изображений из каталога данных буфера.
+fn cleanup_orphan_images(state: &AppState) -> (usize, u64) {
+    let mut used: HashSet<String> = HashSet::new();
+    {
+        let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
+        if let Ok(mut stmt) = conn.prepare("SELECT DISTINCT image_path FROM clipboard WHERE image_path <> ''") {
+            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+                for p in rows.flatten() {
+                    used.insert(p.to_lowercase());
+                }
+            }
+        };
+    }
+    let dir = std::path::Path::new(&state.paths.data_directory).join("clip");
+    let mut files_removed = 0usize;
+    let mut bytes_freed = 0u64;
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if !p.is_file() {
+                continue;
+            }
+            let key = p.to_string_lossy().to_lowercase();
+            if used.contains(&key) {
+                continue;
+            }
+            if let Ok(md) = e.metadata() {
+                bytes_freed = bytes_freed.saturating_add(md.len());
+            }
+            if std::fs::remove_file(&p).is_ok() {
+                files_removed += 1;
+            }
+        }
+    }
+    (files_removed, bytes_freed)
 }
 
 fn row_to_dto(
@@ -160,7 +224,7 @@ fn store_item(
     image_path: &str,
     sub: &str,
 ) {
-    let hash = hash_str(&format!("{}|{}|{}", kind, text, files.join("|")));
+    let hash = hash_str(&format!("{}|{}|{}|{}", kind, text, files.join("|"), image_path));
     let want = state
         .settings
         .lock()
@@ -400,7 +464,7 @@ mod win {
                     let Some((bytes, w, h)) = bmp else { return };
                     let dir = std::path::Path::new(&state.paths.data_directory).join("clip");
                     let _ = std::fs::create_dir_all(&dir);
-                    let hash = hash_str(&format!("img|{}|{}|{}", w, h, bytes.len()));
+                    let hash = hash_bytes(&bytes);
                     let path = dir.join(format!("clip_{}.bmp", &hash[..12]));
                     if !path.exists() {
                         let _ = std::fs::write(&path, &bytes);
@@ -560,6 +624,45 @@ mod win {
         }
     }
 
+    /// Записывает изображение (BMP) в буфер как CF_DIB и путь к файлу как текст.
+    pub fn set_image_and_text(image_path: &str, text: &str) -> bool {
+        let Ok(bytes) = std::fs::read(image_path) else { return false };
+        if bytes.len() < 14 + 40 || &bytes[0..2] != b"BM" {
+            return false;
+        }
+        let dib = &bytes[14..];
+        IGNORE_UNTIL_MS.store(now_ms() + SELF_WRITE_IGNORE_MS, Ordering::Relaxed);
+        unsafe {
+            if OpenClipboard(None).is_err() {
+                return false;
+            }
+            let _ = EmptyClipboard();
+            let mut ok = false;
+            if let Ok(hg) = GlobalAlloc(GMEM_MOVEABLE, dib.len()) {
+                let ptr = GlobalLock(hg) as *mut u8;
+                if !ptr.is_null() {
+                    std::ptr::copy_nonoverlapping(dib.as_ptr(), ptr, dib.len());
+                    let _ = GlobalUnlock(hg);
+                    if SetClipboardData(CF_DIB, Some(HANDLE(hg.0))).is_ok() {
+                        ok = true;
+                    }
+                }
+            }
+            let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+            let text_bytes = wide.len() * 2;
+            if let Ok(hg) = GlobalAlloc(GMEM_MOVEABLE, text_bytes) {
+                let ptr = GlobalLock(hg) as *mut u16;
+                if !ptr.is_null() {
+                    std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+                    let _ = GlobalUnlock(hg);
+                    let _ = SetClipboardData(CF_UNICODETEXT, Some(HANDLE(hg.0)));
+                }
+            }
+            let _ = CloseClipboard();
+            ok
+        }
+    }
+
     /// Отправляет Ctrl+V в активное окно.
     pub fn send_ctrl_v() {
         use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYBD_EVENT_FLAGS};
@@ -601,10 +704,19 @@ mod win {
             GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS,
             SRCCOPY,
         };
-        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN,
+            SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+        };
         unsafe {
-            let w = GetSystemMetrics(SM_CXSCREEN);
-            let h = GetSystemMetrics(SM_CYSCREEN);
+            let x0 = GetSystemMetrics(SM_XVIRTUALSCREEN);
+            let y0 = GetSystemMetrics(SM_YVIRTUALSCREEN);
+            let mut w = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+            let mut h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+            if w <= 0 || h <= 0 {
+                w = GetSystemMetrics(SM_CXSCREEN);
+                h = GetSystemMetrics(SM_CYSCREEN);
+            }
             if w <= 0 || h <= 0 {
                 return Err("Не удалось получить размер экрана".into());
             }
@@ -612,7 +724,7 @@ mod win {
             let mem_dc = CreateCompatibleDC(Some(screen_dc));
             let bmp = CreateCompatibleBitmap(screen_dc, w, h);
             let old = SelectObject(mem_dc, bmp.into());
-            let _ = BitBlt(mem_dc, 0, 0, w, h, Some(screen_dc), 0, 0, SRCCOPY);
+            let _ = BitBlt(mem_dc, 0, 0, w, h, Some(screen_dc), x0, y0, SRCCOPY);
 
             let mut bi = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
@@ -710,6 +822,57 @@ pub fn copy_text(s: &str) {
     let _ = s;
 }
 
+fn bmp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 26 || &bytes[0..2] != b"BM" {
+        return None;
+    }
+    let w = i32::from_le_bytes([bytes[18], bytes[19], bytes[20], bytes[21]]).unsigned_abs();
+    let h = i32::from_le_bytes([bytes[22], bytes[23], bytes[24], bytes[25]]).unsigned_abs();
+    if w == 0 || h == 0 { None } else { Some((w, h)) }
+}
+
+/// Кладёт скриншот в системный буфер как изображение (CF_DIB) и путь текстом,
+/// а также добавляет запись с превью в историю буфера обмена.
+pub fn copy_screenshot(state: &AppState, path: &std::path::Path) -> bool {
+    let src = path.to_string_lossy().to_string();
+    let Ok(bytes) = std::fs::read(path) else {
+        copy_text(&src);
+        return false;
+    };
+    let Some((w, h)) = bmp_dimensions(&bytes) else {
+        copy_text(&src);
+        return false;
+    };
+    let fname = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("screenshot.bmp")
+        .to_string();
+    // Копия в каталоге данных, чтобы история буфера не зависела от папки «Изображения».
+    let clip_dir = std::path::Path::new(&state.paths.data_directory).join("clip");
+    let _ = std::fs::create_dir_all(&clip_dir);
+    let stored = clip_dir.join(&fname);
+    let history_path = if std::fs::write(&stored, &bytes).is_ok() {
+        stored.to_string_lossy().to_string()
+    } else {
+        src.clone()
+    };
+
+    #[cfg(windows)]
+    let mut ok = win::set_image_and_text(&src, &src);
+    #[cfg(not(windows))]
+    let mut ok = false;
+    if !ok {
+        copy_text(&src);
+        ok = true;
+    }
+
+    let title = format!("Скриншот экрана {w}×{h}");
+    let sub = format!("{w}×{h} · {fname}");
+    store_item(state, "image", &title, &[], &history_path, &sub);
+    ok
+}
+
 /// Отправляет Ctrl+V в активное окно (быстрая вставка пароля).
 pub fn send_paste() {
     #[cfg(windows)]
@@ -744,6 +907,115 @@ pub fn cmd_clip_list(state: State<'_, Arc<AppState>>, query: Option<String>) -> 
 pub fn cmd_clip_delete(state: State<'_, Arc<AppState>>, id: i64) -> bool {
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
     conn.execute("DELETE FROM clipboard WHERE id = ?1", params![id]).is_ok()
+}
+
+/// Удаляет повторяющиеся записи истории буфера, оставляя самую новую копию.
+/// Закреплённые записи не удаляются: если у дубликата есть закреплённая версия,
+/// остаётся она, а незакреплённые копии убираются.
+#[tauri::command]
+pub fn cmd_clip_dedup(state: State<'_, Arc<AppState>>) -> ClipCleanupResult {
+    let rows: Vec<(i64, String, String, String, String, i64)> = {
+        let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut out = Vec::new();
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT id, kind, text, files, image_path, pinned FROM clipboard ORDER BY id DESC",
+        ) {
+            if let Ok(iter) = stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, i64>(5)?,
+                ))
+            }) {
+                for row in iter.flatten() {
+                    out.push(row);
+                }
+            }
+        }
+        out
+    };
+
+    let mut pinned_keys: HashSet<String> = HashSet::new();
+    for (_, kind, text, files, image_path, pinned) in &rows {
+        if *pinned != 0 {
+            pinned_keys.insert(clip_dedupe_key(kind, text, files, image_path));
+        }
+    }
+
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut delete_ids: Vec<i64> = Vec::new();
+    for (id, kind, text, files, image_path, pinned) in &rows {
+        if *pinned != 0 {
+            continue;
+        }
+        let key = clip_dedupe_key(kind, text, files, image_path);
+        if pinned_keys.contains(&key) || !seen.insert(key) {
+            delete_ids.push(*id);
+        }
+    }
+
+    let mut removed = 0usize;
+    if !delete_ids.is_empty() {
+        let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
+        for id in &delete_ids {
+            if conn
+                .execute("DELETE FROM clipboard WHERE id = ?1", params![id])
+                .is_ok()
+            {
+                removed += 1;
+            }
+        }
+    }
+    let (files_removed, bytes_freed) = cleanup_orphan_images(state.inner());
+    if removed > 0 || files_removed > 0 {
+        notify_updated();
+    }
+    ClipCleanupResult {
+        removed,
+        files_removed,
+        bytes_freed,
+    }
+}
+
+/// Удаляет старые скриншоты/изображения из истории буфера и их файлы в данных приложения.
+/// older_than_days = 0 означает «все незакреплённые изображения».
+#[tauri::command]
+pub fn cmd_clip_delete_old_images(
+    state: State<'_, Arc<AppState>>,
+    older_than_days: Option<u32>,
+) -> ClipCleanupResult {
+    let days = older_than_days.unwrap_or(30) as i64;
+    let removed = {
+        let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
+        if days <= 0 {
+            conn.execute("DELETE FROM clipboard WHERE kind = 'image' AND pinned = 0", [])
+                .unwrap_or(0)
+        } else {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let cutoff = now.saturating_sub(days.saturating_mul(86400));
+            conn.execute(
+                "DELETE FROM clipboard WHERE kind = 'image' AND pinned = 0
+                 AND CAST(strftime('%s', ts) AS INTEGER) <= ?1",
+                params![cutoff],
+            )
+            .unwrap_or(0)
+        }
+    };
+    let (files_removed, bytes_freed) = cleanup_orphan_images(state.inner());
+    if removed > 0 || files_removed > 0 {
+        notify_updated();
+    }
+    ClipCleanupResult {
+        removed: removed as usize,
+        files_removed,
+        bytes_freed,
+    }
 }
 
 #[tauri::command]
@@ -792,6 +1064,22 @@ pub fn cmd_clip_image_data(state: State<'_, Arc<AppState>>, id: i64) -> Option<S
     let path = image_path_of(state.inner(), id)?;
     let bytes = std::fs::read(path).ok()?;
     Some(format!("data:image/bmp;base64,{}", base64_encode(&bytes)))
+}
+
+/// Уменьшенная PNG-превьюшка изображения из истории (для списка буфера).
+#[tauri::command]
+pub fn cmd_clip_thumb_data(
+    state: State<'_, Arc<AppState>>,
+    id: i64,
+    max_side: Option<u32>,
+) -> Option<String> {
+    let path = image_path_of(state.inner(), id)?;
+    let img = image::open(&path).ok()?;
+    let max = max_side.unwrap_or(520).clamp(120, 800);
+    let thumb = image::DynamicImage::ImageRgb8(img.thumbnail(max, max).to_rgb8());
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    thumb.write_to(&mut cursor, image::ImageFormat::Png).ok()?;
+    Some(format!("data:image/png;base64,{}", base64_encode(cursor.get_ref())))
 }
 
 /// OCR картинки из записи буфера: распознаёт текст, кладёт его в историю и буфер обмена.

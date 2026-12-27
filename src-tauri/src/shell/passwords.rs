@@ -178,6 +178,16 @@ fn with_unlocked<T>(state: &PmState, f: impl FnOnce(&mut Unlocked) -> Result<T, 
     f(u)
 }
 
+/// Возвращает пароль из разблокированного сейфа для шага макроса.
+/// Сам пароль в JSON макроса не попадает — подставляется только в момент выполнения.
+pub fn macro_password(state: &PmState, id: i64) -> Option<String> {
+    with_unlocked(state, |u| {
+        Ok(u.entries.iter().find(|e| e.id == id).map(|e| e.password.clone()))
+    })
+    .ok()
+    .flatten()
+}
+
 fn reveal_password(id: i64, master: &str) -> Result<String, String> {
     let file = read_vault()?;
     let (_salt, _key, entries) = decrypt_vault(&file, master)?;

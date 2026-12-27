@@ -7,6 +7,7 @@ mod model;
 mod payments;
 mod telegram;
 mod web;
+mod workshop;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -15,12 +16,19 @@ use config::Config;
 use db::Db;
 use model::Catalog;
 
+#[derive(Clone)]
+pub struct PendingOrder {
+    pub product_id: String,
+    pub email: Option<String>,
+}
+
 pub struct App {
     pub cfg: Config,
     pub db: Db,
     pub catalog: Catalog,
     pub license_seed: [u8; 32],
-    pub tg_pending: Mutex<HashMap<i64, String>>,
+    pub wallscape_license_seed: Option<[u8; 32]>,
+    pub tg_pending: Mutex<HashMap<i64, PendingOrder>>,
 }
 
 fn main() {
@@ -41,6 +49,17 @@ fn main() {
         Err(e) => {
             eprintln!("Ошибка ключа лицензий: {e}");
             std::process::exit(2);
+        }
+    };
+    let wallscape_seed = if cfg.wallscape_license_private_key_pem.trim().is_empty() {
+        None
+    } else {
+        match license::decode_wallscape_seed_from_pem(&cfg.wallscape_license_private_key_pem) {
+            Ok(s) => Some(s),
+            Err(e) => {
+                eprintln!("Ошибка ключа лицензий WallScape: {e}");
+                std::process::exit(2);
+            }
         }
     };
     let db_path = cfg.data_dir.join("store.db");
@@ -68,9 +87,12 @@ fn main() {
         db,
         catalog,
         license_seed: seed,
+        wallscape_license_seed: wallscape_seed,
         tg_pending: Mutex::new(HashMap::new()),
     });
 
+    let _ = std::fs::create_dir_all(&app.cfg.workshop_dir);
+    workshop::seed_examples(&app);
     telegram::start(app.clone());
     web::serve(app, server);
 }

@@ -12,6 +12,9 @@ fn default_plan() -> String {
 fn default_prefix() -> String {
     "DP".into()
 }
+fn default_devices() -> i64 {
+    1
+}
 fn default_eula() -> String {
     "/legal/eula".into()
 }
@@ -36,6 +39,9 @@ pub struct Product {
     pub plan: String,
     #[serde(default)]
     pub days: i64,
+    /// Количество устройств, на которое действует лицензия (для WallScape > 1 — ключ без привязки к одному устройству).
+    #[serde(default = "default_devices")]
+    pub devices: i64,
     #[serde(default = "default_prefix")]
     pub key_prefix: String,
     #[serde(default)]
@@ -78,6 +84,7 @@ impl Catalog {
         for p in &mut file.products {
             p.id = p.id.trim().to_lowercase();
             p.price_rub = p.price_rub.max(0);
+            p.devices = p.devices.max(1);
             p.plan = p.plan.trim().to_string();
             p.license_kind = p.license_kind.trim().to_lowercase();
             p.currency = if p.currency.trim().is_empty() {
@@ -130,6 +137,8 @@ pub struct Order {
     pub paid_at: Option<i64>,
     pub delivered: bool,
     pub delivery_error: Option<String>,
+    /// Нормализованный код устройства WallScape (16 символов без дефисов) для привязанного ключа.
+    pub device_code: String,
 }
 
 impl Order {

@@ -330,6 +330,129 @@ pub fn cmd_opt_startup_set(state: State<'_, Arc<AppState>>, id: String, enabled:
     Ok(cmd_opt_startup_list(state))
 }
 
+#[cfg(windows)]
+fn pick_startup_app() -> Result<String, String> {
+    let script = "Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.OpenFileDialog; $d.Title='Выберите приложение для автозагрузки'; $d.Filter='Приложения (*.exe;*.lnk)|*.exe;*.lnk|Все файлы (*.*)|*.*'; if($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){[Console]::Out.Write($d.FileName)}";
+    let mut cmd = Command::new("powershell.exe");
+    cmd.args(["-NoProfile", "-STA", "-Command", script]);
+    hide_window(&mut cmd);
+    let out = cmd
+        .output()
+        .map_err(|e| format!("Не удалось открыть диалог выбора: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if text.is_empty() {
+        Err("Выбор отменён".into())
+    } else {
+        Ok(text)
+    }
+}
+
+#[tauri::command]
+pub async fn cmd_opt_startup_pick() -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(pick_startup_app)
+            .await
+            .map_err(|e| format!("Ошибка диалога выбора: {e}"))?
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Выбор приложения поддерживается только в Windows".into())
+    }
+}
+
+/// Добавляет пользовательское приложение в автозагрузку текущего пользователя:
+/// `.exe` — через HKCU\...\Run, ярлык `.lnk` — копией в папку автозапуска.
+#[tauri::command]
+pub fn cmd_opt_startup_add(
+    state: State<'_, Arc<AppState>>,
+    path: String,
+) -> Result<Value, String> {
+    let raw = path.trim().trim_matches('"').trim();
+    if raw.is_empty() {
+        return Err("Укажите путь к приложению (.exe или .lnk)".into());
+    }
+    let p = PathBuf::from(raw);
+    if !p.is_file() {
+        return Err(format!("Файл не найден: {}", p.display()));
+    }
+    let ext = p
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    #[cfg(windows)]
+    {
+        if ext == "lnk" {
+            let folder = std::env::var("APPDATA")
+                .ok()
+                .map(|d| Path::new(&d).join(r"Microsoft\Windows\Start Menu\Programs\Startup"))
+                .ok_or_else(|| "Не найдена папка автозапуска пользователя".to_string())?;
+            std::fs::create_dir_all(&folder)
+                .map_err(|e| format!("Не удалось открыть папку автозапуска: {e}"))?;
+            let name = p
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or_else(|| "Некорректное имя ярлыка".to_string())?
+                .to_string();
+            let dst = folder.join(&name);
+            if dst.exists() {
+                return Err(format!(
+                    "В автозагрузке уже есть файл «{name}». Удалите или переименуйте его."
+                ));
+            }
+            std::fs::copy(&p, &dst)
+                .map_err(|e| format!("Не удалось скопировать ярлык в автозагрузку: {e}"))?;
+            return Ok(cmd_opt_startup_list(state));
+        }
+        if ext != "exe" {
+            return Err("Выберите приложение .exe или ярлык .lnk".into());
+        }
+
+        let run_key = r"Software\Microsoft\Windows\CurrentVersion\Run";
+        let existing = reg_startup_read(true, 0, run_key);
+        let target = p.to_string_lossy().trim().trim_matches('"').to_string();
+        for (n, cmd) in &existing {
+            let c = cmd.trim().trim_matches('"');
+            if c.eq_ignore_ascii_case(&target) {
+                return Err(format!("Это приложение уже есть в автозагрузке («{n}»)."));
+            }
+        }
+
+        let mut name = p
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Приложение")
+            .trim()
+            .to_string();
+        if name.is_empty() {
+            name = "Приложение".into();
+        }
+        let names_lower: std::collections::HashSet<String> =
+            existing.iter().map(|(n, _)| n.to_lowercase()).collect();
+        if names_lower.contains(&name.to_lowercase()) {
+            let mut i = 2usize;
+            loop {
+                let cand = format!("{name} ({i})");
+                if !names_lower.contains(&cand.to_lowercase()) {
+                    name = cand;
+                    break;
+                }
+                i += 1;
+            }
+        }
+        let command = format!("\"{target}\"");
+        reg_startup_set(true, 0, run_key, &name, &command)?;
+        Ok(cmd_opt_startup_list(state))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = ext;
+        Err("Автозагрузка поддерживается только в Windows".into())
+    }
+}
+
 // ================= Очистка =================
 
 struct CleanCat {
