@@ -207,6 +207,66 @@ fn is_liked(app: &App, item_id: &str, client_hash: &str) -> bool {
     found.is_some()
 }
 
+/// Возвращает (средняя оценка, число оценок, моя оценка).
+fn rating_stats(app: &App, item_id: &str, client_hash: &str) -> (f64, i64, i64) {
+    let conn = app.db.lock_conn();
+    let (avg, count): (f64, i64) = conn
+        .query_row(
+            "SELECT COALESCE(AVG(rating), 0), COUNT(*) FROM workshop_ratings WHERE item_id = ?1",
+            params![item_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap_or((0.0, 0));
+    let mine = if client_hash.is_empty() {
+        0
+    } else {
+        conn.query_row(
+            "SELECT rating FROM workshop_ratings WHERE item_id = ?1 AND client_hash = ?2",
+            params![item_id, client_hash],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .unwrap_or(0)
+    };
+    ((avg * 100.0).round() / 100.0, count, mine)
+}
+
+fn decorate_item(app: &App, item: &Item, client_hash: &str, admin: bool) -> Value {
+    let mut v = item.to_json(admin);
+    v["liked"] = json!(is_liked(app, &item.id, client_hash));
+    let (avg, count, mine) = rating_stats(app, &item.id, client_hash);
+    v["rating_avg"] = json!(avg);
+    v["rating_count"] = json!(count);
+    v["my_rating"] = json!(mine);
+    v
+}
+
+const REPORT_REASONS: &[&str] = &["spam", "malware", "copyright", "adult", "other"];
+
+fn report_reason_label(code: &str) -> &'static str {
+    match code {
+        "spam" => "Спам или реклама",
+        "malware" => "Вирусы или вредоносный код",
+        "copyright" => "Нарушение авторских прав",
+        "adult" => "Нежелательный контент",
+        "other" => "Другое",
+        _ => "Жалоба",
+    }
+}
+
+fn verify_manage(item: &Item, body: &Value) -> ApiResult<()> {
+    let token = body.get("manage_token").and_then(|v| v.as_str()).unwrap_or("").trim();
+    if token.is_empty() {
+        return Err((403, "Нужен токен управления".into()));
+    }
+    if item.manage_hash.is_empty() || item.manage_hash != sha256_hex(token.as_bytes()) {
+        return Err((403, "Неверный токен управления".into()));
+    }
+    Ok(())
+}
+
 fn clean_text(body: &Value, key: &str, label: &str, min: usize, max: usize, multiline: bool) -> ApiResult<String> {
     let raw = body.get(key).and_then(|v| v.as_str()).unwrap_or("").trim();
     let cleaned: String = raw
@@ -396,6 +456,13 @@ fn validate_wallscape_package(bytes: &[u8]) -> ApiResult<&'static str> {
                 if name.is_empty() || name.len() > 120 || name.contains('\\') || name.contains(':') {
                     return Err(bad("Недопустимое имя файла в веб-обоях"));
                 }
+                let lower_name = name.to_ascii_lowercase();
+                if [".exe", ".dll", ".bat", ".cmd", ".ps1", ".sh", ".command", ".app", ".dmg", ".pkg", ".scr", ".vbs", ".jar", ".msi"]
+                    .iter()
+                    .any(|ext| lower_name.ends_with(ext))
+                {
+                    return Err(bad("В веб-обоях нельзя размещать исполняемые файлы"));
+                }
                 let path = std::path::Path::new(name);
                 if path.is_absolute()
                     || path
@@ -541,11 +608,7 @@ pub fn list_items(
     let client_hash = if client_id.trim().is_empty() { String::new() } else { hash_client(client_id.trim()) };
     let json_items: Vec<Value> = items
         .iter()
-        .map(|item| {
-            let mut v = item.to_json(false);
-            v["liked"] = json!(is_liked(app, &item.id, &client_hash));
-            v
-        })
+        .map(|item| decorate_item(app, item, &client_hash, false))
         .collect();
     Ok(json!({
         "items": json_items,
@@ -569,10 +632,8 @@ pub fn get_item(app: &App, id: &str, client_id: &str) -> ApiResult<Value> {
     if item.status != "approved" {
         return Err(not_found());
     }
-    let mut v = item.to_json(false);
     let client_hash = if client_id.trim().is_empty() { String::new() } else { hash_client(client_id.trim()) };
-    v["liked"] = json!(is_liked(app, &item.id, &client_hash));
-    Ok(json!({"item": v}))
+    Ok(json!({"item": decorate_item(app, &item, &client_hash, false)}))
 }
 
 pub fn get_status(app: &App, id: &str, token: &str) -> ApiResult<Value> {
@@ -733,6 +794,286 @@ pub fn admin_moderate(app: &App, id: &str, decision: &str, reason: &str) -> ApiR
     let _ = item;
     let updated = get_item_by_id(app, id).ok_or_else(not_found)?;
     Ok(json!({"ok": true, "item": updated.to_json(true)}))
+}
+
+pub fn update_own(app: &App, id: &str, body: &Value) -> ApiResult<Value> {
+    let item = get_item_by_id(app, id).ok_or_else(not_found)?;
+    if item.status == "deleted" {
+        return Err(not_found());
+    }
+    verify_manage(&item, body)?;
+    if body.get("license_accepted").and_then(|v| v.as_bool()).unwrap_or(false) != true {
+        return Err(bad("Подтвердите авторство и согласие с правилами публикации"));
+    }
+    let title = clean_text(body, "title", "Название", 3, 80, false)?;
+    let description = clean_text(body, "description", "Описание", 0, 4000, true)?;
+    let author = if body.get("author").is_some() {
+        clean_text(body, "author", "Автор", 2, 60, false)?
+    } else {
+        item.author.clone()
+    };
+    let tags = clean_tags(body);
+    let version = clean_version(body);
+    let max_bytes = (app.cfg.workshop_max_mb as usize).saturating_mul(1024 * 1024);
+
+    let mut package_file = item.package_file.clone();
+    let mut package_name = item.package_name.clone();
+    let mut package_size = item.package_size;
+    let mut sha256 = item.sha256.clone();
+    let mut new_package: Option<(String, Vec<u8>)> = None;
+    if let Some(raw) = body.get("package_base64").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+        let bytes = decode_base64(raw, "пакета")?;
+        if bytes.is_empty() {
+            return Err(bad("Файл пакета пустой"));
+        }
+        if bytes.len() > max_bytes {
+            return Err((413, format!("Пакет больше {} МБ", app.cfg.workshop_max_mb)));
+        }
+        validate_package(&item.app, &item.kind, &bytes)?;
+        let (ext, fallback_name) = if item.app == APP_WALLSCAPE {
+            (".wsw", "wallpaper.wsw")
+        } else {
+            (".json", "package.json")
+        };
+        let mut name = sanitize_file_name(
+            body.get("package_name").and_then(|v| v.as_str()).unwrap_or(""),
+            fallback_name,
+        );
+        if !name.to_lowercase().ends_with(ext) {
+            name.push_str(ext);
+        }
+        package_file = format!("package{ext}");
+        package_name = name;
+        package_size = bytes.len() as i64;
+        sha256 = sha256_hex(&bytes);
+        new_package = Some((package_file.clone(), bytes));
+    }
+
+    let mut cover_file = item.cover_file.clone();
+    let mut remove_cover = body.get("remove_cover").and_then(|v| v.as_bool()).unwrap_or(false);
+    let mut new_cover: Option<(String, Vec<u8>)> = None;
+    if let Some(raw) = body.get("cover_base64").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+        let bytes = decode_base64(raw, "обложки")?;
+        if bytes.len() > COVER_MAX_BYTES {
+            return Err(bad("Обложка больше 2 МБ"));
+        }
+        let (img_ext, _) = detect_image(&bytes)
+            .ok_or_else(|| bad("Обложка должна быть PNG, JPEG или WebP"))?;
+        cover_file = format!("cover.{img_ext}");
+        new_cover = Some((cover_file.clone(), bytes));
+        remove_cover = false;
+    }
+
+    let dir = app.cfg.workshop_dir.join(&item.id);
+    if fs::create_dir_all(&dir).is_err() {
+        return Err(server_error("Не удалось подготовить папку публикации"));
+    }
+    if let Some((file, bytes)) = &new_package {
+        fs::write(dir.join(file), bytes).map_err(|e| server_error(format!("Не удалось сохранить пакет: {e}")))?;
+    }
+    if remove_cover {
+        if !item.cover_file.is_empty() {
+            let _ = fs::remove_file(dir.join(&item.cover_file));
+        }
+        cover_file.clear();
+    } else if let Some((file, bytes)) = &new_cover {
+        fs::write(dir.join(file), bytes).map_err(|e| server_error(format!("Не удалось сохранить обложку: {e}")))?;
+        if !item.cover_file.is_empty() && item.cover_file != *file {
+            let _ = fs::remove_file(dir.join(&item.cover_file));
+        }
+    }
+
+    let now = now_secs();
+    let status = if app.cfg.workshop_auto_approve { "approved" } else { "pending" };
+    let tags_json = serde_json::to_string(&tags).unwrap_or_else(|_| "[]".into());
+    {
+        let conn = app.db.lock_conn();
+        conn.execute(
+            "UPDATE workshop_items SET title=?2, description=?3, author=?4, tags=?5, version=?6, status=?7, package_file=?8, package_name=?9, package_size=?10, sha256=?11, cover_file=?12, updated_at=?13, moderation_note='' WHERE id=?1",
+            params![id, title, description, author, tags_json, version, status, package_file, package_name, package_size, sha256, cover_file, now],
+        )
+        .map_err(|e| server_error(format!("Не удалось обновить публикацию: {e}")))?;
+    }
+    let updated = get_item_by_id(app, id).ok_or_else(not_found)?;
+    let token = body.get("manage_token").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    Ok(json!({
+        "ok": true,
+        "id": id,
+        "status": status,
+        "manage_token": token,
+        "item": decorate_item(app, &updated, "", true),
+    }))
+}
+
+pub fn delete_own(app: &App, id: &str, body: &Value) -> ApiResult<Value> {
+    let item = get_item_by_id(app, id).ok_or_else(not_found)?;
+    verify_manage(&item, body)?;
+    let now = now_secs();
+    {
+        let conn = app.db.lock_conn();
+        conn.execute(
+            "UPDATE workshop_items SET status='deleted', updated_at=?2, package_file='', cover_file='', moderation_note='Удалено автором' WHERE id=?1",
+            params![id, now],
+        )
+        .map_err(|e| server_error(format!("Не удалось удалить публикацию: {e}")))?;
+        let _ = conn.execute(
+            "UPDATE workshop_reports SET status='removed', resolved_at=?2 WHERE item_id=?1 AND status='open'",
+            params![id, now],
+        );
+    }
+    let _ = fs::remove_dir_all(app.cfg.workshop_dir.join(id));
+    Ok(json!({"ok": true, "id": id, "status": "deleted"}))
+}
+
+pub fn rate_item(app: &App, id: &str, client_id: &str, rating: i64) -> ApiResult<Value> {
+    let client_id = client_id.trim();
+    if client_id.len() < 6 || client_id.len() > 128 {
+        return Err(bad("Некорректный идентификатор устройства"));
+    }
+    if !(1..=5).contains(&rating) {
+        return Err(bad("Оценка должна быть от 1 до 5"));
+    }
+    let item = get_item_by_id(app, id).ok_or_else(not_found)?;
+    if item.status != "approved" {
+        return Err(not_found());
+    }
+    let client_hash = hash_client(client_id);
+    let now = now_secs();
+    {
+        let conn = app.db.lock_conn();
+        conn.execute(
+            "INSERT INTO workshop_ratings (item_id, client_hash, rating, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?4)
+             ON CONFLICT(item_id, client_hash) DO UPDATE SET rating=excluded.rating, updated_at=excluded.updated_at",
+            params![id, client_hash, rating, now],
+        )
+        .map_err(|e| server_error(format!("Не удалось сохранить оценку: {e}")))?;
+    }
+    let (avg, count, mine) = rating_stats(app, id, &client_hash);
+    Ok(json!({"ok": true, "rating_avg": avg, "rating_count": count, "my_rating": mine}))
+}
+
+pub fn report_item(app: &App, id: &str, client_id: &str, reason: &str, details: &str) -> ApiResult<Value> {
+    let item = get_item_by_id(app, id).ok_or_else(not_found)?;
+    if item.status != "approved" {
+        return Err(not_found());
+    }
+    let reason = reason.trim().to_lowercase();
+    if !REPORT_REASONS.contains(&reason.as_str()) {
+        return Err(bad("Выберите причину жалобы"));
+    }
+    let details: String = details
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control() || *c == '\n')
+        .take(1000)
+        .collect();
+    let client_id = client_id.trim();
+    if client_id.len() > 128 {
+        return Err(bad("Некорректный идентификатор устройства"));
+    }
+    let reporter_hash = if client_id.len() < 6 { String::new() } else { hash_client(client_id) };
+    if !reporter_hash.is_empty() {
+        let conn = app.db.lock_conn();
+        let dup: Option<i64> = conn
+            .query_row(
+                "SELECT 1 FROM workshop_reports WHERE item_id = ?1 AND reporter_hash = ?2 AND reason = ?3 AND status = 'open'",
+                params![id, reporter_hash, reason],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        if dup.is_some() {
+            return Ok(json!({"ok": true, "duplicate": true, "message": "Жалоба на эту работу уже отправлена и находится на рассмотрении"}));
+        }
+    }
+    let now = now_secs();
+    let report_id = format!("rep-{}-{}", now, random_hex(4));
+    {
+        let conn = app.db.lock_conn();
+        conn.execute(
+            "INSERT INTO workshop_reports (id, item_id, reason, details, reporter_hash, status, created_at) VALUES (?1, ?2, ?3, ?4, ?5, 'open', ?6)",
+            params![report_id, id, reason, details, reporter_hash, now],
+        )
+        .map_err(|e| server_error(format!("Не удалось сохранить жалобу: {e}")))?;
+    }
+    Ok(json!({"ok": true, "report_id": report_id}))
+}
+
+pub fn admin_list_reports(app: &App, status: &str) -> ApiResult<Value> {
+    let status = status.trim().to_lowercase();
+    let filter = if status.is_empty() || status == "all" { "" } else { status.as_str() };
+    let conn = app.db.lock_conn();
+    let mut out: Vec<Value> = Vec::new();
+    let sql = "SELECT r.id, r.item_id, r.reason, r.details, r.reporter_hash, r.status, r.created_at, r.resolved_at, COALESCE(i.title, ''), COALESCE(i.app, ''), COALESCE(i.kind, ''), COALESCE(i.status, '') FROM workshop_reports r LEFT JOIN workshop_items i ON i.id = r.item_id WHERE (?1 = '' OR r.status = ?1) ORDER BY r.created_at DESC LIMIT 300";
+    if let Ok(mut stmt) = conn.prepare(sql) {
+        if let Ok(rows) = stmt.query_map(params![filter], |row: &rusqlite::Row<'_>| -> rusqlite::Result<Value> {
+            let reason: String = row.get(2)?;
+            Ok(json!({
+                "id": row.get::<_, String>(0)?,
+                "item_id": row.get::<_, String>(1)?,
+                "reason": reason,
+                "reason_label": report_reason_label(&reason),
+                "details": row.get::<_, String>(3)?,
+                "reporter_hash": row.get::<_, String>(4)?,
+                "status": row.get::<_, String>(5)?,
+                "created_at": row.get::<_, i64>(6)?,
+                "resolved_at": row.get::<_, Option<i64>>(7)?,
+                "item_title": row.get::<_, String>(8)?,
+                "app": row.get::<_, String>(9)?,
+                "kind": row.get::<_, String>(10)?,
+                "item_status": row.get::<_, String>(11)?,
+            }))
+        }) {
+            out = rows.flatten().collect();
+        }
+    }
+    Ok(json!({"items": out}))
+}
+
+pub fn admin_resolve_report(app: &App, report_id: &str, action: &str) -> ApiResult<Value> {
+    let item_id: Option<String> = {
+        let conn = app.db.lock_conn();
+        conn.query_row(
+            "SELECT item_id FROM workshop_reports WHERE id = ?1",
+            params![report_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+    };
+    let Some(item_id) = item_id else {
+        return Err(not_found());
+    };
+    let now = now_secs();
+    {
+        let conn = app.db.lock_conn();
+        match action {
+            "dismiss" => {
+                conn.execute(
+                    "UPDATE workshop_reports SET status='dismissed', resolved_at=?2 WHERE id=?1 AND status='open'",
+                    params![report_id, now],
+                )
+                .map_err(|e| server_error(format!("Не удалось закрыть жалобу: {e}")))?;
+            }
+            "remove" => {
+                conn.execute(
+                    "UPDATE workshop_items SET status='rejected', updated_at=?2, moderation_note='Скрыто по жалобе сообщества' WHERE id=?1",
+                    params![item_id, now],
+                )
+                .map_err(|e| server_error(format!("Не удалось скрыть работу: {e}")))?;
+                conn.execute(
+                    "UPDATE workshop_reports SET status='removed', resolved_at=?2 WHERE item_id=?1 AND status='open'",
+                    params![item_id, now],
+                )
+                .map_err(|e| server_error(format!("Не удалось обновить жалобы: {e}")))?;
+            }
+            _ => return Err(bad("Неизвестное действие по жалобе")),
+        }
+    }
+    Ok(json!({"ok": true, "action": action, "item_id": item_id}))
 }
 
 pub fn publish(app: &App, body: &Value) -> ApiResult<Value> {

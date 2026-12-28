@@ -45,15 +45,42 @@
     urlSave: $("#ws-url-save"),
     list: $("#ws-list"),
     empty: $("#ws-empty"),
+    pubKind: $("#ws-pub-kind"),
+    pubChip: $("#ws-pub-chip"),
+    pubHint: $("#ws-pub-hint"),
     pubTitle: $("#ws-pub-title"),
     pubAuthor: $("#ws-pub-author"),
     pubTags: $("#ws-pub-tags"),
     pubDesc: $("#ws-pub-desc"),
     pubLicense: $("#ws-pub-license"),
+    pubLicenseLabel: $("#ws-pub-license-label"),
     pubSubmit: $("#ws-pub-submit"),
     pubStatus: $("#ws-pub-status"),
   };
   let searchTimer = 0;
+
+  function publishKind() {
+    return (els.pubKind && els.pubKind.value) || "theme";
+  }
+
+  function updatePublishKindUi() {
+    const kind = publishKind();
+    const isMacros = kind === "macros";
+    if (els.pubChip) els.pubChip.textContent = isMacros ? "Макросы" : "Тема";
+    if (els.pubSubmit) els.pubSubmit.textContent = isMacros ? "Опубликовать набор макросов" : "Опубликовать тему";
+    if (els.pubHint) {
+      els.pubHint.textContent = isMacros
+        ? "Все сохранённые макросы DeskPilot будут упакованы в JSON-пакет deskpilot.package/1 (kind: macros) и отправлены на модерацию в Мастерскую."
+        : "Текущая тема оформления DeskPilot (тёмная/светлая, акценты, цвета фона, свечение, плотность) будет упакована в JSON-пакет deskpilot.package/1 и отправлена на модерацию в Мастерскую.";
+    }
+    if (els.pubTitle) els.pubTitle.placeholder = isMacros ? "Название набора макросов" : "Название темы";
+    if (els.pubDesc) els.pubDesc.placeholder = isMacros ? "Что делают макросы и как их использовать" : "Описание темы";
+    if (els.pubLicenseLabel) {
+      els.pubLicenseLabel.textContent = isMacros
+        ? "Подтверждаю, что это мои макросы (или у меня есть право их публиковать), и согласен с правилами мастерской."
+        : "Подтверждаю, что это моя тема (или у меня есть право её публиковать), и согласен с правилами мастерской.";
+    }
+  }
 
   function setStatus(text) {
     if (els.status) els.status.textContent = text || "";
@@ -72,11 +99,14 @@
       const kind = KIND_LABEL[item.kind] || item.kind_label || item.kind || "";
       const desc = item.description ? esc(String(item.description).slice(0, 300)) : "Без описания";
       const tags = (Array.isArray(item.tags) ? item.tags : []).slice(0, 4).map((t) => `<span class="ws-tag">#${esc(t)}</span>`).join("");
+      const ratingAvg = Number(item.rating_avg) || 0;
+      const ratingCount = Number(item.rating_count) || 0;
+      const ratingText = ratingCount ? `${ratingAvg.toFixed(1)} (${ratingCount})` : "—";
       return `<article class="ws-card" data-id="${esc(item.id)}">
         <div class="ws-cover"><div class="ws-cover-text"><span>${esc(item.app_label || "DeskPilot")}</span><b>${esc(String(item.title || "").slice(0, 26))}</b></div><span class="ws-kind">${esc(kind)}</span></div>
         <div class="ws-card-body">
           <h3 class="ws-card-title">${esc(item.title || "")}</h3>
-          <div class="ws-meta"><span>${esc(item.author || "")}</span><span>↓ ${esc(item.downloads || 0)} · ♥ ${esc(item.likes || 0)}</span></div>
+          <div class="ws-meta"><span>${esc(item.author || "")}</span><span title="Рейтинг">★ ${esc(ratingText)} · ↓ ${esc(item.downloads || 0)} · ♥ ${esc(item.likes || 0)}</span></div>
           <p class="ws-desc">${desc}</p>
           ${tags ? `<div class="ws-tags">${tags}</div>` : ""}
           <div class="row ws-card-actions">
@@ -171,35 +201,64 @@
     }
   }
 
-  async function publishTheme() {
+  async function buildMacroPackage() {
+    const list = await invoke("cmd_macro_list");
+    const macros = Array.isArray(list) ? list : [];
+    if (!macros.length) throw new Error("В библиотеке нет сохранённых макросов для публикации.");
+    const out = [];
+    for (const summary of macros.slice(0, 100)) {
+      const json = await invoke("cmd_macro_export_json", { id: summary.id });
+      if (typeof json !== "string") continue;
+      const obj = JSON.parse(json);
+      if (obj && Array.isArray(obj.events)) out.push(obj);
+    }
+    if (!out.length) throw new Error("Не удалось подготовить макросы к публикации.");
+    return out;
+  }
+
+  async function publishWork() {
+    const kind = publishKind();
+    const isMacros = kind === "macros";
     const title = els.pubTitle ? els.pubTitle.value.trim() : "";
     const author = els.pubAuthor ? els.pubAuthor.value.trim() : "";
     const desc = els.pubDesc ? els.pubDesc.value.trim() : "";
     const tags = els.pubTags ? els.pubTags.value.split(",").map((x) => x.trim()).filter(Boolean) : [];
     const fail = (msg) => { if (els.pubStatus) els.pubStatus.textContent = msg; };
-    if (title.length < 3) return fail("Укажите название темы (не короче 3 символов).");
+    if (title.length < 3) return fail(isMacros ? "Укажите название набора макросов (не короче 3 символов)." : "Укажите название темы (не короче 3 символов).");
     if (author.length < 2) return fail("Укажите автора.");
     if (!els.pubLicense || !els.pubLicense.checked) return fail("Подтвердите авторство и согласие с правилами.");
     if (els.pubSubmit) els.pubSubmit.disabled = true;
     fail("Отправляем…");
     try {
-      const cur = await invoke("cmd_get_settings");
-      const settings = (cur && cur.settings) || window.__settings || {};
-      const theme = {};
-      for (const key of THEME_KEYS) {
-        if (settings[key] !== undefined) theme[key] = settings[key];
+      let pkg;
+      if (isMacros) {
+        const macros = await buildMacroPackage();
+        pkg = { format: "deskpilot.package/1", kind: "macros", name: title, version: "1.0.0", macros };
+      } else {
+        const cur = await invoke("cmd_get_settings");
+        const settings = (cur && cur.settings) || window.__settings || {};
+        const theme = {};
+        for (const key of THEME_KEYS) {
+          if (settings[key] !== undefined) theme[key] = settings[key];
+        }
+        pkg = { format: "deskpilot.package/1", kind: "theme", name: title, version: "1.0.0", theme };
       }
-      const pkg = { format: "deskpilot.package/1", kind: "theme", name: title, version: "1.0.0", theme };
-      const b64 = utf8ToBase64(JSON.stringify(pkg));
-      const safe = title.toLowerCase().replace(/[^a-z0-9а-яё_-]+/gi, "-").replace(/^-+|-+$/g, "").slice(0, 50) || "deskpilot-theme";
+      const raw = JSON.stringify(pkg);
+      if (isMacros && raw.length > 2 * 1024 * 1024) throw new Error("Набор макросов больше 2 МБ");
+      const b64 = utf8ToBase64(raw);
+      const safe = title.toLowerCase().replace(/[^a-z0-9а-яё_-]+/gi, "-").replace(/^-+|-+$/g, "").slice(0, 50)
+        || (isMacros ? "deskpilot-macros" : "deskpilot-theme");
       const res = await invoke("cmd_workshop_publish", {
         payload: {
-          app: "deskpilot", kind: "theme", title, description: desc, author, version: "1.0.0", tags,
+          app: "deskpilot", kind, title, description: desc, author, version: "1.0.0", tags,
           license_accepted: true, package_name: safe + ".json", package_base64: b64,
         },
       });
       if (res && res.id) {
-        fail((res.status === "approved" ? "Тема опубликована. Номер: " : "Отправлено на модерацию. Номер: ") + res.id);
+        const published = res.status === "approved"
+          ? (isMacros ? "Набор макросов опубликован" : "Тема опубликована")
+          : "Отправлено на модерацию";
+        fail(published + ". Номер: " + res.id);
         state.loaded = false;
         load();
       } else {
@@ -259,7 +318,9 @@
       const likeBtn = event.target.closest("[data-ws-like]");
       if (likeBtn) like(likeBtn.dataset.wsLike);
     });
-    if (els.pubSubmit) els.pubSubmit.addEventListener("click", publishTheme);
+    if (els.pubKind) els.pubKind.addEventListener("change", updatePublishKindUi);
+    updatePublishKindUi();
+    if (els.pubSubmit) els.pubSubmit.addEventListener("click", publishWork);
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);

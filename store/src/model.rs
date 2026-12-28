@@ -26,6 +26,9 @@ fn default_true() -> bool {
 pub struct Product {
     pub id: String,
     pub name: String,
+    /// Путь к иконке приложения для витрины (например, `/assets/deskpilot-icon.png`).
+    #[serde(default)]
+    pub icon: String,
     #[serde(default)]
     pub tagline: String,
     #[serde(default)]
@@ -85,6 +88,7 @@ impl Catalog {
             p.id = p.id.trim().to_lowercase();
             p.price_rub = p.price_rub.max(0);
             p.devices = p.devices.max(1);
+            p.icon = p.icon.trim().to_string();
             p.plan = p.plan.trim().to_string();
             p.license_kind = p.license_kind.trim().to_lowercase();
             p.currency = if p.currency.trim().is_empty() {

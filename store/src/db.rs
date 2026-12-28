@@ -65,6 +65,25 @@ CREATE TABLE IF NOT EXISTS workshop_likes (
     created_at INTEGER NOT NULL,
     PRIMARY KEY (item_id, client_hash)
 );
+CREATE TABLE IF NOT EXISTS workshop_ratings (
+    item_id TEXT NOT NULL,
+    client_hash TEXT NOT NULL,
+    rating INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (item_id, client_hash)
+);
+CREATE TABLE IF NOT EXISTS workshop_reports (
+    id TEXT PRIMARY KEY,
+    item_id TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    details TEXT NOT NULL DEFAULT '',
+    reporter_hash TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open',
+    created_at INTEGER NOT NULL,
+    resolved_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_workshop_reports_status ON workshop_reports(status, created_at);
 "#;
 
 fn row_to_order(row: &Row<'_>) -> rusqlite::Result<Order> {

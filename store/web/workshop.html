@@ -7,10 +7,13 @@
   <meta name="description" content="Мастерская Aurora Desk: пользовательские обои WallScape, темы и наборы макросов DeskPilot. Скачивайте работы сообщества и публикуйте свои." />
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/workshop.css" />
+  <link rel="icon" href="/assets/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32x32.png" />
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" />
 </head>
 <body>
   <header class="site-header">
-    <a class="logo" href="/"><span class="logo-mark">AD</span><span class="logo-text">Aurora Desk</span></a>
+    <a class="logo" href="/"><img class="logo-mark" src="/assets/aurora-desk-logo.png" width="36" height="36" alt="" /><span class="logo-text">Aurora Desk</span></a>
     <nav class="nav" aria-label="Основная навигация">
       <a href="/catalog">Каталог</a>
       <a href="/workshop">Мастерская</a>
@@ -196,6 +199,32 @@
         </div>
         <p class="caption" id="ws-pub-check-result"></p>
       </div>
+    </div>
+  </div>
+
+  <!-- Обновление своей публикации -->
+  <div class="modal-backdrop" id="ws-update-modal" hidden>
+    <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="ws-update-title">
+      <button class="modal-close" type="button" id="ws-update-close" aria-label="Закрыть">×</button>
+      <div class="eyebrow">Обновление публикации</div>
+      <h2 id="ws-update-title">Обновить версию работы</h2>
+      <form id="ws-update-form" class="ws-form" novalidate>
+        <div class="ws-form-grid">
+          <label class="field"><span>Название</span><input id="ws-upd-title" type="text" maxlength="80" required></label>
+          <label class="field"><span>Версия</span><input id="ws-upd-version" type="text" maxlength="24" required></label>
+        </div>
+        <label class="field"><span>Описание</span><textarea id="ws-upd-desc" maxlength="4000"></textarea></label>
+        <div class="ws-form-grid">
+          <label class="field"><span>Новый файл (необязательно)</span><input id="ws-upd-package" type="file" accept=".wsw,.json,application/json"><span class="caption">Если не выбрать файл, останется текущий пакет.</span></label>
+          <label class="field"><span>Новая обложка (необязательно)</span><input id="ws-upd-cover" type="file" accept="image/png,image/jpeg,image/webp"><span class="caption">PNG, JPEG или WebP до 2 МБ.</span></label>
+        </div>
+        <label class="field ws-check"><input id="ws-upd-license" type="checkbox" required><span>Подтверждаю авторство и согласие с правилами. После обновления работа снова проходит модерацию.</span></label>
+        <p class="error" id="ws-upd-error" hidden></p>
+        <div class="ws-form-actions">
+          <button class="btn primary" type="submit" id="ws-upd-submit">Отправить обновление</button>
+          <button class="btn ghost" type="button" id="ws-upd-cancel">Отмена</button>
+        </div>
+      </form>
     </div>
   </div>
 

@@ -56,6 +56,7 @@
     clientId: getClientId(),
     uploads: storageGet(STORAGE_UPLOADS, []),
     lastPublished: null,
+    updating: null,
   };
 
   const els = {
@@ -104,6 +105,18 @@
     statusId: $("#ws-status-id"),
     statusToken: $("#ws-status-token"),
     statusResult: $("#ws-status-result"),
+    updateModal: $("#ws-update-modal"),
+    updateClose: $("#ws-update-close"),
+    updateForm: $("#ws-update-form"),
+    updateTitle: $("#ws-upd-title"),
+    updateVersion: $("#ws-upd-version"),
+    updateDesc: $("#ws-upd-desc"),
+    updatePackage: $("#ws-upd-package"),
+    updateCover: $("#ws-upd-cover"),
+    updateLicense: $("#ws-upd-license"),
+    updateError: $("#ws-upd-error"),
+    updateSubmit: $("#ws-upd-submit"),
+    updateCancel: $("#ws-upd-cancel"),
   };
 
   async function api(url, options) {
@@ -274,9 +287,74 @@
     }
   }
 
+  async function rateItem(itemId, rating) {
+    try {
+      const data = await api("/api/workshop/items/" + encodeURIComponent(itemId) + "/rating", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ client_id: state.clientId, rating }),
+      });
+      const item = state.items.find((i) => i.id === itemId);
+      if (item) {
+        item.rating_avg = data.rating_avg;
+        item.rating_count = data.rating_count;
+        item.my_rating = data.my_rating;
+      }
+      if (state.detailItem && state.detailItem.id === itemId) {
+        state.detailItem.rating_avg = data.rating_avg;
+        state.detailItem.rating_count = data.rating_count;
+        state.detailItem.my_rating = data.my_rating;
+        renderDetail(state.detailItem);
+      }
+    } catch (err) {
+      alert(err.message || "Не удалось сохранить оценку");
+    }
+  }
+
+  async function reportItem(itemId, reason, details, resultEl) {
+    if (resultEl) resultEl.textContent = "Отправляем…";
+    try {
+      const data = await api("/api/workshop/items/" + encodeURIComponent(itemId) + "/report", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ client_id: state.clientId, reason, details }),
+      });
+      if (resultEl) resultEl.textContent = data.duplicate ? (data.message || "Жалоба уже отправлена") : "Жалоба отправлена модератору";
+    } catch (err) {
+      if (resultEl) resultEl.textContent = err.message || "Не удалось отправить жалобу";
+    }
+  }
+
   function renderDetail(item) {
     state.detailItem = item;
     const desc = item.description ? esc(item.description) : "Автор пока не добавил описание.";
+    const ratingAvg = Number(item.rating_avg) || 0;
+    const ratingCount = Number(item.rating_count) || 0;
+    const myRating = Number(item.my_rating) || 0;
+    const starButtons = [1, 2, 3, 4, 5].map((n) =>
+      '<button type="button" class="ws-star' + (n <= myRating ? " active" : "") + '" data-rate="' + n + '" data-rate-item="' + esc(item.id) + '" title="Оценка ' + n + ' из 5" aria-label="Оценка ' + n + ' из 5">★</button>'
+    ).join("");
+    const ratingBlock =
+      '<div class="ws-rating">' +
+      '<b class="ws-rating-avg">★ ' + esc(ratingAvg ? ratingAvg.toFixed(1) : "—") + "</b>" +
+      '<span class="ws-rating-count">' + esc(ratingCount) + " " + (ratingCount === 1 ? "оценка" : "оценок") + "</span>" +
+      '<span class="ws-stars">' + starButtons + "</span>" +
+      '<span class="ws-rating-hint">' + (myRating ? "Ваша оценка: " + myRating : "Оцените работу") + "</span>" +
+      "</div>";
+    const reportBlock =
+      '<details class="ws-report">' +
+      "<summary>Пожаловаться на работу</summary>" +
+      '<div class="ws-report-body">' +
+      '<select id="ws-report-reason" class="ws-select" aria-label="Причина жалобы">' +
+      '<option value="spam">Спам или реклама</option>' +
+      '<option value="malware">Вирусы или вредоносный код</option>' +
+      '<option value="copyright">Нарушение авторских прав</option>' +
+      '<option value="adult">Нежелательный контент</option>' +
+      '<option value="other">Другое</option>' +
+      "</select>" +
+      '<textarea id="ws-report-details" class="ws-report-details" rows="2" maxlength="1000" placeholder="Подробности (необязательно)"></textarea>' +
+      '<div class="ws-report-actions"><button type="button" class="btn ghost mini" data-report-submit="' + esc(item.id) + '">Отправить жалобу</button><span class="caption" data-report-result></span></div>' +
+      "</div></details>";
     els.detailContent.innerHTML =
       '<div class="ws-detail">' +
       '<div>' +
@@ -291,6 +369,7 @@
       '<h2 id="ws-detail-title">' + esc(item.title) + "</h2>" +
       '<div class="ws-detail-meta"><span>Автор: <b>' + esc(item.author) + "</b></span><span>Версия " + esc(item.version || "1.0.0") + "</span>" +
       (item.published_at ? "<span>" + esc(formatDate(item.published_at)) + "</span>" : "") + "</div>" +
+      ratingBlock +
       '<p class="ws-detail-desc">' + desc + "</p>" +
       '<div class="ws-detail-file">' + esc(item.package_name || "package") + " · " + esc(formatSize(item.package_size)) +
       (item.sha256 ? '<br>SHA-256: ' + esc(item.sha256) : "") + "</div>" +
@@ -299,6 +378,7 @@
       '<button class="btn ghost ws-like-btn' + (item.liked ? " liked" : "") + '" type="button" data-like="' + esc(item.id) + '" aria-pressed="' + (item.liked ? "true" : "false") + '">♥ Нравится · <span data-like-button-count>' + esc(item.likes) + "</span></button>" +
       "</div>" +
       '<p class="caption">WallScape: откройте раздел «Мастерская» в приложении и нажмите «Установить» — обои появятся в библиотеке. DeskPilot: вкладка «Мастерская» → «Установить». Файл также можно скачать вручную.</p>' +
+      reportBlock +
       "</div></div>";
   }
 
@@ -443,6 +523,98 @@
     }
   }
 
+  function openUpdateModal(id) {
+    const up = state.uploads.find((u) => u && u.id === id);
+    if (!up) return;
+    state.updating = { id: up.id, token: up.token, app: up.app, title: up.title || up.id };
+    els.updateTitle.value = up.title || "";
+    els.updateVersion.value = "1.1.0";
+    els.updateDesc.value = "";
+    els.updatePackage.value = "";
+    els.updateCover.value = "";
+    els.updateLicense.checked = false;
+    els.updatePackage.accept = up.app === "wallscape" ? ".wsw,.json,application/json" : ".json,application/json";
+    els.updateError.hidden = true;
+    els.updateModal.hidden = false;
+  }
+
+  function closeUpdateModal() {
+    els.updateModal.hidden = true;
+    state.updating = null;
+    if (els.updateError) els.updateError.hidden = true;
+  }
+
+  async function submitUpdate(event) {
+    event.preventDefault();
+    if (!state.updating) return;
+    const fail = (msg) => { els.updateError.textContent = msg; els.updateError.hidden = false; };
+    els.updateError.hidden = true;
+    const title = els.updateTitle.value.trim();
+    const version = els.updateVersion.value.trim();
+    if (title.length < 3) return fail("Укажите название работы (не короче 3 символов).");
+    if (!version) return fail("Укажите версию.");
+    if (!els.updateLicense.checked) return fail("Подтвердите авторство и согласие с правилами.");
+    const pkgFile = els.updatePackage.files && els.updatePackage.files[0];
+    const coverFile = els.updateCover.files && els.updateCover.files[0];
+    if (pkgFile && pkgFile.size > state.maxMb * 1024 * 1024) return fail("Файл работы больше " + state.maxMb + " МБ.");
+    if (coverFile && coverFile.size > 2 * 1024 * 1024) return fail("Обложка больше 2 МБ.");
+    els.updateSubmit.disabled = true;
+    els.updateSubmit.textContent = "Отправляем…";
+    try {
+      const payload = {
+        manage_token: state.updating.token,
+        title,
+        description: els.updateDesc.value.trim(),
+        version,
+        license_accepted: true,
+      };
+      if (pkgFile) {
+        payload.package_name = pkgFile.name;
+        payload.package_base64 = await readFileAsDataURL(pkgFile);
+      }
+      if (coverFile) payload.cover_base64 = await readFileAsDataURL(coverFile);
+      const id = state.updating.id;
+      const app = state.updating.app;
+      const token = state.updating.token;
+      const data = await api("/api/workshop/items/" + encodeURIComponent(id) + "/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      closeUpdateModal();
+      state.uploads = state.uploads.map((u) => (u && u.id === id ? Object.assign({}, u, { title, token, app, at: Date.now() }) : u));
+      storageSet(STORAGE_UPLOADS, state.uploads);
+      renderMyUploads();
+      await load(true);
+      alert(data.status === "approved" ? "Работа обновлена и опубликована." : "Обновление отправлено на модерацию.");
+    } catch (err) {
+      fail(err.message || "Не удалось обновить публикацию");
+    } finally {
+      els.updateSubmit.disabled = false;
+      els.updateSubmit.textContent = "Отправить обновление";
+    }
+  }
+
+  async function deleteMyUpload(id) {
+    const up = state.uploads.find((u) => u && u.id === id);
+    if (!up) return;
+    if (!confirm('Удалить публикацию "' + (up.title || id) + '" из каталога? Это действие нельзя отменить.')) return;
+    try {
+      await api("/api/workshop/items/" + encodeURIComponent(id) + "/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ manage_token: up.token }),
+      });
+      state.uploads = state.uploads.filter((u) => !u || u.id !== id);
+      storageSet(STORAGE_UPLOADS, state.uploads);
+      renderMyUploads();
+      await load(true);
+      alert("Публикация удалена из каталога.");
+    } catch (err) {
+      alert(err.message || "Не удалось удалить публикацию");
+    }
+  }
+
   function renderMyUploads() {
     if (!Array.isArray(state.uploads)) state.uploads = [];
     els.mySection.hidden = state.uploads.length === 0;
@@ -454,7 +626,9 @@
         '<div><b>' + esc(up.title || up.id) + '</b><div class="ws-my-meta">' + esc(appLabel) + " · " + esc(up.id) + "</div></div>" +
         '<div class="ws-my-actions"><span class="ws-status-pill" data-my-status>не проверялось</span>' +
         '<button class="btn ghost mini" type="button" data-my-check="' + esc(up.id) + '">Проверить статус</button>' +
-        '<button class="btn ghost mini" type="button" data-my-remove="' + esc(up.id) + '">Убрать</button></div></div>'
+        '<button class="btn ghost mini" type="button" data-my-update="' + esc(up.id) + '">Обновить</button>' +
+        '<button class="btn ghost mini" type="button" data-my-delete="' + esc(up.id) + '">Удалить</button>' +
+        '<button class="btn ghost mini" type="button" data-my-remove="' + esc(up.id) + '">Убрать из списка</button></div></div>'
       );
     }).join("");
   }
@@ -561,6 +735,17 @@
     els.detailClose.addEventListener("click", closeDetail);
     els.detailModal.addEventListener("click", (e) => {
       if (e.target === els.detailModal) return closeDetail();
+      const rate = e.target.closest("[data-rate]");
+      if (rate) { rateItem(rate.dataset.rateItem, Number(rate.dataset.rate)); return; }
+      const report = e.target.closest("[data-report-submit]");
+      if (report) {
+        const box = report.closest(".ws-report-body");
+        const reasonEl = box ? box.querySelector("#ws-report-reason") : null;
+        const detailsEl = box ? box.querySelector("#ws-report-details") : null;
+        const resultEl = box ? box.querySelector("[data-report-result]") : null;
+        reportItem(report.dataset.reportSubmit, reasonEl ? reasonEl.value : "other", detailsEl ? detailsEl.value : "", resultEl);
+        return;
+      }
       const like = e.target.closest("[data-like]");
       if (like) toggleLike(like.dataset.like);
     });
@@ -568,6 +753,12 @@
     els.publishClose.addEventListener("click", closePublish);
     els.publishCancel.addEventListener("click", closePublish);
     els.publishModal.addEventListener("click", (e) => { if (e.target === els.publishModal) closePublish(); });
+    if (els.updateModal) {
+      els.updateClose.addEventListener("click", closeUpdateModal);
+      els.updateCancel.addEventListener("click", closeUpdateModal);
+      els.updateForm.addEventListener("submit", submitUpdate);
+      els.updateModal.addEventListener("click", (e) => { if (e.target === els.updateModal) closeUpdateModal(); });
+    }
     els.pubApp.addEventListener("change", updatePublishKindOptions);
     els.pubKind.addEventListener("change", () => {
       if (els.pubApp.value === "deskpilot") {
@@ -594,6 +785,10 @@
     els.myList.addEventListener("click", (e) => {
       const check = e.target.closest("[data-my-check]");
       if (check) { checkMyUpload(check.dataset.myCheck); return; }
+      const update = e.target.closest("[data-my-update]");
+      if (update) { openUpdateModal(update.dataset.myUpdate); return; }
+      const del = e.target.closest("[data-my-delete]");
+      if (del) { deleteMyUpload(del.dataset.myDelete); return; }
       const remove = e.target.closest("[data-my-remove]");
       if (remove) {
         state.uploads = state.uploads.filter((u) => u && u.id !== remove.dataset.myRemove);
@@ -607,6 +802,7 @@
       if (e.key !== "Escape") return;
       if (!els.detailModal.hidden) closeDetail();
       if (!els.publishModal.hidden) closePublish();
+      if (els.updateModal && !els.updateModal.hidden) closeUpdateModal();
     });
   }
 

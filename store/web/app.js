@@ -63,9 +63,10 @@
       const card = document.createElement("article");
       card.className = "product-card";
       const features = (p.features || []).map((f) => "<li>" + esc(f) + "</li>").join("");
+      const icon = p.icon ? '<img class="product-icon" src="' + esc(p.icon) + '" alt="" width="44" height="44" />' : "";
       card.innerHTML =
         (p.badge ? '<span class="badge">' + esc(p.badge) + "</span>" : "") +
-        '<h3 class="product-name">' + esc(p.name) + "</h3>" +
+        '<div class="product-title-row">' + icon + '<h3 class="product-name">' + esc(p.name) + "</h3></div>" +
         (p.tagline ? '<p class="product-tagline">' + esc(p.tagline) + "</p>" : "") +
         '<p class="product-description">' + esc(p.description) + "</p>" +
         (features ? '<ul class="feature-list">' + features + "</ul>" : "") +

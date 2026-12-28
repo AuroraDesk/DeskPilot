@@ -1,7 +1,8 @@
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::model::{is_valid_email, Order};
@@ -60,6 +61,27 @@ fn is_admin(app: &App, req: &Request, query: &str) -> bool {
     let from_query = query_param(query, "token");
     let got = from_header.or(from_query).unwrap_or_default();
     got.trim() == expected
+}
+
+fn rate_limit(bucket: &str, key: &str, max: usize, window_secs: i64) -> Result<(), (u16, String)> {
+    static LIMITS: OnceLock<Mutex<HashMap<String, Vec<i64>>>> = OnceLock::new();
+    let map = LIMITS.get_or_init(|| Mutex::new(HashMap::new()));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    let entries = guard.entry(format!("{bucket}:{key}")).or_default();
+    entries.retain(|t| now - *t < window_secs);
+    if entries.len() >= max {
+        return Err((429, "Слишком много запросов. Попробуйте позже.".into()));
+    }
+    entries.push(now);
+    Ok(())
+}
+
+fn remote_key(req: &Request) -> String {
+    req.remote_addr().map(|a| a.ip().to_string()).unwrap_or_else(|| "unknown".to_string())
 }
 
 fn ascii_filename(name: &str) -> String {
@@ -466,7 +488,21 @@ fn handle_workshop(app: &App, mut req: Request, method: &str, path: &str, query:
         };
     }
 
+    if method == "GET" && path == "/api/workshop/admin/reports" {
+        if !is_admin(app, &req, query) {
+            return respond_json(req, 401, json!({"error": "unauthorized"}));
+        }
+        let status = query_param(query, "status").unwrap_or_else(|| "open".into());
+        return match crate::workshop::admin_list_reports(app, &status) {
+            Ok(v) => respond_json(req, 200, v),
+            Err(e) => err_response(req, e),
+        };
+    }
+
     if method == "POST" && path == "/api/workshop/publish" {
+        if let Err(e) = rate_limit("publish", &remote_key(&req), 10, 3600) {
+            return err_response(req, e);
+        }
         let max_body = (app.cfg.workshop_max_mb as usize)
             .saturating_mul(1024 * 1024)
             .saturating_mul(4)
@@ -550,7 +586,87 @@ fn handle_workshop(app: &App, mut req: Request, method: &str, path: &str, query:
                     Err(e) => err_response(req, e),
                 };
             }
+            ("POST", Some("update")) => {
+                if let Err(e) = rate_limit("update", &remote_key(&req), 30, 3600) {
+                    return err_response(req, e);
+                }
+                let max_body = (app.cfg.workshop_max_mb as usize)
+                    .saturating_mul(1024 * 1024)
+                    .saturating_mul(4)
+                    / 3
+                    + 6 * 1024 * 1024;
+                let body = match read_json_limited(&mut req, max_body) {
+                    Ok(v) => v,
+                    Err(e) => return err_response(req, e),
+                };
+                return match crate::workshop::update_own(app, id, &body) {
+                    Ok(v) => respond_json(req, 200, v),
+                    Err(e) => err_response(req, e),
+                };
+            }
+            ("POST", Some("delete")) => {
+                if let Err(e) = rate_limit("delete", &remote_key(&req), 30, 3600) {
+                    return err_response(req, e);
+                }
+                let body = match read_json_limited(&mut req, 8192) {
+                    Ok(v) => v,
+                    Err(e) => return err_response(req, e),
+                };
+                return match crate::workshop::delete_own(app, id, &body) {
+                    Ok(v) => respond_json(req, 200, v),
+                    Err(e) => err_response(req, e),
+                };
+            }
+            ("POST", Some("rating")) => {
+                let body = match read_json_limited(&mut req, 8192) {
+                    Ok(v) => v,
+                    Err(e) => return err_response(req, e),
+                };
+                if let Err(e) = rate_limit("rating", &remote_key(&req), 120, 3600) {
+                    return err_response(req, e);
+                }
+                let client_id = body.get("client_id").and_then(|v| v.as_str()).unwrap_or("");
+                let rating = body.get("rating").and_then(|v| v.as_i64()).unwrap_or(0);
+                return match crate::workshop::rate_item(app, id, client_id, rating) {
+                    Ok(v) => respond_json(req, 200, v),
+                    Err(e) => err_response(req, e),
+                };
+            }
+            ("POST", Some("report")) => {
+                let body = match read_json_limited(&mut req, 16384) {
+                    Ok(v) => v,
+                    Err(e) => return err_response(req, e),
+                };
+                if let Err(e) = rate_limit("report", &remote_key(&req), 20, 3600) {
+                    return err_response(req, e);
+                }
+                let client_id = body.get("client_id").and_then(|v| v.as_str()).unwrap_or("");
+                let reason = body.get("reason").and_then(|v| v.as_str()).unwrap_or("");
+                let details = body.get("details").and_then(|v| v.as_str()).unwrap_or("");
+                return match crate::workshop::report_item(app, id, client_id, reason, details) {
+                    Ok(v) => respond_json(req, 200, v),
+                    Err(e) => err_response(req, e),
+                };
+            }
             _ => {}
+        }
+    }
+
+    if let Some(rest) = path.strip_prefix("/api/workshop/admin/reports/") {
+        let parts: Vec<&str> = rest.split('/').filter(|p| !p.is_empty()).collect();
+        if parts.len() == 2 && method == "POST" && parts[1] == "resolve" {
+            if !is_admin(app, &req, query) {
+                return respond_json(req, 401, json!({"error": "unauthorized"}));
+            }
+            let body = match read_json_limited(&mut req, 8192) {
+                Ok(v) => v,
+                Err(e) => return err_response(req, e),
+            };
+            let action = body.get("action").and_then(|v| v.as_str()).unwrap_or("");
+            return match crate::workshop::admin_resolve_report(app, parts[0], action) {
+                Ok(v) => respond_json(req, 200, v),
+                Err(e) => err_response(req, e),
+            };
         }
     }
 

@@ -1,3 +1,6 @@
+# Важно: на бесплатном Render локальный SQLite и файлы мастерской теряются при
+# перезапуске/редеплое. Для постоянного хранения подключите платный persistent disk
+# с mountPath /data или разверните store/docker-compose.yml на VPS.
 services:
   - type: web
     name: aurora-desk-store
@@ -27,3 +30,9 @@ services:
         sync: false
       - key: ADMIN_TOKEN
         sync: false
+      - key: WALLSCAPE_LICENSE_PRIVATE_KEY
+        sync: false
+      - key: WORKSHOP_MAX_MB
+        value: "40"
+      - key: WORKSHOP_AUTO_APPROVE
+        value: "0"

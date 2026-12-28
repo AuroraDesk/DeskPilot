@@ -597,8 +597,15 @@
           <div id="ws-empty" class="caption" hidden>Работ пока нет или ничего не найдено.</div>
         </div>
         <div class="card" style="margin-top:14px">
-          <div class="card-head"><h2>Поделиться своей темой</h2><span class="chip" id="ws-pub-chip">Оформление</span></div>
-          <p class="caption">Текущая тема оформления DeskPilot (тёмная/светлая, акценты, цвета фона, свечение, плотность) будет упакована в JSON-пакет <code>deskpilot.package/1</code> и отправлена на модерацию в Мастерскую.</p>
+          <div class="card-head"><h2>Поделиться работой</h2><span class="chip" id="ws-pub-chip">Тема</span></div>
+          <p class="caption" id="ws-pub-hint">Текущая тема оформления DeskPilot (тёмная/светлая, акценты, цвета фона, свечение, плотность) будет упакована в JSON-пакет <code>deskpilot.package/1</code> и отправлена на модерацию в Мастерскую.</p>
+          <div class="row" style="margin-top:10px;align-items:center">
+            <label class="caption" for="ws-pub-kind">Что публикуем:</label>
+            <select id="ws-pub-kind" class="text-input" style="width:auto">
+              <option value="theme">Тема оформления</option>
+              <option value="macros">Набор макросов</option>
+            </select>
+          </div>
           <div class="row" style="margin-top:10px">
             <input id="ws-pub-title" class="text-input" maxlength="80" placeholder="Название темы" style="flex:1;min-width:180px" />
             <input id="ws-pub-author" class="text-input" maxlength="60" placeholder="Автор" style="width:180px" />
@@ -607,7 +614,7 @@
             <input id="ws-pub-tags" class="text-input" maxlength="160" placeholder="Теги через запятую: тёмная, неон" style="flex:1" />
           </div>
           <textarea id="ws-pub-desc" class="text-input" rows="3" maxlength="4000" placeholder="Описание темы" style="width:100%;margin-top:10px;resize:vertical"></textarea>
-          <label class="caption ws-check"><input id="ws-pub-license" type="checkbox" /> Подтверждаю, что это моя тема (или у меня есть право её публиковать), и согласен с правилами мастерской.</label>
+          <label class="caption ws-check"><input id="ws-pub-license" type="checkbox" /> <span id="ws-pub-license-label">Подтверждаю, что это моя тема (или у меня есть право её публиковать), и согласен с правилами мастерской.</span></label>
           <div class="row" style="margin-top:10px;align-items:center">
             <button class="btn btn-primary" id="ws-pub-submit" type="button">Опубликовать тему</button>
             <span class="caption" id="ws-pub-status"></span>

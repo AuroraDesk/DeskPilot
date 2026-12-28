@@ -240,6 +240,7 @@ mod tests {
         Product {
             id: "deskpilot-pro".into(),
             name: "DeskPilot Pro".into(),
+            icon: String::new(),
             tagline: String::new(),
             description: String::new(),
             price_rub: 999,

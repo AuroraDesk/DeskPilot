@@ -1,0 +1,19 @@
+services:
+  aurora-store:
+    build:
+      context: .
+      dockerfile: store/Dockerfile
+    image: aurora-desk-store:latest
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    env_file:
+      - ./store/.env
+    environment:
+      STORE_DATA_DIR: /data
+      STORE_WORKSHOP_DIR: /data/workshop
+    volumes:
+      - aurora_store_data:/data
+
+volumes:
+  aurora_store_data:

@@ -1,5 +1,7 @@
 # Aurora Desk Store
 
+<img src="../brand/aurora-desk-logo-512.png" alt="Aurora Desk" width="96" height="96" />
+
 Мультитоварный магазин цифровых лицензий для приложений Aurora Desk: витрина, приём оплаты, автоматическая выдача Ed25519-ключей, письмо покупателю и Telegram-бот в одном Rust-сервисе.
 
 ## Что входит
@@ -153,11 +155,23 @@ Invoke-RestMethod http://localhost:8080/api/orders/$($order.order_id)
 Раздел «Мастерская» на сайте (`/workshop`) — общий каталог пользовательских работ для WallScape и DeskPilot; отдельная служебная страница модерации — `/workshop-admin`.
 
 - **Форматы:** WallScape — `.wsw` с `format: "wallscape.wallpaper/1"` (пресет студии) или `wallscape.web/1` (текстовые файлы веб-обоев); DeskPilot — JSON `deskpilot.package/1` с `kind: "theme"` или `"macros"`.
-- **API:** `GET /api/workshop/items` (фильтры `app`, `kind`, `q`, `sort`, `limit`, `offset`, `client_id`), `GET /api/workshop/items/{id}`, `/cover`, `/download`, `POST /api/workshop/items/{id}/like`, `POST /api/workshop/items/{id}/status`, `POST /api/workshop/publish`; модерация: `GET /api/workshop/admin/items?status=pending` и `POST /api/workshop/admin/items/{id}/approve|reject` с заголовком `X-Admin-Token`.
-- **Модерация:** новые публикации получают статус `pending` и попадают в каталог только после `approve`. Для локального теста можно включить `WORKSHOP_AUTO_APPROVE=1`.
-- **Хранение:** пакеты и обложки лежат в `store/data/workshop/<id>/`, метаданные — в таблицах `workshop_items` и `workshop_likes` SQLite. На бесплатном Render без постоянного диска файлы и БД теряются при перезапуске — для постоянной работы нужен volume/VPS.
+- **API:** `GET /api/workshop/items` (фильтры `app`, `kind`, `q`, `sort`, `limit`, `offset`, `client_id`; в ответе `rating_avg`, `rating_count`, `my_rating`, `liked`), `GET /api/workshop/items/{id}`, `/cover`, `/download`, `POST /api/workshop/items/{id}/like`, `/rating` (`{client_id, rating: 1..5}`), `/report` (`{client_id, reason, details}`), `/status`, `/update` (новый пакет/обложка/версия по `manage_token`), `/delete` (скрыть и удалить файлы автором), `POST /api/workshop/publish`.
+- **Модерация и жалобы:** `GET /api/workshop/admin/items?status=pending|approved|rejected|deleted|all`, `POST /api/workshop/admin/items/{id}/approve|reject`, `GET /api/workshop/admin/reports?status=open`, `POST /api/workshop/admin/reports/{id}/resolve` (`{action: "dismiss"|"remove"}`), скачивание пакета модератором `/api/workshop/admin/items/{id}/download`; заголовок `X-Admin-Token` или `?token=`.
+- **Защита:** встроенные лимиты запросов (публикация, обновление, оценка, жалоба), проверка форматов и запрет исполняемых файлов в веб-обоях, жалобы дедуплицируются по устройству; новые публикации и обновления получают статус `pending` и попадают в каталог только после `approve`. Для локального теста можно включить `WORKSHOP_AUTO_APPROVE=1`.
+- **Хранение:** пакеты и обложки лежат в `store/data/workshop/<id>/`, метаданные — в таблицах `workshop_items`, `workshop_likes`, `workshop_ratings`, `workshop_reports` SQLite. На бесплатном Render без постоянного диска файлы и БД теряются при перезапуске — для постоянной работы используйте `docker-compose.yml` на VPS (volume `/data`) или платный persistent disk Render с `mountPath: /data`.
 - **Переменные:** `STORE_WORKSHOP_DIR` (папка файлов), `WORKSHOP_MAX_MB` (лимит пакета, по умолчанию 40 МБ), `WORKSHOP_AUTO_APPROVE=0|1`.
 - **Приложения:** WallScape подключается к адресу сайта из «Студия / Мастерская → Адрес мастерской», DeskPilot — из вкладки «Мастерская → Адрес мастерской`. По умолчанию используется `https://aurora-desk-store.onrender.com`; адрес можно сменить на свой домен или `http://localhost:8080` для теста.
+
+## Постоянное хранение и деплой
+
+Для VPS/сервера с Docker в корне репозитория есть `docker-compose.yml`:
+
+```bash
+cp store/.env.example store/.env   # заполните PUBLIC_BASE_URL, ADMIN_TOKEN, ключи и платежи
+docker compose up -d --build
+```
+
+Том `aurora_store_data` монтируется в `/data` (там `store.db`, outbox, пакеты мастерской), поэтому заказы, лицензии и работы переживают перезапуск контейнера. На Render подключите persistent disk с `mountPath: /data` и переменную `STORE_DATA_DIR=/data`; без диска данные на бесплатном тарифе не сохраняются. `render.yaml` дополнен `WORKSHOP_MAX_MB=40`, `WORKSHOP_AUTO_APPROVE=0` и `WALLSCAPE_LICENSE_PRIVATE_KEY`.
 
 ## Безопасность
 

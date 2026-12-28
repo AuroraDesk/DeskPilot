@@ -7,7 +7,8 @@
     String(value == null ? "" : value).replace(/[&<>"']/g, (ch) => ({
       "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
     }[ch]));
-  const STATUS_LABEL = { approved: "Опубликовано", pending: "На модерации", rejected: "Отклонено" };
+  const STATUS_LABEL = { approved: "Опубликовано", pending: "На модерации", rejected: "Отклонено", deleted: "Удалено автором" };
+  const REPORT_STATUS = { open: "Открыта", dismissed: "Отклонена", removed: "Работа скрыта" };
   const STORAGE_KEY = "aurora_admin_token";
 
   const state = { token: "", status: "pending", loading: false };
@@ -91,15 +92,65 @@
     }).join("");
   }
 
+  function renderReports(items) {
+    if (!items.length) {
+      els.list.innerHTML = '<div class="admin-empty">Открытых жалоб нет.</div>';
+      return;
+    }
+    els.list.innerHTML = items.map((r) => {
+      const date = r.created_at ? new Date(r.created_at * 1000).toLocaleString("ru-RU") : "";
+      const itemLabel = r.item_title ? esc(r.item_title) : esc(r.item_id);
+      return (
+        '<article class="admin-item">' +
+        '<div class="admin-item-head"><div>' +
+        '<h3 class="admin-item-title">Жалоба на «' + itemLabel + '»</h3>' +
+        '<div class="admin-item-meta">' + esc(r.reason_label || r.reason) + " · ID работы: " + esc(r.item_id) +
+        (r.app ? " · " + esc(r.app) : "") + (r.kind ? " / " + esc(r.kind) : "") + (date ? " · " + esc(date) : "") + "</div>" +
+        "</div>" +
+        '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
+        '<span class="ws-status-pill">' + esc(REPORT_STATUS[r.status] || r.status) + "</span>" +
+        (r.item_status ? '<span class="ws-status-pill ' + esc(r.item_status) + '">' + esc(STATUS_LABEL[r.item_status] || r.item_status) + "</span>" : "") +
+        "</div></div>" +
+        (r.details ? '<p class="admin-item-desc">' + esc(r.details) + "</p>" : "") +
+        '<div class="admin-item-actions">' +
+        '<button class="btn ghost mini" type="button" data-dismiss-report="' + esc(r.id) + '">Отклонить жалобу</button>' +
+        '<button class="btn primary mini" type="button" data-remove-report="' + esc(r.id) + '">Скрыть работу</button>' +
+        "</div></article>"
+      );
+    }).join("");
+  }
+
+  async function fetchAndRender() {
+    if (state.status === "reports") {
+      const data = await api("/api/workshop/admin/reports?status=open");
+      renderReports(Array.isArray(data.items) ? data.items : []);
+    } else {
+      const data = await api("/api/workshop/admin/items?status=" + encodeURIComponent(state.status));
+      renderItems(Array.isArray(data.items) ? data.items : []);
+    }
+  }
+
+  async function resolveReport(id, action) {
+    try {
+      await api("/api/workshop/admin/reports/" + encodeURIComponent(id) + "/resolve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      await load();
+    } catch (err) {
+      showError(err.message || "Не удалось обработать жалобу");
+    }
+  }
+
   async function load() {
     if (!state.token) return;
     if (state.loading) return;
     state.loading = true;
     showError("");
-    els.list.innerHTML = '<div class="admin-empty">Загружаем публикации…</div>';
+    els.list.innerHTML = '<div class="admin-empty">Загружаем данные…</div>';
     try {
-      const data = await api("/api/workshop/admin/items?status=" + encodeURIComponent(state.status));
-      renderItems(Array.isArray(data.items) ? data.items : []);
+      await fetchAndRender();
     } catch (err) {
       if (err.message === "unauthorized") {
         showError("Неверный токен администратора.");
@@ -148,9 +199,8 @@
     setToken(token);
     showError("");
     try {
-      const data = await api("/api/workshop/admin/items?status=" + encodeURIComponent(state.status));
+      await fetchAndRender();
       showAuth(true);
-      renderItems(Array.isArray(data.items) ? data.items : []);
     } catch (err) {
       if (err.message === "unauthorized") {
         showError("Неверный токен администратора.");
@@ -181,6 +231,13 @@
     if (reject) {
       const input = els.list.querySelector('[data-reason="' + reject.dataset.reject + '"]');
       moderate(reject.dataset.reject, "reject", input ? input.value.trim() : "");
+      return;
+    }
+    const dismiss = e.target.closest("[data-dismiss-report]");
+    if (dismiss) { resolveReport(dismiss.dataset.dismissReport, "dismiss"); return; }
+    const removeReport = e.target.closest("[data-remove-report]");
+    if (removeReport) {
+      if (confirm("Скрыть работу из каталога по жалобе?")) resolveReport(removeReport.dataset.removeReport, "remove");
     }
   });
 
@@ -189,9 +246,8 @@
     if (token) {
       state.token = token;
       try {
-        const data = await api("/api/workshop/admin/items?status=" + encodeURIComponent(state.status));
+        await fetchAndRender();
         showAuth(true);
-        renderItems(Array.isArray(data.items) ? data.items : []);
       } catch (err) {
         setToken("");
         showAuth(false);

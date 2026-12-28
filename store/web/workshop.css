@@ -196,3 +196,17 @@
 .admin-item-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; align-items: center; }
 .admin-reject-input { flex: 1; min-width: 180px; background: rgba(5, 9, 20, 0.65); border: 1px solid var(--border); border-radius: 9px; color: var(--text); padding: 8px 10px; font: inherit; font-size: 12.5px; }
 .admin-empty { padding: 30px; text-align: center; color: var(--muted); border: 1px dashed var(--border); border-radius: 16px; }
+
+/* Рейтинги и жалобы */
+.ws-rating { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0; font-size: 12.5px; color: var(--muted); }
+.ws-rating-avg { color: #fbbf24; font-size: 16px; }
+.ws-stars { display: inline-flex; gap: 1px; }
+.ws-star { background: none; border: none; padding: 0 1px; color: rgba(255, 255, 255, 0.25); font-size: 19px; line-height: 1; cursor: pointer; }
+.ws-star:hover, .ws-star.active { color: #fbbf24; }
+.ws-rating-hint { font-size: 11.5px; color: var(--muted); }
+.ws-report { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 12.5px; color: var(--muted); }
+.ws-report summary { cursor: pointer; user-select: none; }
+.ws-report-body { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.ws-report-details { width: 100%; min-height: 56px; resize: vertical; background: rgba(5, 9, 20, 0.65); border: 1px solid var(--border); border-radius: 10px; color: var(--text); padding: 8px 10px; font: inherit; font-size: 12.5px; }
+.ws-report-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ws-report-actions .caption { color: var(--muted); }
