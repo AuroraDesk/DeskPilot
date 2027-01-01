@@ -19,6 +19,31 @@ pub fn is_active() -> bool {
     FULLSCREEN_ACTIVE.load(Ordering::Relaxed)
 }
 
+const WS_CAPTION_BITS: u32 = 0x00C0_0000; // WS_BORDER | WS_DLGFRAME
+const WS_POPUP_BIT: u32 = 0x8000_0000;
+
+/// Полноэкранное ли окно: занимает весь монитор и либо без заголовка, либо
+/// безрамочное всплывающее (WS_POPUP), либо перекрывает область панели задач.
+/// Игры вроде Dota 2 держат полноэкранное окно SDL_app с битом WS_CAPTION,
+/// поэтому одной проверки на отсутствие заголовка недостаточно; обычное
+/// развёрнутое окно с заголовком не имеет WS_POPUP и не заходит на панель задач.
+fn is_fullscreen_window(
+    style: u32,
+    wr: (i32, i32, i32, i32),
+    mon: (i32, i32, i32, i32),
+    work: (i32, i32, i32, i32),
+) -> bool {
+    let covers_monitor =
+        wr.0 <= mon.0 + 2 && wr.1 <= mon.1 + 2 && wr.2 >= mon.2 - 2 && wr.3 >= mon.3 - 2;
+    if !covers_monitor {
+        return false;
+    }
+    let has_caption = (style & WS_CAPTION_BITS) == WS_CAPTION_BITS;
+    let is_popup = (style & WS_POPUP_BIT) != 0;
+    let covers_taskbar = wr.3 > work.3 + 2 || wr.2 > work.2 + 2 || wr.0 < work.0 - 2 || wr.1 < work.1 - 2;
+    !has_caption || is_popup || covers_taskbar
+}
+
 #[cfg(windows)]
 fn detect_fullscreen() -> bool {
     use windows::Win32::Foundation::RECT;
@@ -27,7 +52,7 @@ fn detect_fullscreen() -> bool {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowRect,
-        GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_STYLE, WS_CAPTION,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_STYLE,
     };
 
     unsafe {
@@ -60,12 +85,7 @@ fn detect_fullscreen() -> bool {
                 return false;
             }
         }
-        // У обычного развёрнутого окна остаётся заголовок; полноэкранные окна
-        // браузеров, плееров и игр — безрамочные (WS_CAPTION отсутствует).
         let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
-        if (style & WS_CAPTION.0) == WS_CAPTION.0 {
-            return false;
-        }
         let mut wr = RECT {
             left: 0,
             top: 0,
@@ -95,11 +115,12 @@ fn detect_fullscreen() -> bool {
         if !GetMonitorInfoW(hmon, &mut mi).as_bool() {
             return false;
         }
-        let mon = mi.rcMonitor;
-        wr.left <= mon.left + 2
-            && wr.top <= mon.top + 2
-            && wr.right >= mon.right - 2
-            && wr.bottom >= mon.bottom - 2
+        is_fullscreen_window(
+            style,
+            (wr.left, wr.top, wr.right, wr.bottom),
+            (mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right, mi.rcMonitor.bottom),
+            (mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom),
+        )
     }
 }
 
@@ -138,4 +159,44 @@ pub fn start(app: AppHandle) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Dota 2: класс SDL_app, окно 0,0-1920x1080, стиль 0x96CA0000 (WS_POPUP + WS_CAPTION).
+    const DOTA_STYLE: u32 = 0x96CA_0000;
+    const MON: (i32, i32, i32, i32) = (0, 0, 1920, 1080);
+    const WORK: (i32, i32, i32, i32) = (0, 0, 1920, 1040);
+
+    #[test]
+    fn detects_fullscreen_game_window_with_caption_and_popup() {
+        assert!(is_fullscreen_window(DOTA_STYLE, (0, 0, 1920, 1080), MON, WORK));
+    }
+
+    #[test]
+    fn borderless_fullscreen_without_caption_detected() {
+        let style = 0x9000_0000u32; // WS_POPUP | WS_VISIBLE, без заголовка
+        assert!(is_fullscreen_window(style, (0, 0, 1920, 1080), MON, WORK));
+        assert!(is_fullscreen_window(0, (-1, -1, 1921, 1081), MON, WORK));
+    }
+
+    #[test]
+    fn maximized_normal_window_is_not_fullscreen() {
+        let style = 0x16CF_0000u32; // WS_OVERLAPPEDWINDOW | WS_MAXIMIZE
+        assert!(!is_fullscreen_window(style, (-8, -8, 1928, 1032), MON, WORK));
+        assert!(!is_fullscreen_window(0x00CF_0000, (0, 0, 1920, 1040), MON, WORK));
+    }
+
+    #[test]
+    fn small_or_windowed_windows_are_not_fullscreen() {
+        assert!(!is_fullscreen_window(DOTA_STYLE, (100, 100, 900, 700), MON, WORK));
+        assert!(!is_fullscreen_window(0x00CF_0000, (0, 0, 1280, 720), MON, WORK));
+    }
+
+    #[test]
+    fn caption_window_covering_taskbar_is_fullscreen() {
+        assert!(is_fullscreen_window(0x00CF_0000, (0, 0, 1920, 1080), MON, WORK));
+    }
 }
