@@ -30,6 +30,10 @@ pub fn create_order_with_payment(
                 "Укажите корректный код устройства WallScape (XXXX-XXXX-XXXX-XXXX из «Настройки → Лицензия»)"
                     .to_string()
             })?
+    } else if product.license_kind == "deskpilot" {
+        crate::license::normalize_deskpilot_machine_code(device_code.unwrap_or("")).ok_or_else(
+            || "Укажите код устройства DeskPilot (XXXX-XXXX-XXXX-XXXX из «Настройки → Лицензия»)".to_string(),
+        )?
     } else {
         String::new()
     };

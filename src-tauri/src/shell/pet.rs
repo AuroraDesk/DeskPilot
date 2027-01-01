@@ -1,7 +1,8 @@
 //! Питомцы рабочего стола: отдельное прозрачное окно поверх всех окон,
 //! выбор персонажа, масштаб, перетаскивание и «гуляние» по экрану.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -10,6 +11,56 @@ use crate::core::config::AppSettings;
 use crate::data::AppState;
 
 const PET_BASE: f64 = 190.0;
+
+/// Маска непрозрачных пикселей питомца (0/1), приходит из окна питомца после отрисовки.
+struct PetMask {
+    w: usize,
+    h: usize,
+    solid: Vec<u8>,
+}
+
+static PET_MASK: Mutex<PetMask> = Mutex::new(PetMask { w: 0, h: 0, solid: Vec::new() });
+static PET_DRAGGING: AtomicBool = AtomicBool::new(false);
+
+/// Попадает ли точка (u, v — доли окна 0..1) в непрозрачный контур питомца.
+/// Пока маска не пришла, окно ведёт себя как раньше — кликабельно целиком.
+fn mask_hit(mask: &PetMask, u: f64, v: f64) -> bool {
+    if mask.w == 0 || mask.h == 0 || mask.solid.len() != mask.w * mask.h {
+        return true;
+    }
+    if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
+        return false;
+    }
+    let mx = ((u * mask.w as f64).floor() as usize).min(mask.w - 1);
+    let my = ((v * mask.h as f64).floor() as usize).min(mask.h - 1);
+    mask.solid[my * mask.w + mx] != 0
+}
+
+#[cfg(windows)]
+mod win {
+    #[repr(C)]
+    #[derive(Default, Clone, Copy)]
+    pub struct Point {
+        pub x: i32,
+        pub y: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Default, Clone, Copy)]
+    pub struct Rect {
+        pub left: i32,
+        pub top: i32,
+        pub right: i32,
+        pub bottom: i32,
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        pub fn GetCursorPos(pt: *mut Point) -> i32;
+        pub fn IsWindowVisible(hwnd: isize) -> i32;
+        pub fn GetWindowRect(hwnd: isize, rect: *mut Rect) -> i32;
+    }
+}
 
 pub fn window_size(scale_pct: u32) -> f64 {
     (PET_BASE * scale_pct.clamp(60, 140) as f64 / 100.0).round().max(120.0)
@@ -194,6 +245,99 @@ pub fn cmd_pet_reset_position(app: AppHandle) {
     let _ = app.emit("settings-updated", &s);
 }
 
+/// Принимает от окна питомца маску непрозрачных пикселей (base64, по байту 0/1 на пиксель).
+#[tauri::command]
+pub fn cmd_pet_set_mask(width: u32, height: u32, data: String) -> Result<(), String> {
+    use base64::Engine as _;
+    let w = width as usize;
+    let h = height as usize;
+    if w == 0 || h == 0 || w > 512 || h > 512 {
+        return Err("Некорректный размер маски".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data.trim())
+        .map_err(|_| "Некорректная маска".to_string())?;
+    if bytes.len() != w * h {
+        return Err("Размер маски не совпадает с шириной и высотой".into());
+    }
+    let mut m = PET_MASK.lock().unwrap_or_else(|e| e.into_inner());
+    m.w = w;
+    m.h = h;
+    m.solid = bytes.into_iter().map(|b| if b != 0 { 1 } else { 0 }).collect();
+    Ok(())
+}
+
+/// Пока окно питомца перетаскивают, не отдаём его систему (клики остаются за питомцем).
+#[tauri::command]
+pub fn cmd_pet_set_dragging(window: tauri::WebviewWindow, dragging: bool) {
+    PET_DRAGGING.store(dragging, Ordering::SeqCst);
+    if dragging {
+        let _ = window.set_ignore_cursor_events(false);
+    }
+}
+
+/// Следит за курсором: прозрачные пиксели окна питомца пропускают клики,
+/// хитбокс работает только по контуру питомца.
+pub fn start_hit_test_watcher(app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        #[cfg(windows)]
+        {
+            let mut hwnd: isize = 0;
+            let mut last_ignore: Option<bool> = None;
+            loop {
+                if hwnd == 0 {
+                    hwnd = app
+                        .get_webview_window("pet")
+                        .and_then(|w| w.hwnd().ok())
+                        .map(|h| h.0 as isize)
+                        .unwrap_or(0);
+                    if hwnd == 0 {
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                        continue;
+                    }
+                }
+                if unsafe { win::IsWindowVisible(hwnd) } == 0 {
+                    last_ignore = None;
+                    std::thread::sleep(std::time::Duration::from_millis(120));
+                    continue;
+                }
+                let ignore = if PET_DRAGGING.load(Ordering::SeqCst) {
+                    false
+                } else {
+                    let mut rect = win::Rect::default();
+                    let mut pt = win::Point::default();
+                    let ok_rect = unsafe { win::GetWindowRect(hwnd, &mut rect) } != 0;
+                    let ok_pt = unsafe { win::GetCursorPos(&mut pt) } != 0;
+                    if ok_rect && ok_pt && rect.right > rect.left && rect.bottom > rect.top {
+                        let w = (rect.right - rect.left) as f64;
+                        let h = (rect.bottom - rect.top) as f64;
+                        let u = (pt.x - rect.left) as f64 / w;
+                        let v = (pt.y - rect.top) as f64 / h;
+                        let hit = {
+                            let m = PET_MASK.lock().unwrap_or_else(|e| e.into_inner());
+                            mask_hit(&m, u, v)
+                        };
+                        !hit
+                    } else {
+                        false
+                    }
+                };
+                if last_ignore != Some(ignore) {
+                    if let Some(w) = app.get_webview_window("pet") {
+                        let _ = w.set_ignore_cursor_events(ignore);
+                    }
+                    last_ignore = Some(ignore);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(30));
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = app;
+        }
+    });
+}
+
 /// Сохранить загруженное пользователем изображение питомца (data URL)
 /// в папку данных приложения и вернуть путь к файлу.
 #[tauri::command]
@@ -241,4 +385,33 @@ pub fn cmd_pet_upload_image(app: AppHandle, data: String) -> Result<String, Stri
     let path = dir.join(format!("custom-{ts}.{ext}"));
     std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
     Ok(path.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mask_hit_uses_contour_not_full_rect() {
+        // 10x10: непрозрачен только центр (4..6, 4..6)
+        let mut solid = vec![0u8; 100];
+        for y in 4..6 {
+            for x in 4..6 {
+                solid[y * 10 + x] = 1;
+            }
+        }
+        let m = PetMask { w: 10, h: 10, solid };
+        assert!(mask_hit(&m, 0.5, 0.5));
+        assert!(!mask_hit(&m, 0.05, 0.05));
+        assert!(!mask_hit(&m, 0.95, 0.95));
+        assert!(!mask_hit(&m, 1.0, 0.5));
+        assert!(!mask_hit(&m, -0.1, 0.5));
+    }
+
+    #[test]
+    fn empty_mask_keeps_whole_window_clickable() {
+        let m = PetMask { w: 0, h: 0, solid: Vec::new() };
+        assert!(mask_hit(&m, 0.1, 0.1));
+        assert!(mask_hit(&m, 0.5, 0.5));
+    }
 }

@@ -252,6 +252,7 @@ pub fn run() {
             shell::panel::apply_panel_size(app.handle(), &saved);
             shell::battery::apply_bar(app.handle(), &saved);
             shell::pet::apply(app.handle(), &saved);
+            shell::pet::start_hit_test_watcher(app.handle().clone());
             shell::desk::apply(app.handle(), &saved);
             shell::battery::start(app.handle().clone());
             shell::fullscreen::start(app.handle().clone());
@@ -473,6 +474,8 @@ cmd_show_window,
             shell::pet::cmd_pet_save_position,
             shell::pet::cmd_pet_reset_position,
             shell::pet::cmd_pet_upload_image,
+            shell::pet::cmd_pet_set_mask,
+            shell::pet::cmd_pet_set_dragging,
             shell::desk::cmd_desk_state,
             shell::desk::cmd_desk_save,
             shell::desk::cmd_desk_scan,

@@ -5811,6 +5811,157 @@ async function initPetWindow() {
       osc.stop(now + 0.16);
     } catch (_) { /* звук недоступен */ }
   }
+  // ---- Хитбокс питомца только по контуру ----
+  // Растеризуем текущего питомца (SVG-спрайт или свою картинку) в маску непрозрачных
+  // пикселей 160×160 и отправляем в Rust: прозрачные участки окна пропускают клики.
+  const PET_MASK_SIZE = 160;
+  let petMaskSeq = 0;
+  let petMaskTimer = null;
+
+  function petMaskLoadImage(url) {
+    return new Promise((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => reject(new Error("pet mask image load failed"));
+      im.src = url;
+    });
+  }
+
+  function petMaskBase64(bytes) {
+    let bin = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+
+  // Расширяет маску на radius пикселей, чтобы дыхание/взмахи хвоста и крыльев
+  // не выходили за пределы хитбокса.
+  function petMaskDilate(bits, w, h, radius) {
+    if (!radius) return bits;
+    const out = new Uint8Array(bits.length);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (!bits[y * w + x]) continue;
+        const y0 = Math.max(0, y - radius), y1 = Math.min(h - 1, y + radius);
+        const x0 = Math.max(0, x - radius), x1 = Math.min(w - 1, x + radius);
+        for (let yy = y0; yy <= y1; yy++) {
+          for (let xx = x0; xx <= x1; xx++) out[yy * w + xx] = 1;
+        }
+      }
+    }
+    return out;
+  }
+
+  async function petMaskSend(bits, width, height) {
+    try { await invoke("cmd_pet_set_mask", { width, height, data: petMaskBase64(bits) }); } catch (_) {}
+  }
+
+  async function buildPetMask() {
+    if (!charEl) return;
+    const seq = ++petMaskSeq;
+    const W = PET_MASK_SIZE, H = PET_MASK_SIZE;
+    const cv = document.createElement("canvas");
+    cv.width = W;
+    cv.height = H;
+    const ctx = cv.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return;
+    ctx.clearRect(0, 0, W, H);
+    const svgEl = charEl.querySelector("svg");
+    const imgEl = charEl.querySelector("img.pet-custom-img");
+    let fallbackRect = null;
+    try {
+      if (svgEl) {
+        const clone = svgEl.cloneNode(true);
+        clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+        clone.setAttribute("width", String(W));
+        clone.setAttribute("height", String(H));
+        const svgText = new XMLSerializer().serializeToString(clone);
+        const url = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svgText);
+        const im = await petMaskLoadImage(url);
+        if (seq !== petMaskSeq) return;
+        ctx.drawImage(im, 0, 0, W, H);
+        fallbackRect = [0, 0, W, H];
+      } else if (imgEl) {
+        if (!(imgEl.complete && imgEl.naturalWidth > 0)) {
+          await new Promise((resolve) => {
+            const done = () => resolve();
+            imgEl.addEventListener("load", done, { once: true });
+            imgEl.addEventListener("error", done, { once: true });
+            setTimeout(done, 2500);
+          });
+        }
+        if (seq !== petMaskSeq) return;
+        const iw = imgEl.naturalWidth || W, ih = imgEl.naturalHeight || H;
+        const s = Math.min(W / iw, H / ih);
+        const dw = iw * s, dh = ih * s;
+        const dx = (W - dw) / 2, dy = (H - dh) / 2;
+        fallbackRect = [dx, dy, dw, dh];
+        let pixelOk = false;
+        try {
+          ctx.drawImage(imgEl, dx, dy, dw, dh);
+          ctx.getImageData(0, 0, 1, 1);
+          pixelOk = true;
+        } catch (_) { pixelOk = false; }
+        if (!pixelOk) {
+          // Картинка с asset-протокола может «пачкать» canvas — пробуем через fetch/blob.
+          try {
+            const resp = await fetch(imgEl.src, { cache: "force-cache" });
+            if (resp.ok) {
+              const blob = await resp.blob();
+              const objUrl = URL.createObjectURL(blob);
+              const im2 = await petMaskLoadImage(objUrl);
+              if (seq !== petMaskSeq) { URL.revokeObjectURL(objUrl); return; }
+              ctx.clearRect(0, 0, W, H);
+              ctx.drawImage(im2, dx, dy, dw, dh);
+              ctx.getImageData(0, 0, 1, 1);
+              pixelOk = true;
+              URL.revokeObjectURL(objUrl);
+            }
+          } catch (_) { pixelOk = false; }
+        }
+        if (!pixelOk) {
+          // Доступа к пикселям нет — хитбокс по области, куда вписана картинка.
+          ctx.clearRect(0, 0, W, H);
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(dx, dy, dw, dh);
+        }
+      } else {
+        return;
+      }
+      let data;
+      try { data = ctx.getImageData(0, 0, W, H).data; }
+      catch (_) {
+        if (!fallbackRect) return;
+        ctx.clearRect(0, 0, W, H);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(fallbackRect[0], fallbackRect[1], fallbackRect[2], fallbackRect[3]);
+        data = ctx.getImageData(0, 0, W, H).data;
+      }
+      let bits = new Uint8Array(W * H);
+      for (let i = 0, p = 0; i < bits.length; i++, p += 4) {
+        // Порог 110/255 отсекает полупрозрачную тень под питомцем, оставляя контур.
+        if (data[p + 3] >= 110) bits[i] = 1;
+      }
+      bits = petMaskDilate(bits, W, H, 2);
+      if (seq !== petMaskSeq) return;
+      await petMaskSend(bits, W, H);
+    } catch (_) {
+      // Если контур не удалось построить — не оставляем окно «дырявым» без маски:
+      // отправляем прямоугольник, чтобы питомец оставался кликабельным.
+      if (seq !== petMaskSeq) return;
+      const rectBits = new Uint8Array(W * H);
+      rectBits.fill(1);
+      await petMaskSend(rectBits, W, H);
+    }
+  }
+
+  function schedulePetMask() {
+    clearTimeout(petMaskTimer);
+    petMaskTimer = setTimeout(() => { buildPetMask(); }, 50);
+  }
+
   function renderKind() {
     if (!charEl) return;
     const c = petCfg(settings);
@@ -5818,6 +5969,7 @@ async function initPetWindow() {
     charEl.dataset.pet = k;
     charEl.innerHTML = renderPetHtml(c);
     applyPetSpeed();
+    schedulePetMask();
   }
   renderKind();
   let nameShown = false;
@@ -5838,7 +5990,14 @@ async function initPetWindow() {
       down = null;
       dragged = true;
       lastInteract = Date.now();
-      invoke("cmd_window_start_drag");
+      invoke("cmd_pet_set_dragging", { dragging: true })
+        .catch(() => {})
+        .then(() => invoke("cmd_window_start_drag"))
+        .catch(() => {})
+        .finally(() => {
+          invoke("cmd_pet_set_dragging", { dragging: false }).catch(() => {});
+          savePetPos();
+        });
       setTimeout(savePetPos, 650);
       setTimeout(savePetPos, 1400);
     }

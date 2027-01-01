@@ -7,6 +7,8 @@
   const productIdEl = document.getElementById("order-product-id");
   const emailEl = document.getElementById("order-email");
   const deviceField = document.getElementById("order-device-field");
+  const deviceLabelEl = document.getElementById("order-device-label");
+  const deviceHintEl = document.getElementById("order-device-hint");
   const deviceCodeEl = document.getElementById("order-device-code");
   const nameEl = document.getElementById("order-name");
   const submitBtn = document.getElementById("order-submit");
@@ -31,8 +33,17 @@
     document.getElementById("modal-product-price").innerHTML = priceHtml(product);
     const eulaLink = document.getElementById("order-eula-link");
     if (eulaLink) eulaLink.href = product.eula_url || "/legal/eula";
-    const needsDevice = product.license_kind === "wallscape" && Number(product.devices || 1) <= 1;
+    const isDeskPilot = product.license_kind === "deskpilot";
+    const needsDevice = isDeskPilot || (product.license_kind === "wallscape" && Number(product.devices || 1) <= 1);
     if (deviceField) deviceField.hidden = !needsDevice;
+    if (deviceLabelEl && needsDevice) {
+      deviceLabelEl.textContent = isDeskPilot ? "Код устройства DeskPilot" : "Код устройства WallScape";
+    }
+    if (deviceHintEl && needsDevice) {
+      deviceHintEl.innerHTML = isDeskPilot
+        ? "Показан в DeskPilot: «Настройки → Лицензия → Код устройства». Ключ выпускается только с привязкой к этому коду — его нельзя перенести на другой компьютер."
+        : 'Показан в WallScape: «Настройки → Лицензия → Код устройства». Нужен до оплаты для тарифа на 1 Mac (для тарифа на 3 устройства не требуется). Установите WallScape (7 дней пробного периода): <a href="https://github.com/AuroraDesk/wallscape-releases/releases/tag/v3.0.4" target="_blank" rel="noopener">скачать с GitHub</a>.';
+    }
     if (deviceCodeEl) {
       deviceCodeEl.required = needsDevice;
       deviceCodeEl.value = "";

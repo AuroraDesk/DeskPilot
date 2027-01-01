@@ -109,6 +109,25 @@ pub fn normalize_wallscape_device_code(value: &str) -> Option<String> {
     if out.len() == 16 { Some(out) } else { None }
 }
 
+/// Приводит код устройства DeskPilot к каноническому виду XXXX-XXXX-XXXX-XXXX (16 hex-символов).
+pub fn normalize_deskpilot_machine_code(value: &str) -> Option<String> {
+    let hex: String = value
+        .chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    if hex.len() != 16 {
+        return None;
+    }
+    Some(format!(
+        "{}-{}-{}-{}",
+        &hex[0..4],
+        &hex[4..8],
+        &hex[8..12],
+        &hex[12..16]
+    ))
+}
+
 /// 8 байт привязки ключа WallScape: SHA-256("wallscape-license-device-v1:<код>")[..8].
 pub fn wallscape_device_hash(value: &str) -> Option<[u8; 8]> {
     let norm = normalize_wallscape_device_code(value)?;
@@ -183,12 +202,16 @@ pub fn sign_order_key(
         bytes.extend_from_slice(&sig.to_bytes());
         Ok(format!("WS1-{}", B64_URL.encode(bytes)))
     } else if product.license_kind == "deskpilot" {
+        // Все ключи DeskPilot привязаны к коду устройства — без него ключ не выпускается.
+        let machine = normalize_deskpilot_machine_code(&order.device_code).ok_or_else(|| {
+            "Укажите код устройства DeskPilot (XXXX-XXXX-XXXX-XXXX из «Настройки → Лицензия»)".to_string()
+        })?;
         let payload = DeskPilotPayload {
             v: 1,
             name: buyer,
             email: &order.email,
             plan: if product.plan.is_empty() { "pro" } else { &product.plan },
-            machine: "",
+            machine: &machine,
             exp,
             issued,
         };
@@ -287,10 +310,12 @@ mod tests {
     }
 
     #[test]
-    fn signs_deskpilot_key_that_verifies() {
+    fn signs_deskpilot_key_bound_to_device_and_verifies() {
         let seed = [7u8; 32];
         let sk = SigningKey::from_bytes(&seed);
-        let key = sign_order_key(&seed, None, &test_product(), &test_order()).unwrap();
+        let mut order = test_order();
+        order.device_code = "abcd1234ef56ab78".into();
+        let key = sign_order_key(&seed, None, &test_product(), &order).unwrap();
         let parts: Vec<&str> = key.split('.').collect();
         assert_eq!(parts.len(), 3);
         assert_eq!(parts[0], "DP1");
@@ -299,10 +324,26 @@ mod tests {
         assert_eq!(payload["email"], "buyer@example.ru");
         assert_eq!(payload["plan"], "pro");
         assert_eq!(payload["v"], 1);
+        assert_eq!(payload["machine"], "ABCD-1234-EF56-AB78");
         let sig_bytes = B64_URL.decode(parts[2]).unwrap();
         let sig = Signature::from_slice(&sig_bytes).unwrap();
         let vk: VerifyingKey = sk.verifying_key();
         assert!(vk.verify(parts[1].as_bytes(), &sig).is_ok());
+    }
+
+    #[test]
+    fn deskpilot_key_requires_device_code() {
+        let seed = [7u8; 32];
+        let err = sign_order_key(&seed, None, &test_product(), &test_order()).unwrap_err();
+        assert!(err.contains("код устройства DeskPilot"), "err={err}");
+        let mut order = test_order();
+        order.device_code = "не-код".into();
+        let err2 = sign_order_key(&seed, None, &test_product(), &order).unwrap_err();
+        assert!(err2.contains("код устройства DeskPilot"), "err2={err2}");
+        assert_eq!(
+            normalize_deskpilot_machine_code("abcd1234ef56ab78").unwrap(),
+            "ABCD-1234-EF56-AB78"
+        );
     }
 
     #[test]
