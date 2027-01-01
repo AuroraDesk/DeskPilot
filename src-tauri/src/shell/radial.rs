@@ -134,6 +134,21 @@ pub fn show_quick_tools<R: Runtime>(app: &AppHandle<R>) {
     let _ = w.emit("quicktools-open", json!({}));
 }
 
+/// Показать окно по центру монитора, на котором находится курсор (для оверлеев).
+pub fn show_centered<R: Runtime>(app: &AppHandle<R>, label: &str, def_w: u32, def_h: u32) -> bool {
+    let Some(w) = app.get_webview_window(label) else {
+        return false;
+    };
+    let (cx, cy) = cursor_screen_pos();
+    let (sw, sh) = window_size(&w, def_w, def_h);
+    let (wx, wy, ww, wh) = work_area_at(&w, cx, cy);
+    let (x, y) = centered_in_work(wx + ww / 2, wy + wh / 2, sw, sh, wx, wy, ww, wh);
+    let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+    let _ = w.show();
+    let _ = w.set_focus();
+    true
+}
+
 /// Скрыть оверлей быстрых инструментов.
 pub fn close_quick_tools<R: Runtime>(app: &AppHandle<R>) {
     if let Some(w) = app.get_webview_window("quicktools") {
@@ -238,6 +253,7 @@ pub fn cmd_quick_action(app: AppHandle, action: String) -> Result<(), String> {
         "pet" => open_main_tab(&app, "desktop"),
         "tools" => open_main_tab(&app, "tools"),
         "settings" => open_main_tab(&app, "settings"),
+        "voice" => super::voice::open(&app, true),
         _ => return Err(format!("Неизвестное действие: {action}")),
     }
     Ok(())

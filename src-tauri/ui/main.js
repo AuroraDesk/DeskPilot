@@ -8,6 +8,7 @@ const isPetWindow = qs.get("pet") === "1";
 const isBatteryBarWindow = qs.get("batterybar") === "1";
 const isRadialWindow = qs.get("radial") === "1";
 const isQuickToolsWindow = qs.get("quicktools") === "1";
+const isVoiceWindow = qs.get("voice") === "1";
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -796,6 +797,8 @@ if (isPaletteWindow) {
   initRadialWindow();
 } else if (isQuickToolsWindow) {
   initQuickToolsWindow();
+} else if (isVoiceWindow) {
+  initVoiceWindow();
 } else {
   initMain();
 }
@@ -883,6 +886,7 @@ async function initMain() {
   initUpdater();
   initDiagnostics();
   initTools();
+  initMusicUi();
   initDesktop();
 }
 
@@ -4036,6 +4040,7 @@ const HOTKEY_FIELDS = [
   ["topmost", "hotkey_topmost", "Ctrl+Shift+T", "Закрепить окно поверх"],
   ["screenshot", "hotkey_screenshot", "Ctrl+Shift+S", "Скриншот + OCR"],
   ["quicktools", "hotkey_quick_tools", "Ctrl+Alt+Space", "Быстрые инструменты"],
+  ["voice", "hotkey_voice", "Ctrl+Alt+V", "Голосовой режим"],
   ["win_v", "hotkey_win_v", "Super+V", "Win+V"],
   ["macro_record", "hotkey_macro_record", "Ctrl+Alt+R", "Макрос: запись"],
   ["macro_play", "hotkey_macro_play", "Ctrl+Alt+P", "Макрос: воспроизвести"],
@@ -6125,21 +6130,23 @@ function initRadialWindow() {
   if (stage) stage.hidden = false;
   if (!ring) return;
 
-  // Углы в градусах: 0° — справа, по часовой стрелке. Верх оставлен свободным
-  // под пузырь питомца, поэтому первый пункт смещён на -60°.
+  // Пункты равномерно распределяются по кругу; верх остаётся свободным под пузырь питомца.
   const RADIAL_ITEMS = [
-    { id: "quicktools", icon: "🧰", label: "Quick Tools", angle: -60 },
-    { id: "search", icon: "🔍", label: "Поиск", angle: 0 },
-    { id: "screenshot", icon: "📸", label: "Скриншот", angle: 60 },
-    { id: "pet", icon: "🐾", label: "Питомцы", angle: 120 },
-    { id: "settings", icon: "⚙", label: "Настройки", angle: 180 },
-    { id: "hide", icon: "✕", label: "Скрыть", angle: 240 },
+    { id: "quicktools", icon: "🧰", label: "Quick Tools" },
+    { id: "search", icon: "🔍", label: "Поиск" },
+    { id: "screenshot", icon: "📸", label: "Скриншот" },
+    { id: "voice", icon: "🎙", label: "Голос" },
+    { id: "pet", icon: "🐾", label: "Питомцы" },
+    { id: "settings", icon: "⚙", label: "Настройки" },
+    { id: "hide", icon: "✕", label: "Скрыть" },
   ];
   const RADIUS = 124;
   const CENTER = 190;
   ring.innerHTML = "";
   RADIAL_ITEMS.forEach((it, i) => {
-    const rad = (it.angle * Math.PI) / 180;
+    const step = 360 / RADIAL_ITEMS.length;
+    const angle = -90 + step / 2 + i * step;
+    const rad = (angle * Math.PI) / 180;
     const b = document.createElement("button");
     b.type = "button";
     b.className = "radial-item";
@@ -6307,4 +6314,267 @@ function initQuickToolsWindow() {
     showPanel("");
     if (pickStatus) pickStatus.textContent = "Нажмите кнопку и наведите курсор на нужную точку экрана.";
   });
+}
+
+// ======== РАСПОЗНАВАНИЕ МУЗЫКИ ========
+async function initMusicUi() {
+  const searchBtn = $("#music-search-btn");
+  if (!searchBtn) return;
+  const queryEl = $("#music-query");
+  const resultsEl = $("#music-results");
+  const statusEl = $("#music-status");
+  const srcSel = $("#music-source");
+  const listenBtn = $("#music-listen-btn");
+  const listenStatus = $("#music-listen-status");
+  const soundResult = $("#music-sound-result");
+  const tokenInput = $("#music-token");
+  const tokenSave = $("#music-token-save");
+  const tokenStatus = $("#music-token-status");
+
+  async function raw(cmd, args) {
+    try { return await tauri.core.invoke(cmd, args || {}); }
+    catch (e) { throw new Error(typeof e === "string" ? e : (e && e.message) || String(e)); }
+  }
+  function setStatus(t) { if (statusEl) statusEl.textContent = t || ""; }
+  function itemHtml(t, openAttr) {
+    const cover = t.cover
+      ? '<img class="music-cover" src="' + escapeHtml(t.cover) + '" alt="" />'
+      : '<span class="music-cover music-cover-ph">♪</span>';
+    return '<div class="music-item">' + cover +
+      '<div class="music-meta"><div class="music-title">' + escapeHtml(t.title || "") + '</div>' +
+      '<div class="music-artist">' + escapeHtml(t.artist || "") + (t.album ? " · " + escapeHtml(t.album) : "") + '</div></div>' +
+      (t.link ? '<button class="btn btn-mini" type="button" ' + openAttr + '>Открыть</button>' : "") +
+      "</div>";
+  }
+  function openUrl(url) {
+    if (!url) return;
+    invoke("cmd_activate", { path: "url:" + url });
+  }
+
+  try {
+    const r = await invoke("cmd_get_settings");
+    const s = (r && r.settings) || {};
+    if (tokenInput) tokenInput.value = s.music_api_token || "";
+    if (srcSel) srcSel.value = s.music_source === "mic" ? "mic" : "loopback";
+  } catch (_) {}
+
+  async function saveSetting(patch) {
+    try {
+      const r = await raw("cmd_get_settings");
+      const s = (r && r.settings) || {};
+      Object.assign(s, patch);
+      const res = await raw("cmd_save_settings", { settings: s });
+      return !!(res && res.ok);
+    } catch (_) { return false; }
+  }
+
+  if (srcSel) srcSel.addEventListener("change", () => {
+    saveSetting({ music_source: srcSel.value === "mic" ? "mic" : "loopback" });
+  });
+  if (tokenSave) tokenSave.addEventListener("click", async () => {
+    const tok = (tokenInput && tokenInput.value || "").trim();
+    const ok = await saveSetting({ music_api_token: tok });
+    if (tokenStatus) tokenStatus.textContent = ok ? "Токен сохранён" : "Не удалось сохранить";
+  });
+
+  let lastTracks = [];
+  async function doSearch() {
+    const q = (queryEl && queryEl.value || "").trim();
+    if (q.length < 2) { setStatus("Введите строку из песни или название"); return; }
+    setStatus("Ищу…");
+    if (resultsEl) resultsEl.innerHTML = "";
+    searchBtn.disabled = true;
+    try {
+      const list = await raw("cmd_music_search_text", { query: q });
+      lastTracks = Array.isArray(list) ? list : [];
+      if (!lastTracks.length) { setStatus("Ничего не найдено"); return; }
+      setStatus("Найдено: " + lastTracks.length);
+      if (resultsEl) {
+        resultsEl.innerHTML = lastTracks.map((t, i) => itemHtml(t, 'data-music-open="' + i + '"')).join("");
+        resultsEl.querySelectorAll("[data-music-open]").forEach((b) => b.addEventListener("click", () => {
+          const t = lastTracks[Number(b.dataset.musicOpen)];
+          if (t) openUrl(t.link);
+        }));
+      }
+    } catch (e) {
+      setStatus(e.message);
+    } finally {
+      searchBtn.disabled = false;
+    }
+  }
+  searchBtn.addEventListener("click", doSearch);
+  if (queryEl) queryEl.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); doSearch(); } });
+
+  if (listenBtn) listenBtn.addEventListener("click", async () => {
+    listenBtn.disabled = true;
+    if (soundResult) { soundResult.hidden = true; soundResult.innerHTML = ""; }
+    let left = 10;
+    if (listenStatus) listenStatus.textContent = "Слушаю… 10 с";
+    const timer = setInterval(() => {
+      left -= 1;
+      if (left > 0 && listenStatus) listenStatus.textContent = "Слушаю… " + left + " с";
+    }, 1000);
+    try {
+      const res = await raw("cmd_music_recognize", { source: srcSel ? srcSel.value : "loopback" });
+      if (listenStatus) listenStatus.textContent = "";
+      if (res && res.found) {
+        if (soundResult) {
+          soundResult.hidden = false;
+          soundResult.innerHTML = itemHtml({ title: res.title, artist: res.artist, album: res.album, link: res.link, cover: "" }, 'data-music-sound-open="1"');
+          const b = soundResult.querySelector("[data-music-sound-open]");
+          if (b) b.addEventListener("click", () => openUrl(res.link));
+        }
+      } else if (listenStatus) {
+        listenStatus.textContent = (res && res.message) || "Трек не распознан";
+      }
+    } catch (e) {
+      if (listenStatus) listenStatus.textContent = e.message;
+    } finally {
+      clearInterval(timer);
+      listenBtn.disabled = false;
+    }
+  });
+}
+
+// ======== ГОЛОСОВОЙ РЕЖИМ ========
+function initVoiceWindow() {
+  document.body.classList.add("voice-window");
+  const shell = document.getElementById("app-shell");
+  if (shell) shell.hidden = true;
+  const glow = document.getElementById("ambient-glow");
+  if (glow) glow.hidden = true;
+  const stage = document.getElementById("voice-stage");
+  if (stage) stage.hidden = false;
+
+  const statusEl = $("#voice-status");
+  const textEl = $("#voice-text");
+  const answerEl = $("#voice-answer");
+  const orb = $("#voice-orb");
+  const askInput = $("#voice-ask-input");
+  const askBtn = $("#voice-ask-btn");
+  const settingsBox = $("#voice-settings");
+  const mainBox = $("#voice-main");
+  let busy = false;
+
+  async function raw(cmd, args) {
+    try { return await tauri.core.invoke(cmd, args || {}); }
+    catch (e) { throw new Error(typeof e === "string" ? e : (e && e.message) || String(e)); }
+  }
+  function setStatus(text, cls) {
+    if (!statusEl) return;
+    statusEl.textContent = text;
+    statusEl.className = "voice-status" + (cls ? " " + cls : "");
+  }
+  function showAnswer(text) { if (answerEl) answerEl.textContent = text || ""; }
+
+  async function askText(text) {
+    const q = String(text || "").trim();
+    if (busy || !q) return;
+    busy = true;
+    if (orb) orb.disabled = true;
+    showAnswer("");
+    if (textEl) textEl.textContent = "Вы: " + q;
+    setStatus("Думаю…", "thinking");
+    try {
+      const ans = await raw("cmd_voice_ask", { text: q });
+      showAnswer(ans);
+      setStatus("Говорю…", "speaking");
+      try { await raw("cmd_voice_speak", { text: ans }); }
+      catch (e) { if (textEl) textEl.textContent = "Озвучка: " + e.message; }
+      setStatus("Готов", "");
+    } catch (e) {
+      showAnswer("Ошибка: " + e.message);
+      setStatus("Ошибка", "");
+    } finally {
+      busy = false;
+      if (orb) orb.disabled = false;
+    }
+  }
+
+  async function listenCycle() {
+    if (busy) return;
+    busy = true;
+    if (orb) orb.disabled = true;
+    showAnswer("");
+    setStatus("Слушаю…", "listening");
+    if (textEl) textEl.textContent = "Говорите… (пауза завершит запись)";
+    let heard = "";
+    try {
+      heard = await raw("cmd_voice_listen");
+    } catch (e) {
+      if (textEl) textEl.textContent = e.message;
+      setStatus("Готов", "");
+      busy = false;
+      if (orb) orb.disabled = false;
+      return;
+    }
+    busy = false;
+    if (orb) orb.disabled = false;
+    if (heard) await askText(heard);
+  }
+
+  if (orb) orb.addEventListener("click", listenCycle);
+  if (askBtn) askBtn.addEventListener("click", () => {
+    const t = (askInput && askInput.value || "").trim();
+    if (!t) return;
+    if (askInput) askInput.value = "";
+    askText(t);
+  });
+  if (askInput) askInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); if (askBtn) askBtn.click(); }
+  });
+  const closeBtn = $("#voice-close");
+  if (closeBtn) closeBtn.addEventListener("click", () => raw("cmd_voice_close").catch(() => {}));
+
+  async function loadVoiceSettings() {
+    try {
+      const r = await raw("cmd_get_settings");
+      const s = (r && r.settings) || {};
+      const set = (id, v) => { const el = $(id); if (el) el.value = v == null ? "" : v; };
+      set("#vs-provider", s.ai_provider || "openai");
+      set("#vs-model", s.ai_model || "");
+      set("#vs-base", s.ai_base_url || "");
+      set("#vs-key", s.ai_api_key || "");
+      set("#vs-folder", s.ai_folder_id || "");
+      set("#vs-stt", s.stt_api_key || "");
+      set("#vs-tts", s.tts_provider || "auto");
+      set("#vs-tts-voice", s.tts_voice || "");
+    } catch (_) {}
+  }
+  const stToggle = $("#voice-settings-toggle");
+  if (stToggle) stToggle.addEventListener("click", () => {
+    if (!settingsBox) return;
+    const show = settingsBox.hidden;
+    settingsBox.hidden = !show;
+    if (mainBox) mainBox.hidden = show;
+    if (show) loadVoiceSettings();
+  });
+  const vsSave = $("#vs-save");
+  if (vsSave) vsSave.addEventListener("click", async () => {
+    const vs = $("#vs-status");
+    try {
+      const r = await raw("cmd_get_settings");
+      const s = (r && r.settings) || {};
+      const val = (id) => { const el = $(id); return el ? String(el.value || "").trim() : ""; };
+      s.ai_provider = val("#vs-provider") || "openai";
+      s.ai_model = val("#vs-model");
+      s.ai_base_url = val("#vs-base");
+      s.ai_api_key = val("#vs-key");
+      s.ai_folder_id = val("#vs-folder");
+      s.stt_api_key = val("#vs-stt");
+      s.tts_provider = val("#vs-tts") || "auto";
+      s.tts_voice = val("#vs-tts-voice");
+      const res = await raw("cmd_save_settings", { settings: s });
+      if (vs) vs.textContent = res && res.ok ? "Сохранено" : "Не удалось сохранить";
+    } catch (e) {
+      if (vs) vs.textContent = "Ошибка: " + e.message;
+    }
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") raw("cmd_voice_close").catch(() => {});
+  });
+  const ev = window.__TAURI__ && window.__TAURI__.event;
+  if (ev && ev.listen) ev.listen("voice-start", () => { listenCycle(); });
+  loadVoiceSettings();
 }

@@ -121,6 +121,8 @@ pub struct AppSettings {
     pub hotkey_macro_stop: String,
     /// Оверлей быстрых инструментов (Quick Tools).
     pub hotkey_quick_tools: String,
+    /// Голосовой режим (слушать и отвечать голосом).
+    pub hotkey_voice: String,
 
     /// API-ключ VirusTotal для проверки скачанных файлов (необязательно, хранится локально).
     pub vt_api_key: String,
@@ -206,6 +208,32 @@ pub struct AppSettings {
     pub pet_speed: String,
     /// Звуковые реакции питомца при клике.
     pub pet_sound: bool,
+
+    // --- Распознавание музыки ---
+    /// Токен сервиса AudD (api.audd.io) для распознавания музыки по звуку.
+    pub music_api_token: String,
+    /// Источник звука для распознавания: loopback | mic.
+    pub music_source: String,
+
+    // --- Голосовой режим ---
+    /// Провайдер AI: openai (OpenAI-совместимый, включает Ollama) | gigachat | yandexgpt.
+    pub ai_provider: String,
+    /// Базовый URL провайдера (пусто — стандартный для выбранного провайдера).
+    pub ai_base_url: String,
+    /// Название модели (пусто — модель по умолчанию).
+    pub ai_model: String,
+    /// API-ключ провайдера (для GigaChat — client_id:client_secret).
+    pub ai_api_key: String,
+    /// Folder ID для YandexGPT.
+    pub ai_folder_id: String,
+    /// Системная подсказка — характер голосового помощника.
+    pub ai_system_prompt: String,
+    /// API-ключ Yandex SpeechKit (распознавание речи и озвучка).
+    pub stt_api_key: String,
+    /// Озвучка ответов: auto | windows | yandex.
+    pub tts_provider: String,
+    /// Голос SpeechKit (alena, ermil, filipp, jane…).
+    pub tts_voice: String,
 }
 
 impl Default for AppSettings {
@@ -268,6 +296,7 @@ impl Default for AppSettings {
             hotkey_macro_play: "Ctrl+Alt+P".into(),
             hotkey_macro_stop: "Ctrl+Alt+S".into(),
             hotkey_quick_tools: "Ctrl+Alt+Space".into(),
+            hotkey_voice: "Ctrl+Alt+V".into(),
             vt_api_key: String::new(),
             vt_prompt_downloads: true,
             vt_exclude_exts: Vec::new(),
@@ -307,6 +336,17 @@ impl Default for AppSettings {
             pet_presets: Vec::new(),
             pet_speed: "normal".into(),
             pet_sound: false,
+            music_api_token: String::new(),
+            music_source: "loopback".into(),
+            ai_provider: "openai".into(),
+            ai_base_url: String::new(),
+            ai_model: String::new(),
+            ai_api_key: String::new(),
+            ai_folder_id: String::new(),
+            ai_system_prompt: String::new(),
+            stt_api_key: String::new(),
+            tts_provider: "auto".into(),
+            tts_voice: String::new(),
         }
     }
 }
@@ -385,6 +425,24 @@ impl AppSettings {
         self.hotkey_macro_play = self.hotkey_macro_play.trim().to_string();
         self.hotkey_macro_stop = self.hotkey_macro_stop.trim().to_string();
         self.hotkey_quick_tools = self.hotkey_quick_tools.trim().to_string();
+        self.hotkey_voice = self.hotkey_voice.trim().to_string();
+        self.music_api_token = self.music_api_token.trim().to_string();
+        if !matches!(self.music_source.as_str(), "loopback" | "mic") {
+            self.music_source = "loopback".into();
+        }
+        if !matches!(self.ai_provider.as_str(), "openai" | "gigachat" | "yandexgpt") {
+            self.ai_provider = "openai".into();
+        }
+        self.ai_base_url = self.ai_base_url.trim().to_string();
+        self.ai_model = self.ai_model.trim().to_string();
+        self.ai_api_key = self.ai_api_key.trim().to_string();
+        self.ai_folder_id = self.ai_folder_id.trim().to_string();
+        self.ai_system_prompt = self.ai_system_prompt.trim().chars().take(2000).collect();
+        self.stt_api_key = self.stt_api_key.trim().to_string();
+        if !matches!(self.tts_provider.as_str(), "auto" | "windows" | "yandex") {
+            self.tts_provider = "auto".into();
+        }
+        self.tts_voice = self.tts_voice.trim().chars().take(40).collect();
         self.vt_api_key = self.vt_api_key.trim().to_string();
         let exts: Vec<String> = self
             .vt_exclude_exts
@@ -496,5 +554,28 @@ mod tests {
         let old = r#"{"hotkey":"Ctrl+Space","theme":"Dark"}"#;
         let parsed: AppSettings = serde_json::from_str(old).unwrap();
         assert_eq!(parsed.hotkey_quick_tools, "Ctrl+Alt+Space");
+    }
+
+    #[test]
+    fn music_and_voice_defaults_survive_old_settings() {
+        let s = AppSettings::default();
+        assert_eq!(s.hotkey_voice, "Ctrl+Alt+V");
+        assert_eq!(s.music_source, "loopback");
+        assert_eq!(s.ai_provider, "openai");
+        assert_eq!(s.tts_provider, "auto");
+        // Старые настройки без новых полей получают значения по умолчанию.
+        let old = r#"{"hotkey":"Ctrl+Space","theme":"Dark"}"#;
+        let parsed: AppSettings = serde_json::from_str(old).unwrap();
+        assert_eq!(parsed.hotkey_voice, "Ctrl+Alt+V");
+        assert_eq!(parsed.ai_provider, "openai");
+        // Невалидные значения нормализуются.
+        let mut s2 = AppSettings::default();
+        s2.music_source = "bad".into();
+        s2.ai_provider = "bad".into();
+        s2.tts_provider = "bad".into();
+        let s2 = s2.sanitized();
+        assert_eq!(s2.music_source, "loopback");
+        assert_eq!(s2.ai_provider, "openai");
+        assert_eq!(s2.tts_provider, "auto");
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "deskpilot"
-version = "2.0.7"
+version = "2.1.0"
 description = "Локальный помощник рабочего стола для Windows: командная палитра и умный органайзер файлов."
 authors = ["Aurora Desk"]
 edition = "2021"

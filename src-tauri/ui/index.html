@@ -844,6 +844,35 @@
             <span class="caption" id="shot-status"></span>
           </div>
         </div>
+        <div class="card" style="margin-top:14px">
+          <div class="card-head"><h2>Распознавание музыки</h2><span class="chip" id="music-status"></span></div>
+
+          <h3>По тексту песни</h3>
+          <p class="caption">Введите строку из текста или название — поиск по каталогу Яндекс Музыки.</p>
+          <div class="row">
+            <input id="music-query" class="text-input" placeholder="Например: я свободен словно птица в небесах" style="flex:1;min-width:220px" />
+            <button class="btn btn-primary" id="music-search-btn" type="button">Найти</button>
+          </div>
+          <div id="music-results" class="music-results"></div>
+
+          <h3 style="margin-top:16px">По звуку</h3>
+          <p class="caption">Запишите 10 секунд звука (из колонок/наушников или микрофона) и отправьте на распознавание. Нужен токен сервиса <b>AudD</b> (api.audd.io).</p>
+          <div class="row">
+            <select id="music-source" class="text-input" style="width:auto">
+              <option value="loopback">Звук из колонок/наушников</option>
+              <option value="mic">Микрофон</option>
+            </select>
+            <button class="btn btn-primary" id="music-listen-btn" type="button">🎧 Слушать 10 с и распознать</button>
+            <span class="caption" id="music-listen-status"></span>
+          </div>
+          <div id="music-sound-result" class="music-results" hidden></div>
+          <div class="row" style="margin-top:10px">
+            <label class="caption" for="music-token">Токен AudD:</label>
+            <input id="music-token" class="text-input" type="password" placeholder="api_token" autocomplete="off" style="flex:1;min-width:180px" />
+            <button class="btn btn-mini" id="music-token-save" type="button">Сохранить токен</button>
+            <span class="caption" id="music-token-status"></span>
+          </div>
+        </div>
       </section>
 
       <section id="view-settings" class="view">
@@ -1107,6 +1136,7 @@
           <div class="hk-row"><span>Закрепить окно поверх</span><span class="hk-field"><input id="hk-topmost" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="topmost" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
           <div class="hk-row"><span>Скриншот + OCR</span><span class="hk-field"><input id="hk-screenshot" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="screenshot" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
           <div class="hk-row"><span>Быстрые инструменты (Quick Tools)</span><span class="hk-field"><input id="hk-quicktools" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="quicktools" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
+          <div class="hk-row"><span>Голосовой режим</span><span class="hk-field"><input id="hk-voice" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="voice" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
           <div class="hk-row"><span>История буфера по Win+V <small class="caption">(при включённой галочке в «Буфер»)</small></span><span class="hk-field"><input id="hk-win_v" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="win_v" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
           <div class="hk-row"><span>Макрос: запись / остановить</span><span class="hk-field"><input id="hk-macro_record" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="macro_record" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
           <div class="hk-row"><span>Макрос: воспроизвести последний</span><span class="hk-field"><input id="hk-macro_play" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="macro_play" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
@@ -1631,6 +1661,65 @@
           <button class="btn btn-primary btn-mini" id="qt-note-save" type="button">Сохранить заметку</button>
           <span class="caption" id="qt-note-status"></span>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Голосовой режим -->
+  <div class="voice-stage" id="voice-stage" hidden>
+    <div class="voice-head">
+      <b>Голосовой режим</b>
+      <span class="voice-status" id="voice-status">Готов</span>
+      <button class="qt-close" id="voice-settings-toggle" type="button" title="Настройки голоса" aria-label="Настройки">⚙</button>
+      <button class="qt-close" id="voice-close" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+    </div>
+    <div class="voice-main" id="voice-main">
+      <button class="voice-orb" id="voice-orb" type="button" title="Слушать и ответить">🎤</button>
+      <div class="voice-text" id="voice-text">Нажмите на микрофон или Ctrl+Alt+V — скажите вопрос.</div>
+      <div class="voice-answer" id="voice-answer"></div>
+      <div class="voice-row">
+        <input id="voice-ask-input" class="text-input" placeholder="Или напишите вопрос текстом…" style="flex:1;min-width:150px" />
+        <button class="btn btn-mini btn-primary" id="voice-ask-btn" type="button">Спросить</button>
+      </div>
+    </div>
+    <div class="voice-settings" id="voice-settings" hidden>
+      <div class="voice-grid">
+        <label>AI-провайдер
+          <select id="vs-provider" class="text-input">
+            <option value="openai">OpenAI-совместимый (вкл. Ollama)</option>
+            <option value="gigachat">GigaChat</option>
+            <option value="yandexgpt">YandexGPT</option>
+          </select>
+        </label>
+        <label>Модель
+          <input id="vs-model" class="text-input" placeholder="gpt-4o-mini / llama3.2" />
+        </label>
+        <label>Базовый URL (необязательно)
+          <input id="vs-base" class="text-input" placeholder="https://api.openai.com/v1" />
+        </label>
+        <label>API-ключ (GigaChat: client_id:client_secret)
+          <input id="vs-key" class="text-input" type="password" autocomplete="off" />
+        </label>
+        <label>Folder ID (для YandexGPT)
+          <input id="vs-folder" class="text-input" />
+        </label>
+        <label>API-ключ SpeechKit (речь)
+          <input id="vs-stt" class="text-input" type="password" autocomplete="off" />
+        </label>
+        <label>Озвучка
+          <select id="vs-tts" class="text-input">
+            <option value="auto">Авто (Яндекс, если есть ключ)</option>
+            <option value="windows">Голоса Windows</option>
+            <option value="yandex">Яндекс SpeechKit</option>
+          </select>
+        </label>
+        <label>Голос SpeechKit
+          <input id="vs-tts-voice" class="text-input" placeholder="alena / ermil / filipp…" />
+        </label>
+      </div>
+      <div class="voice-row">
+        <button class="btn btn-mini btn-primary" id="vs-save" type="button">Сохранить</button>
+        <span class="caption" id="vs-status"></span>
       </div>
     </div>
   </div>

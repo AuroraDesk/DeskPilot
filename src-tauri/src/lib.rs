@@ -112,7 +112,7 @@ pub fn run() {
             // Окна не закрываются насовсем: главное прячется в трей,
             // панели — просто скрываются, чтобы трей и хоткеи продолжали работать.
             tauri::WindowEvent::CloseRequested { api, .. }
-                if matches!(window.label(), "main" | "minipanel" | "palette" | "pet" | "batterybar" | "radial" | "quicktools") =>
+                if matches!(window.label(), "main" | "minipanel" | "palette" | "pet" | "batterybar" | "radial" | "quicktools" | "voice") =>
             {
                 api.prevent_close();
                 if window.label() == "main" {
@@ -490,6 +490,13 @@ cmd_show_window,
             shell::radial::cmd_quick_tools_close,
             shell::radial::cmd_quick_tools_toggle,
             shell::radial::cmd_quick_action,
+            shell::music::cmd_music_search_text,
+            shell::music::cmd_music_recognize,
+            shell::voice::cmd_voice_open,
+            shell::voice::cmd_voice_close,
+            shell::voice::cmd_voice_listen,
+            shell::voice::cmd_voice_ask,
+            shell::voice::cmd_voice_speak,
             shell::desk::cmd_desk_state,
             shell::desk::cmd_desk_save,
             shell::desk::cmd_desk_scan,
