@@ -119,6 +119,8 @@ pub struct AppSettings {
     pub hotkey_macro_play: String,
     /// Макросы: остановить запись/воспроизведение.
     pub hotkey_macro_stop: String,
+    /// Оверлей быстрых инструментов (Quick Tools).
+    pub hotkey_quick_tools: String,
 
     /// API-ключ VirusTotal для проверки скачанных файлов (необязательно, хранится локально).
     pub vt_api_key: String,
@@ -265,6 +267,7 @@ impl Default for AppSettings {
             hotkey_macro_record: "Ctrl+Alt+R".into(),
             hotkey_macro_play: "Ctrl+Alt+P".into(),
             hotkey_macro_stop: "Ctrl+Alt+S".into(),
+            hotkey_quick_tools: "Ctrl+Alt+Space".into(),
             vt_api_key: String::new(),
             vt_prompt_downloads: true,
             vt_exclude_exts: Vec::new(),
@@ -381,6 +384,7 @@ impl AppSettings {
         self.hotkey_macro_record = self.hotkey_macro_record.trim().to_string();
         self.hotkey_macro_play = self.hotkey_macro_play.trim().to_string();
         self.hotkey_macro_stop = self.hotkey_macro_stop.trim().to_string();
+        self.hotkey_quick_tools = self.hotkey_quick_tools.trim().to_string();
         self.vt_api_key = self.vt_api_key.trim().to_string();
         let exts: Vec<String> = self
             .vt_exclude_exts
@@ -482,5 +486,15 @@ mod tests {
         let parsed: AppSettings = serde_json::from_str(old).unwrap();
         assert!(parsed.pet_desktop_only);
         assert!(parsed.battery_bar_desktop_only);
+    }
+
+    #[test]
+    fn quick_tools_hotkey_has_default_and_old_settings_fallback() {
+        let s = AppSettings::default();
+        assert_eq!(s.hotkey_quick_tools, "Ctrl+Alt+Space");
+        // Старые настройки без нового поля получают сочетание по умолчанию.
+        let old = r#"{"hotkey":"Ctrl+Space","theme":"Dark"}"#;
+        let parsed: AppSettings = serde_json::from_str(old).unwrap();
+        assert_eq!(parsed.hotkey_quick_tools, "Ctrl+Alt+Space");
     }
 }

@@ -20,6 +20,7 @@ pub mod panel;
 pub mod passwords;
 pub mod pet;
 pub mod power_sched;
+pub mod radial;
 pub mod process;
 pub mod safe;
 pub mod seclog;

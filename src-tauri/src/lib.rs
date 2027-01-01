@@ -90,6 +90,13 @@ pub fn run() {
             tauri::WindowEvent::Focused(false) if window.label() == shell::panel::PANEL_WINDOW => {
                 shell::panel::on_focus_lost(window.app_handle());
             }
+            // Радиальное меню вокруг питомца и быстрые инструменты закрываются при уходе фокуса (клик мимо).
+            tauri::WindowEvent::Focused(false) if window.label() == "radial" => {
+                shell::radial::close_radial(window.app_handle());
+            }
+            tauri::WindowEvent::Focused(false) if window.label() == "quicktools" => {
+                shell::radial::close_quick_tools(window.app_handle());
+            }
             // Главное окно без рамки: на Windows 10 скругление регионом окна
             // нужно обновлять при изменении размера / разворачивании.
             tauri::WindowEvent::Resized(_) if window.label() == "main" => {
@@ -105,7 +112,7 @@ pub fn run() {
             // Окна не закрываются насовсем: главное прячется в трей,
             // панели — просто скрываются, чтобы трей и хоткеи продолжали работать.
             tauri::WindowEvent::CloseRequested { api, .. }
-                if matches!(window.label(), "main" | "minipanel" | "palette" | "pet" | "batterybar") =>
+                if matches!(window.label(), "main" | "minipanel" | "palette" | "pet" | "batterybar" | "radial" | "quicktools") =>
             {
                 api.prevent_close();
                 if window.label() == "main" {
@@ -476,6 +483,12 @@ cmd_show_window,
             shell::pet::cmd_pet_upload_image,
             shell::pet::cmd_pet_set_mask,
             shell::pet::cmd_pet_set_dragging,
+            shell::radial::cmd_radial_open,
+            shell::radial::cmd_radial_close,
+            shell::radial::cmd_quick_tools_open,
+            shell::radial::cmd_quick_tools_close,
+            shell::radial::cmd_quick_tools_toggle,
+            shell::radial::cmd_quick_action,
             shell::desk::cmd_desk_state,
             shell::desk::cmd_desk_save,
             shell::desk::cmd_desk_scan,

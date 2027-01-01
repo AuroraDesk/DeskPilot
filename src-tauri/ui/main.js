@@ -6,6 +6,8 @@ const isMiniWindow = qs.get("mini") === "1";
 const isDownloadCheckWindow = qs.get("downloadcheck") === "1";
 const isPetWindow = qs.get("pet") === "1";
 const isBatteryBarWindow = qs.get("batterybar") === "1";
+const isRadialWindow = qs.get("radial") === "1";
+const isQuickToolsWindow = qs.get("quicktools") === "1";
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -790,6 +792,10 @@ if (isPaletteWindow) {
   initPetWindow();
 } else if (isBatteryBarWindow) {
   initBatteryBarWindow();
+} else if (isRadialWindow) {
+  initRadialWindow();
+} else if (isQuickToolsWindow) {
+  initQuickToolsWindow();
 } else {
   initMain();
 }
@@ -4029,6 +4035,7 @@ const HOTKEY_FIELDS = [
   ["minipanel", "hotkey_minipanel", "Ctrl+Shift+Space", "Мини-панель"],
   ["topmost", "hotkey_topmost", "Ctrl+Shift+T", "Закрепить окно поверх"],
   ["screenshot", "hotkey_screenshot", "Ctrl+Shift+S", "Скриншот + OCR"],
+  ["quicktools", "hotkey_quick_tools", "Ctrl+Alt+Space", "Быстрые инструменты"],
   ["win_v", "hotkey_win_v", "Super+V", "Win+V"],
   ["macro_record", "hotkey_macro_record", "Ctrl+Alt+R", "Макрос: запись"],
   ["macro_play", "hotkey_macro_play", "Ctrl+Alt+P", "Макрос: воспроизвести"],
@@ -6049,7 +6056,17 @@ async function initPetWindow() {
   if (charEl) {
     charEl.addEventListener("click", () => {
       if (dragged) { dragged = false; return; }
-      react();
+      // По клику открываем радиальное меню вокруг питомца; звук и подпрыгивание
+      // остаются как отклик, пузырь с фразой не показываем — его место занимает меню.
+      const kind = charEl.dataset.pet || "cat";
+      playPetSound(kind);
+      charEl.classList.remove("happy");
+      void charEl.offsetWidth;
+      charEl.classList.add("happy");
+      clearTimeout(happyTimer);
+      happyTimer = setTimeout(() => charEl.classList.remove("happy"), 750);
+      lastInteract = Date.now();
+      invoke("cmd_radial_open");
     });
     charEl.addEventListener("dblclick", () => invoke("cmd_show_window", { label: "main" }));
   }
@@ -6094,4 +6111,200 @@ async function initPetWindow() {
     if (charEl) charEl.classList.remove("flip");
     savePetPos();
   }, 9000);
+}
+
+// ======== РАДИАЛЬНОЕ МЕНЮ ВОКРУГ ПИТОМЦА ========
+function initRadialWindow() {
+  document.body.classList.add("radial-window");
+  const shell = document.getElementById("app-shell");
+  if (shell) shell.hidden = true;
+  const glow = document.getElementById("ambient-glow");
+  if (glow) glow.hidden = true;
+  const stage = document.getElementById("radial-stage");
+  const ring = document.getElementById("radial-ring");
+  if (stage) stage.hidden = false;
+  if (!ring) return;
+
+  // Углы в градусах: 0° — справа, по часовой стрелке. Верх оставлен свободным
+  // под пузырь питомца, поэтому первый пункт смещён на -60°.
+  const RADIAL_ITEMS = [
+    { id: "quicktools", icon: "🧰", label: "Quick Tools", angle: -60 },
+    { id: "search", icon: "🔍", label: "Поиск", angle: 0 },
+    { id: "screenshot", icon: "📸", label: "Скриншот", angle: 60 },
+    { id: "pet", icon: "🐾", label: "Питомцы", angle: 120 },
+    { id: "settings", icon: "⚙", label: "Настройки", angle: 180 },
+    { id: "hide", icon: "✕", label: "Скрыть", angle: 240 },
+  ];
+  const RADIUS = 124;
+  const CENTER = 190;
+  ring.innerHTML = "";
+  RADIAL_ITEMS.forEach((it, i) => {
+    const rad = (it.angle * Math.PI) / 180;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "radial-item";
+    b.dataset.radial = it.id;
+    b.style.left = (CENTER + Math.cos(rad) * RADIUS).toFixed(1) + "px";
+    b.style.top = (CENTER + Math.sin(rad) * RADIUS).toFixed(1) + "px";
+    b.style.setProperty("--i", String(i));
+    b.title = it.label;
+    b.innerHTML = '<span class="radial-ico">' + it.icon + '</span><span class="radial-label">' + it.label + "</span>";
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      radialAction(it.id);
+    });
+    ring.appendChild(b);
+  });
+
+  async function radialAction(id) {
+    invoke("cmd_radial_close");
+    if (id === "quicktools") {
+      await invoke("cmd_quick_tools_open");
+      return;
+    }
+    if (id === "hide") {
+      await invoke("cmd_pet_toggle");
+      return;
+    }
+    await invoke("cmd_quick_action", { action: id });
+  }
+
+  // Клик по прозрачному фону вокруг кнопок и Esc закрывают меню.
+  if (stage) stage.addEventListener("mousedown", (e) => {
+    if (e.target === stage) invoke("cmd_radial_close");
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") invoke("cmd_radial_close");
+  });
+
+  function replay() {
+    ring.classList.remove("in");
+    void ring.offsetWidth;
+    ring.classList.add("in");
+  }
+  const ev = window.__TAURI__ && window.__TAURI__.event;
+  if (ev && ev.listen) ev.listen("radial-open", replay);
+  replay();
+}
+
+// ======== ОВЕРЛЕЙ БЫСТРЫХ ИНСТРУМЕНТОВ (QUICK TOOLS) ========
+function initQuickToolsWindow() {
+  document.body.classList.add("quicktools-window");
+  const shell = document.getElementById("app-shell");
+  if (shell) shell.hidden = true;
+  const glow = document.getElementById("ambient-glow");
+  if (glow) glow.hidden = true;
+  const root = document.getElementById("quicktools");
+  if (root) root.hidden = false;
+  const panel = document.getElementById("qt-panel");
+  const pickBox = document.getElementById("qt-pick");
+  const noteBox = document.getElementById("qt-note");
+
+  function showPanel(which) {
+    if (!panel) return;
+    const target = which || "";
+    const closing = !target || panel.dataset.panel === target;
+    const next = closing ? "" : target;
+    panel.dataset.panel = next;
+    panel.hidden = !next;
+    if (pickBox) pickBox.hidden = next !== "pick";
+    if (noteBox) noteBox.hidden = next !== "note";
+  }
+
+  // --- Пипет цвета ---
+  const pickBtn = document.getElementById("qt-pick-btn");
+  const pickSwatch = document.getElementById("qt-pick-swatch");
+  const pickHex = document.getElementById("qt-pick-hex");
+  const pickRgb = document.getElementById("qt-pick-rgb");
+  const pickStatus = document.getElementById("qt-pick-status");
+  let pickedHex = "";
+  if (pickSwatch) pickSwatch.addEventListener("click", () => {
+    if (!pickedHex) return;
+    try {
+      navigator.clipboard.writeText(pickedHex).then(() => {
+        if (pickStatus) pickStatus.textContent = "HEX скопирован: " + pickedHex;
+      }).catch(() => {});
+    } catch (_) {}
+  });
+  if (pickBtn) {
+    let countdown = null;
+    pickBtn.addEventListener("click", () => {
+      if (countdown) return;
+      let left = 3;
+      pickBtn.disabled = true;
+      pickBtn.textContent = "Определяем… " + left;
+      if (pickStatus) pickStatus.textContent = "Наведите курсор на нужную точку экрана…";
+      countdown = setInterval(async () => {
+        left -= 1;
+        if (left > 0) {
+          pickBtn.textContent = "Определяем… " + left;
+          return;
+        }
+        clearInterval(countdown);
+        countdown = null;
+        try {
+          const res = await invoke("cmd_pick_pixel_color");
+          if (res && res.hex) {
+            pickedHex = res.hex;
+            if (pickSwatch) pickSwatch.style.background = res.hex;
+            if (pickHex) pickHex.textContent = res.hex;
+            if (pickRgb) pickRgb.textContent = "rgb(" + res.r + ", " + res.g + ", " + res.b + ")";
+            if (pickStatus) pickStatus.textContent = "Цвет под курсором — щёлкните по образцу, чтобы скопировать HEX";
+          } else if (pickStatus) {
+            pickStatus.textContent = "Не удалось определить цвет под курсором";
+          }
+        } catch (e) {
+          if (pickStatus) pickStatus.textContent = "Ошибка пипета: " + String(e);
+        } finally {
+          pickBtn.disabled = false;
+          pickBtn.textContent = "Определить цвет (3 с)";
+        }
+      }, 1000);
+    });
+  }
+
+  // --- Быстрая заметка ---
+  const noteTitle = document.getElementById("qt-note-title");
+  const noteText = document.getElementById("qt-note-text");
+  const noteSave = document.getElementById("qt-note-save");
+  const noteStatus = document.getElementById("qt-note-status");
+  if (noteSave) noteSave.addEventListener("click", async () => {
+    const title = (noteTitle && noteTitle.value || "").trim();
+    const text = (noteText && noteText.value || "");
+    if (!title && !text.trim()) {
+      if (noteStatus) noteStatus.textContent = "Пустая заметка — нечего сохранять";
+      return;
+    }
+    const data = await invoke("cmd_notes_load");
+    const notes = Array.isArray(data) ? data : [];
+    notes.unshift({ id: "n" + Date.now(), title, text, updated_at: Math.floor(Date.now() / 1000) });
+    const ok = await invoke("cmd_notes_save", { notes });
+    if (noteStatus) noteStatus.textContent = ok ? "Заметка сохранена" : "Не удалось сохранить заметку";
+    if (ok) {
+      if (noteTitle) noteTitle.value = "";
+      if (noteText) noteText.value = "";
+    }
+  });
+
+  // --- Плитки действий ---
+  root && root.querySelectorAll("[data-qt]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.qt;
+      if (id === "pick") { showPanel("pick"); return; }
+      if (id === "note") { showPanel("note"); return; }
+      await invoke("cmd_quick_action", { action: id });
+      invoke("cmd_quick_tools_close");
+    });
+  });
+
+  const closeBtn = document.getElementById("qt-close");
+  if (closeBtn) closeBtn.addEventListener("click", () => invoke("cmd_quick_tools_close"));
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") invoke("cmd_quick_tools_close");
+  });
+  const ev = window.__TAURI__ && window.__TAURI__.event;
+  if (ev && ev.listen) ev.listen("quicktools-open", () => {
+    showPanel("");
+    if (pickStatus) pickStatus.textContent = "Нажмите кнопку и наведите курсор на нужную точку экрана.";
+  });
 }

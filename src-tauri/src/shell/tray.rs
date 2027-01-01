@@ -58,6 +58,8 @@ pub fn init_tray(app: &tauri::App) -> tauri::Result<()> {
 
     let show_window = MenuItem::with_id(app, "show_window", "Открыть DeskPilot", true, None::<&str>)?;
     let open_palette = MenuItem::with_id(app, "open_palette", "Палитра поиска", true, None::<&str>)?;
+    let radial_item = MenuItem::with_id(app, "radial_menu", "Круглое меню вокруг питомца", true, None::<&str>)?;
+    let quicktools_item = MenuItem::with_id(app, "quick_tools", "Быстрые инструменты", true, None::<&str>)?;
     let battery_item = MenuItem::with_id(app, "battery_bar", "Заряд устройств", true, None::<&str>)?;
     let pet_item = MenuItem::with_id(app, "pet_toggle", "Питомец на рабочем столе", true, None::<&str>)?;
     let separator = MenuItem::with_id(app, "sep1", "", false, None::<&str>)?;
@@ -85,6 +87,8 @@ pub fn init_tray(app: &tauri::App) -> tauri::Result<()> {
         &[
             &show_window,
             &open_palette,
+            &radial_item,
+            &quicktools_item,
             &battery_item,
             &pet_item,
             &separator,
@@ -121,6 +125,8 @@ pub fn init_tray(app: &tauri::App) -> tauri::Result<()> {
         })
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open_palette" => hotkey::show_palette(app),
+            "radial_menu" => super::radial::open_radial(app),
+            "quick_tools" => super::radial::toggle_quick_tools(app),
             "show_window" => show_main(app),
             "battery_bar" => super::battery::toggle_bar(app),
             "pet_toggle" => super::pet::toggle(app),

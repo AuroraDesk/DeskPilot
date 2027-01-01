@@ -1106,6 +1106,7 @@
           <div class="hk-row"><span>Мини-панель у трея</span><span class="hk-field"><input id="hk-minipanel" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="minipanel" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
           <div class="hk-row"><span>Закрепить окно поверх</span><span class="hk-field"><input id="hk-topmost" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="topmost" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
           <div class="hk-row"><span>Скриншот + OCR</span><span class="hk-field"><input id="hk-screenshot" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="screenshot" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
+          <div class="hk-row"><span>Быстрые инструменты (Quick Tools)</span><span class="hk-field"><input id="hk-quicktools" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="quicktools" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
           <div class="hk-row"><span>История буфера по Win+V <small class="caption">(при включённой галочке в «Буфер»)</small></span><span class="hk-field"><input id="hk-win_v" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="win_v" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
           <div class="hk-row"><span>Макрос: запись / остановить</span><span class="hk-field"><input id="hk-macro_record" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="macro_record" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
           <div class="hk-row"><span>Макрос: воспроизвести последний</span><span class="hk-field"><input id="hk-macro_play" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="macro_play" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
@@ -1585,6 +1586,53 @@
   <div class="pet-stage" id="pet-stage" hidden>
     <div class="pet-bubble" id="pet-bubble"></div>
     <div class="pet-character" id="pet-character" data-pet="cat"></div>
+  </div>
+
+  <!-- Радиальное меню вокруг питомца -->
+  <div class="radial-stage" id="radial-stage" hidden>
+    <div class="radial-ring" id="radial-ring"></div>
+  </div>
+
+  <!-- Оверлей быстрых инструментов (Quick Tools) -->
+  <div class="quicktools" id="quicktools" hidden>
+    <div class="qt-head">
+      <b>Быстрые инструменты</b>
+      <span class="qt-hint">Esc — закрыть</span>
+      <button class="qt-close" id="qt-close" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+    </div>
+    <div class="qt-grid" id="qt-grid">
+      <button class="qt-tile" type="button" data-qt="search"><span class="qt-ico">🔍</span><span>Поиск</span></button>
+      <button class="qt-tile" type="button" data-qt="clipboard"><span class="qt-ico">📋</span><span>Буфер</span></button>
+      <button class="qt-tile" type="button" data-qt="passwords"><span class="qt-ico">🔑</span><span>Пароли</span></button>
+      <button class="qt-tile" type="button" data-qt="screenshot"><span class="qt-ico">📸</span><span>Скриншот + OCR</span></button>
+      <button class="qt-tile" type="button" data-qt="pick"><span class="qt-ico">🎨</span><span>Пипет цвета</span></button>
+      <button class="qt-tile" type="button" data-qt="note"><span class="qt-ico">📝</span><span>Заметка</span></button>
+      <button class="qt-tile" type="button" data-qt="macro_record"><span class="qt-ico">⏺</span><span>Макрос: запись</span></button>
+      <button class="qt-tile" type="button" data-qt="macro_play"><span class="qt-ico">▶</span><span>Макрос: играть</span></button>
+      <button class="qt-tile" type="button" data-qt="macro_stop"><span class="qt-ico">⏹</span><span>Макрос: стоп</span></button>
+      <button class="qt-tile" type="button" data-qt="tools"><span class="qt-ico">🧰</span><span>Утилиты</span></button>
+    </div>
+    <div class="qt-panel" id="qt-panel" hidden>
+      <div id="qt-pick" hidden>
+        <p class="caption" id="qt-pick-status">Нажмите кнопку и наведите курсор на нужную точку экрана.</p>
+        <div class="row">
+          <button class="btn btn-primary btn-mini" id="qt-pick-btn" type="button">Определить цвет (3 с)</button>
+          <span class="color-swatch" id="qt-pick-swatch" style="display:inline-block;width:24px;height:24px;border-radius:6px;border:1px solid rgba(255,255,255,.25);background:#000"></span>
+          <code id="qt-pick-hex">—</code>
+          <span class="caption" id="qt-pick-rgb"></span>
+        </div>
+      </div>
+      <div id="qt-note" hidden>
+        <div class="row">
+          <input id="qt-note-title" class="text-input" placeholder="Заголовок заметки" maxlength="200" style="flex:1;min-width:160px" />
+        </div>
+        <textarea id="qt-note-text" class="text-input" rows="3" placeholder="Текст заметки…" style="width:100%;resize:vertical;margin-top:6px"></textarea>
+        <div class="row" style="margin-top:6px">
+          <button class="btn btn-primary btn-mini" id="qt-note-save" type="button">Сохранить заметку</button>
+          <span class="caption" id="qt-note-status"></span>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Компактная панель заряда у панели задач -->
