@@ -1,6 +1,6 @@
 [package]
 name = "deskpilot"
-version = "2.0.6"
+version = "2.0.7"
 description = "Локальный помощник рабочего стола для Windows: командная палитра и умный органайзер файлов."
 authors = ["Aurora Desk"]
 edition = "2021"
@@ -34,7 +34,7 @@ tauri-plugin-notification = "2"
 raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-image = { version = "0.25", default-features = false, features = ["bmp", "png"] }
+image = { version = "0.25", default-features = false, features = ["bmp", "png", "jpeg"] }
 base64 = "0.22"
 argon2 = "0.5"
 aes-gcm = "0.10"

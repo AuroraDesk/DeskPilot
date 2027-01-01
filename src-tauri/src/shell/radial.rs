@@ -152,6 +152,39 @@ pub fn toggle_quick_tools<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// Пока радиальное меню открыто, оно переезжает вслед за питомцем
+/// (при «гулянии» и перетаскивании). Если питомец скрылся — меню закрывается.
+pub fn start_follow_watcher(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut last: Option<(i32, i32)> = None;
+        loop {
+            let Some(rad) = app.get_webview_window("radial") else {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                continue;
+            };
+            if !rad.is_visible().unwrap_or(false) {
+                last = None;
+                std::thread::sleep(std::time::Duration::from_millis(120));
+                continue;
+            }
+            let Some((cx, cy)) = pet_center(&app) else {
+                close_radial(&app);
+                last = None;
+                std::thread::sleep(std::time::Duration::from_millis(120));
+                continue;
+            };
+            let (sw, sh) = window_size(&rad, 380, 380);
+            let (wx, wy, ww, wh) = work_area_at(&rad, cx, cy);
+            let (x, y) = centered_in_work(cx, cy, sw, sh, wx, wy, ww, wh);
+            if last != Some((x, y)) {
+                let _ = rad.set_position(tauri::PhysicalPosition::new(x, y));
+                last = Some((x, y));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+    });
+}
+
 /// Открыть главное окно на нужной вкладке.
 fn open_main_tab<R: Runtime>(app: &AppHandle<R>, tab: &str) {
     if let Some(m) = app.get_webview_window("main") {

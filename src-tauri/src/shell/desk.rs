@@ -116,6 +116,9 @@ pub struct DeskWidget {
     pub h: i32,
     #[serde(default = "default_widget_opacity")]
     pub opacity: f64,
+    /// Цвет акцента (HEX) — пустая строка означает стандартную тёмную панель.
+    #[serde(default)]
+    pub color: String,
     #[serde(default)]
     pub data: Value,
 }
@@ -774,6 +777,7 @@ fn sanitize_doc(mut doc: DeskDoc, conn: &rusqlite::Connection, is_pro: bool) -> 
             w.opacity = default_widget_opacity();
         }
         w.opacity = w.opacity.clamp(0.35, 1.0);
+        w.color = valid_hex_color(&w.color).unwrap_or_default();
         if !w.data.is_object() {
             w.data = json!({});
         }
@@ -1407,6 +1411,94 @@ pub fn cmd_desk_focus(app: AppHandle, active: bool) -> bool {
     false
 }
 
+// ===========================================================================
+// Автоцвет по обоям Windows
+// ===========================================================================
+
+/// Путь к текущему файлу обоев: сначала реестр, затем кэш темы Windows
+/// (кэш актуален и для слайд-шоу; файл без расширения — формат по содержимому).
+fn wallpaper_path() -> Option<std::path::PathBuf> {
+    if let Ok(key) = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+        .open_subkey("Control Panel\\Desktop")
+    {
+        if let Ok(raw) = key.get_value::<String, _>("WallPaper") {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                let p = std::path::PathBuf::from(trimmed);
+                if p.exists() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    let appdata = std::env::var("APPDATA").ok()?;
+    let dir = std::path::Path::new(&appdata)
+        .join("Microsoft")
+        .join("Windows")
+        .join("Themes");
+    for name in [
+        "TranscodedWallpaper",
+        "TranscodedWallpaper.jpg",
+        "TranscodedWallpaper.png",
+        "TranscodedWallpaper.bmp",
+    ] {
+        let p = dir.join(name);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Подбирает цвет-акцент по пикселям обоев: взвешенное среднее самых
+/// насыщенных пикселей (серые и почти чёрные почти не влияют); если насыщенных
+/// нет — обычный средний цвет.
+pub fn dominant_tint(pixels: &[[u8; 3]]) -> String {
+    if pixels.is_empty() {
+        return default_box_color();
+    }
+    let mut wr: u64 = 0;
+    let mut wg: u64 = 0;
+    let mut wb: u64 = 0;
+    let mut ws: u64 = 0;
+    let mut sr: u64 = 0;
+    let mut sg: u64 = 0;
+    let mut sb: u64 = 0;
+    for &[r, g, b] in pixels {
+        sr += r as u64;
+        sg += g as u64;
+        sb += b as u64;
+        let mx = r.max(g).max(b) as i32;
+        let mn = r.min(g).min(b) as i32;
+        let chroma = mx - mn;
+        if chroma >= 24 {
+            let w = (chroma * chroma) as u64;
+            wr += r as u64 * w;
+            wg += g as u64 * w;
+            wb += b as u64 * w;
+            ws += w;
+        }
+    }
+    let (r, g, b) = if ws > 0 {
+        ((wr / ws) as u8, (wg / ws) as u8, (wb / ws) as u8)
+    } else {
+        let n = pixels.len() as u64;
+        ((sr / n) as u8, (sg / n) as u8, (sb / n) as u8)
+    };
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+/// Цвет-акцент по текущим обоям Windows — для «автоцвета» боксов и виджетов.
+#[tauri::command]
+pub fn cmd_desk_wallpaper_color() -> Option<String> {
+    let path = wallpaper_path()?;
+    let bytes = std::fs::read(&path).ok()?;
+    let img = image::load_from_memory(&bytes).ok()?;
+    let small = img.thumbnail(48, 48).to_rgb8();
+    let pixels: Vec<[u8; 3]> = small.pixels().map(|p| [p[0], p[1], p[2]]).collect();
+    Some(dominant_tint(&pixels))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1432,6 +1524,15 @@ mod tests {
         assert!(code.starts_with("DP-") && code.len() == 22);
     }
 
+    #[test]
+    fn dominant_tint_prefers_saturated_pixels() {
+        let mut px = vec![[40u8, 40, 40]; 80];
+        px.extend(vec![[45u8, 212, 191]; 20]);
+        assert_eq!(dominant_tint(&px), "#2dd4bf");
+        let grey = vec![[100u8, 100, 100], [200, 200, 200]];
+        assert_eq!(dominant_tint(&grey), "#969696");
+        assert_eq!(dominant_tint(&[]), "#1e293b");
+    }
 }
 
 

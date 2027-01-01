@@ -11,6 +11,19 @@
   const SORT_OPTS = [["name", "По имени"], ["size", "По размеру"], ["date", "По дате"], ["usage", "По частоте"]];
   const WIDGET_NAMES = { clock: "Часы", calendar: "Календарь", notes: "Заметки", weather: "Погода", pomodoro: "Pomodoro", quick: "Быстрые инструменты", system: "Система", net: "Сеть", messages: "Сообщения", player: "Плеер" };
   const WIDGET_SIZES = { clock: [230, 140], calendar: [300, 310], notes: [300, 260], weather: [320, 380], pomodoro: [250, 230], quick: [290, 240], system: [320, 150], net: [300, 160], messages: [420, 210], player: [380, 240] };
+  // Пресеты цветов (акцент-тинт) для боксов и виджетов + цвета акцентов DeskPilot.
+  const COLOR_PRESETS = [
+    ["night", "Ночь", "#1e293b"],
+    ["teal", "Бирюза", "#0f766e"],
+    ["indigo", "Индиго", "#4338ca"],
+    ["violet", "Фиалка", "#6d28d9"],
+    ["ocean", "Океан", "#0e7490"],
+    ["forest", "Лес", "#166534"],
+    ["sunset", "Закат", "#c2410c"],
+    ["rose", "Роза", "#be185d"],
+    ["graphite", "Графит", "#475569"],
+  ];
+  const DP_ACCENT_HEX = { teal: "#2dd4bf", blue: "#60a5fa", violet: "#a78bfa", green: "#4ade80", amber: "#fbbf24", rose: "#fb7185" };
 
   let doc = null;
   let meta = { is_pro: false, max_boxes: 3 };
@@ -408,6 +421,7 @@
       '<div class="desk-actions">' +
         '<button class="desk-bar-btn" id="desk-box-add" type="button" title="Создать бокс">＋ Бокс</button>' +
         '<button class="desk-bar-btn" id="desk-auto-sort" type="button" title="Разложить иконки по группам">Сортировать</button>' +
+        '<button class="desk-bar-btn" id="desk-optimize" type="button" title="Автораскладка и цвета боксов и виджетов">Оптимизировать</button>' +
         '<button class="desk-bar-btn" id="desk-widget-add" type="button" title="Добавить виджет">＋ Виджет</button>' +
         '<button class="desk-bar-btn" id="desk-rescan" type="button" title="Обновить иконки рабочего стола">⟳</button>' +
       "</div>";
@@ -486,6 +500,8 @@
         toast("Иконки разложены по группам");
       } catch (e) { toast(errText(e)); }
     });
+    const optimizeBtn = $("#desk-optimize");
+    if (optimizeBtn) optimizeBtn.addEventListener("click", openOptimizeModal);
     const addWidget = $("#desk-widget-add");
     if (addWidget) addWidget.addEventListener("click", (e) => { e.stopPropagation(); toggleWidgetMenu(addWidget); });
     const rescan = $("#desk-rescan");
@@ -799,6 +815,133 @@
     if (!m) return "rgba(30, 41, 59, " + alpha + ")";
     const n = parseInt(m[1], 16);
     return "rgba(" + ((n >> 16) & 255) + ", " + ((n >> 8) & 255) + ", " + (n & 255) + ", " + alpha + ")";
+  }
+
+  // ---- Оптимизация рабочего стола: автораскладка, автоцвет, пресеты ----
+  function hex6(v) {
+    const s = String(v || "").trim().toLowerCase();
+    return /^#[0-9a-f]{6}$/.test(s) ? s : "";
+  }
+
+  function presetSwatchesHtml(targetSel) {
+    return '<div class="dm-presets">' + COLOR_PRESETS.map(([, name, hex]) =>
+      '<button class="dm-preset" type="button" data-dm-swatch="' + hex + '" data-dm-swatch-target="' + esc(targetSel) + '" title="' + esc(name) + '">' +
+        '<span class="dm-preset-dot" style="background:' + hex + '"></span><span>' + esc(name) + "</span></button>"
+    ).join("") + "</div>";
+  }
+
+  function setOptStatus(text) {
+    const el = $("#dm-opt-status");
+    if (el) el.textContent = text;
+  }
+
+  // Автораскладка: полки слева направо без перекрытий; порядок — сверху вниз, затем слева направо.
+  function layoutDeskCurrentPage() {
+    const cur = activePage();
+    const pad = 16, gap = 12;
+    const maxW = Math.max(320, window.innerWidth - pad * 2);
+    const entries = [];
+    doc.boxes.filter((b) => b.page === cur).slice().sort((a, b) => (a.y - b.y) || (a.x - b.x))
+      .forEach((b) => entries.push({ ref: b, w: Math.max(180, Number(b.w) || 320), h: boxHeight(b) }));
+    doc.widgets.filter((w) => w.page === cur).slice().sort((a, b) => (a.y - b.y) || (a.x - b.x))
+      .forEach((w) => entries.push({ ref: w, w: Math.max(180, Number(w.w) || 260), h: Math.max(100, Number(w.h) || 200) }));
+    let x = pad, y = pad, rowH = 0;
+    for (const e of entries) {
+      const w = Math.min(e.w, maxW);
+      if (x > pad && x + w > pad + maxW) { x = pad; y += rowH + gap; rowH = 0; }
+      e.ref.x = Math.round(x);
+      e.ref.y = Math.round(y);
+      x += w + gap;
+      rowH = Math.max(rowH, e.h);
+    }
+    return entries.length;
+  }
+
+  async function optimizeDeskLayout() {
+    const n = layoutDeskCurrentPage();
+    if (!n) { setOptStatus("На этой странице пока нет боксов и виджетов — добавьте их и повторите."); return; }
+    await saveQuiet();
+    render();
+    setOptStatus("Разложено без наложений: " + n + " объектов.");
+    toast("Раскладка обновлена");
+  }
+
+  // Единый цвет акцента для всех боксов и виджетов текущей страницы.
+  async function applyDeskTint(hex, label) {
+    const color = hex6(hex);
+    if (!color) return;
+    const cur = activePage();
+    doc.boxes.forEach((b) => { if (b.page === cur) b.color = color; });
+    doc.widgets.forEach((w) => { if (w.page === cur) w.color = color; });
+    await saveQuiet();
+    render();
+    setOptStatus("Цвет применён: " + (label || color) + " (" + color + ").");
+    toast("Цвета обновлены: " + (label || color));
+  }
+
+  async function tintFromTheme() {
+    try {
+      const r = await invoke("cmd_get_settings");
+      const s = (r && r.settings) || {};
+      const color = hex6(s.accent_color) || DP_ACCENT_HEX[s.accent] || "#2dd4bf";
+      await applyDeskTint(color, "тема DeskPilot");
+    } catch (e) {
+      setOptStatus("Не удалось прочитать тему DeskPilot: " + errText(e));
+    }
+  }
+
+  async function tintFromWallpaper() {
+    try {
+      const hex = await invoke("cmd_desk_wallpaper_color");
+      if (!hex6(hex)) { setOptStatus("Не удалось определить цвет обоев Windows."); return; }
+      await applyDeskTint(hex, "обои Windows");
+    } catch (e) {
+      setOptStatus("Не удалось определить цвет обоев: " + errText(e));
+    }
+  }
+
+  function openOptimizeModal() {
+    const modal = $("#desk-modal");
+    if (!modal) return;
+    modalBoxId = null;
+    modalWidgetId = null;
+    closeDeskDropdown();
+    const title = $("#desk-modal-title");
+    if (title) title.textContent = "Оптимизация рабочего стола";
+    const body = $("#desk-modal-body");
+    if (!body) return;
+    const presets = COLOR_PRESETS.map(([, name, hex]) =>
+      '<button class="dm-preset" type="button" data-dm-tint="' + hex + '" data-dm-tint-name="' + esc(name) + '" title="' + esc(name) + '">' +
+        '<span class="dm-preset-dot" style="background:' + hex + '"></span><span>' + esc(name) + "</span></button>"
+    ).join("");
+    body.innerHTML =
+      '<div class="dm-row"><label>Раскладка</label>' +
+        '<button class="btn btn-primary" id="dm-opt-layout" type="button">Разложить без наложений</button>' +
+        '<div class="dm-note">Боксы и виджеты текущей страницы выстраиваются ровными рядами слева направо, без перекрытий.</div>' +
+      "</div>" +
+      '<div class="dm-row"><label>Цвета боксов и виджетов — текущая страница</label>' +
+        '<div class="dm-presets">' + presets + "</div>" +
+        '<div class="dm-opt-btns">' +
+          '<button class="dm-opt-btn" id="dm-opt-theme" type="button">По теме DeskPilot</button>' +
+          '<button class="dm-opt-btn" id="dm-opt-wall" type="button">По обоям Windows</button>' +
+        "</div>" +
+        '<div class="dm-note" id="dm-opt-status"></div>' +
+      "</div>" +
+      '<div class="dm-actions"><button class="btn btn-primary" id="dm-opt-close" type="button">Готово</button></div>';
+    modal.hidden = false;
+    if (!modalOpen) { modalOpen = true; modalHolds += 1; }
+    applyDeskFocus();
+    const lay = $("#dm-opt-layout");
+    if (lay) lay.addEventListener("click", optimizeDeskLayout);
+    const th = $("#dm-opt-theme");
+    if (th) th.addEventListener("click", tintFromTheme);
+    const wl = $("#dm-opt-wall");
+    if (wl) wl.addEventListener("click", tintFromWallpaper);
+    const cl = $("#dm-opt-close");
+    if (cl) cl.addEventListener("click", closeModal);
+    body.querySelectorAll("[data-dm-tint]").forEach((btn) => btn.addEventListener("click", () => {
+      applyDeskTint(btn.dataset.dmTint, btn.dataset.dmTintName || "");
+    }));
   }
 
   function endDragHold() {
@@ -1268,7 +1411,8 @@
       "</div>" +
       '<div class="dm-row"><label>Прозрачность: <span id="dm-op-val">' + Math.round((b.opacity == null ? 0.88 : b.opacity) * 100) + '%</span></label>' +
         '<input id="dm-opacity" type="range" min="35" max="100" value="' + Math.round((b.opacity == null ? 0.88 : b.opacity) * 100) + '" /></div>' +
-      '<div class="dm-row"><label>Цвет акцента</label><input id="dm-color" type="color" value="' + esc(b.color || "#1e293b") + '" /></div>' +
+      '<div class="dm-row"><label>Цвет акцента</label><input id="dm-color" type="color" value="' + esc(b.color || "#1e293b") + '" />' +
+        presetSwatchesHtml("#dm-color") + "</div>" +
       '<div class="dm-row"><label>Шрифт</label>' + ddHtml("font", b.font || "system", fontLabel(b.font), ' data-dd-modal="1"') + "</div>" +
       '<div class="dm-row"><label>Размер шрифта, px</label><input id="dm-fsize" class="dm-input" type="number" min="10" max="28" value="' + (b.font_size || 13) + '" /></div>' +
       '<div class="dm-row"><label>Сортировка</label>' + ddHtml("sort", b.sort || "name", sortLabel(b.sort), ' data-dd-modal="1"') + "</div>" +
@@ -1394,6 +1538,8 @@
       "</div>" +
       '<div class="dm-row"><label>Прозрачность: <span id="dm-op-val">' + op + '%</span></label>' +
         '<input id="dm-opacity" type="range" min="35" max="100" value="' + op + '" /></div>' +
+      '<div class="dm-row"><label>Цвет акцента</label><input id="dm-w-color" type="color" value="' + (hex6(w.color) || "#1e293b") + '" />' +
+        presetSwatchesHtml("#dm-w-color") + "</div>" +
       '<div class="dm-note">Размер также меняется уголком в правом нижнем углу виджета, положение — перетаскиванием за заголовок.</div>' +
       '<div class="dm-actions"><button class="btn btn-mini" id="dm-w-remove" type="button">Убрать виджет</button>' +
         '<button class="btn btn-primary" id="dm-save" type="button">Готово</button></div>';
@@ -1423,6 +1569,8 @@
       w.w = Math.max(180, Math.min(900, parseInt(($("#dm-w-w") || {}).value, 10) || w.w || 260));
       w.h = Math.max(100, Math.min(800, parseInt(($("#dm-w-h") || {}).value, 10) || w.h || 200));
       w.opacity = Math.max(0.35, Math.min(1, (parseInt(($("#dm-opacity") || {}).value, 10) || 92) / 100));
+      const wc = hex6(($("#dm-w-color") || {}).value);
+      if (wc) w.color = wc;
     }
     await closeModal();
     await saveAndRender();
@@ -1603,7 +1751,10 @@
 
   function widgetHtml(w) {
     const d = w.data || {};
-    const style = "left:" + w.x + "px;top:" + w.y + "px;width:" + w.w + "px;height:" + w.h + "px;opacity:" + widgetOpacity(w) + ";";
+    const wc = hex6(w.color);
+    const tint = wc ? hexToRgba(wc, 0.22) : "";
+    const style = "left:" + w.x + "px;top:" + w.y + "px;width:" + w.w + "px;height:" + w.h + "px;opacity:" + widgetOpacity(w) + ";" +
+      (tint ? "background:linear-gradient(180deg, " + tint + ", rgba(10, 15, 32, 0) 150px), rgba(10, 15, 32, 0.94);" : "");
     let body = "";
     if (w.kind === "clock") body = '<div class="w-clock-time" data-clock="' + esc(w.id) + '">--:--</div><div class="w-clock-date"><i class="w-clock-dot"></i><span data-clock-date></span></div>';
     else if (w.kind === "calendar") body = calHtml(w);
@@ -2003,7 +2154,7 @@
     const n = doc.widgets.length;
     const widget = {
       id: "w" + Date.now(), kind, page: activePage(),
-      x: 80 + (n % 6) * 28, y: 80 + (n % 6) * 24, w: size[0], h: size[1], opacity: 0.92, data: {},
+      x: 80 + (n % 6) * 28, y: 80 + (n % 6) * 24, w: size[0], h: size[1], opacity: 0.92, color: "", data: {},
     };
     if (kind === "pomodoro") widget.data = { mode: "work", remaining: 25 * 60, endsAt: null, work: 25, brk: 5 };
     if (kind === "notes") widget.data = { text: "" };
@@ -2175,6 +2326,16 @@
       const toggle = t.closest("[data-dd-toggle]");
       if (toggle) { e.preventDefault(); openDeskDropdown(toggle); return; }
       if (ddOpenBtn) closeDeskDropdown();
+    });
+    // Пресеты в настройках бокса/виджета подставляют цвет в нужный color-input.
+    document.addEventListener("click", (e) => {
+      const t = e.target;
+      const sw = t && t.closest ? t.closest("[data-dm-swatch]") : null;
+      if (!sw) return;
+      const sel = sw.dataset.dmSwatchTarget || "";
+      const target = sel ? document.querySelector(sel) : null;
+      const color = hex6(sw.dataset.dmSwatch);
+      if (target && color) target.value = color;
     });
     window.addEventListener("resize", () => {
       closeDeskDropdown();

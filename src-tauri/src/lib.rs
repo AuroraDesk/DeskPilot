@@ -260,6 +260,7 @@ pub fn run() {
             shell::battery::apply_bar(app.handle(), &saved);
             shell::pet::apply(app.handle(), &saved);
             shell::pet::start_hit_test_watcher(app.handle().clone());
+            shell::radial::start_follow_watcher(app.handle().clone());
             shell::desk::apply(app.handle(), &saved);
             shell::battery::start(app.handle().clone());
             shell::fullscreen::start(app.handle().clone());
@@ -503,6 +504,7 @@ cmd_show_window,
             shell::desk::cmd_desk_fs_rename,
             shell::desk::cmd_desk_fs_delete,
             shell::desk::cmd_desk_touch,
+            shell::desk::cmd_desk_wallpaper_color,
             shell::desk::cmd_desk_focus,
             shell::icons::cmd_desk_icons,
             shell::widgets::cmd_desk_feed,
