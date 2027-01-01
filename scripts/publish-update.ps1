@@ -84,10 +84,16 @@ if (-not $hasTag) {
   & $git tag $tag
   if ($LASTEXITCODE -ne 0) { throw "git tag failed" }
 }
-& $git push origin main
-if ($LASTEXITCODE -ne 0) { throw "git push main failed" }
-& $git push origin $tag
-if ($LASTEXITCODE -ne 0) { throw "git push tag failed" }
+$oldEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+& $git push origin main 2>&1 | ForEach-Object { Write-Host "$_" }
+$pushCode = $LASTEXITCODE
+if ($pushCode -eq 0) {
+  & $git push origin $tag 2>&1 | ForEach-Object { Write-Host "$_" }
+  $pushCode = $LASTEXITCODE
+}
+$ErrorActionPreference = $oldEap
+if ($pushCode -ne 0) { throw "git push failed" }
 
 # Build extra release assets (after the commit so the source archive matches the tag).
 $stage = Join-Path $dist "DeskPilot-$Version-windows-x64"
@@ -134,7 +140,7 @@ if (-not $release) {
 }
 
 $assets = @(
-  @{ name = "deskpilot.exe"; path = (Join-Path $root "target\release\deskpilot.exe") },
+  @{ name = "deskpilot.exe"; path = (Join-Path $dist "update\deskpilot.exe") },
   @{ name = "latest.json"; path = (Join-Path $dist "update\latest.json") },
   @{ name = "DeskPilot-$Version-windows-x64.zip"; path = $winZip }
 )
