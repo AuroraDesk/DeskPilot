@@ -5298,6 +5298,8 @@ function initBatteryUi() {
     if (mon) mon.checked = s.battery_monitor_enabled !== false;
     const barT = byId("battery-bar-toggle");
     if (barT) barT.checked = s.battery_bar_enabled !== false;
+    const barDesktop = byId("battery-desktop-only-toggle");
+    if (barDesktop) barDesktop.checked = s.battery_bar_desktop_only !== false;
     const thr = parseInt(s.battery_low_threshold, 10) || 20;
     thrSeg.forEach((b) => b.classList.toggle("active", parseInt(b.dataset.threshold, 10) === thr));
     const crit = parseInt(s.battery_critical_threshold, 10) || 10;
@@ -5325,6 +5327,8 @@ function initBatteryUi() {
   if (mon) mon.addEventListener("change", () => saveBattery({ battery_monitor_enabled: mon.checked }, mon.checked ? "Мониторинг включён" : "Мониторинг выключен"));
   const barT = byId("battery-bar-toggle");
   if (barT) barT.addEventListener("change", () => saveBattery({ battery_bar_enabled: barT.checked }, barT.checked ? "Панель заряда показана" : "Панель заряда скрыта"));
+  const barDesktopToggle = byId("battery-desktop-only-toggle");
+  if (barDesktopToggle) barDesktopToggle.addEventListener("change", () => saveBattery({ battery_bar_desktop_only: barDesktopToggle.checked }, barDesktopToggle.checked ? "Панель заряда только на рабочем столе" : "Панель заряда поверх окон"));
   thrSeg.forEach((b) => b.addEventListener("click", () => saveBattery({ battery_low_threshold: parseInt(b.dataset.threshold, 10) || 20 }, "Порог сохранён")));
   critSeg.forEach((b) => b.addEventListener("click", () => saveBattery({ battery_critical_threshold: parseInt(b.dataset.critical, 10) || 10 }, "Критический порог сохранён")));
   pollSeg.forEach((b) => b.addEventListener("click", () => saveBattery({ battery_poll_secs: parseInt(b.dataset.poll, 10) || 60 }, "Интервал сохранён")));
@@ -5398,6 +5402,7 @@ function initPetUi() {
   const byId = (id) => document.getElementById(id);
   const enabledEl = byId("pet-enabled-toggle");
   const wanderEl = byId("pet-wander-toggle");
+  const desktopOnlyEl = byId("pet-desktop-only-toggle");
   const toggleBtn = byId("pet-toggle-btn");
   const centerBtn = byId("pet-center-btn");
   const statusEl = byId("pet-status");
@@ -5473,6 +5478,7 @@ function initPetUi() {
     const s = window.__settings || {};
     if (enabledEl) enabledEl.checked = !!s.pet_enabled;
     if (wanderEl) wanderEl.checked = s.pet_wander !== false;
+    if (desktopOnlyEl) desktopOnlyEl.checked = s.pet_desktop_only !== false;
     const kind = s.pet_kind || "cat";
     cards.forEach((c) => c.classList.toggle("active", c.dataset.pet === kind));
     const scale = parseInt(s.pet_scale, 10) || 100;
@@ -5510,6 +5516,7 @@ function initPetUi() {
   }
   if (enabledEl) enabledEl.addEventListener("change", () => savePet({ pet_enabled: enabledEl.checked }));
   if (wanderEl) wanderEl.addEventListener("change", () => savePet({ pet_wander: wanderEl.checked }, wanderEl.checked ? "Питомец гуляет" : "Питомец сидит на месте"));
+  if (desktopOnlyEl) desktopOnlyEl.addEventListener("change", () => savePet({ pet_desktop_only: desktopOnlyEl.checked }, desktopOnlyEl.checked ? "Питомец только на рабочем столе" : "Питомец поверх окон"));
   cards.forEach((c) => c.addEventListener("click", () => savePet({ pet_kind: c.dataset.pet || "cat" }, "Питомец выбран")));
   scaleSeg.forEach((b) => b.addEventListener("click", () => savePet({ pet_scale: parseInt(b.dataset.scale, 10) || 100 }, "Размер сохранён")));
   accSeg.forEach((b) => b.addEventListener("click", () => savePet({ pet_accessory: b.dataset.acc || "none" }, "Аксессуар выбран")));

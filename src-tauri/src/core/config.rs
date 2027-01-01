@@ -161,6 +161,8 @@ pub struct AppSettings {
     pub battery_monitor_enabled: bool,
     /// Показывать компактную панель заряда у панели задач.
     pub battery_bar_enabled: bool,
+    /// Панель заряда только на рабочем столе (не поверх обычных окон).
+    pub battery_bar_desktop_only: bool,
     /// Порог низкого заряда, % (5..50).
     pub battery_low_threshold: u32,
     /// Критический порог заряда, % (5..battery_low_threshold).
@@ -182,6 +184,8 @@ pub struct AppSettings {
     pub pet_scale: u32,
     /// Питомец сам гуляет по рабочему столу.
     pub pet_wander: bool,
+    /// Питомец только на рабочем столе (не поверх обычных окон).
+    pub pet_desktop_only: bool,
     /// Последняя позиция окна питомца (экранные пиксели; -1 — авто).
     pub pet_x: i32,
     pub pet_y: i32,
@@ -277,6 +281,7 @@ impl Default for AppSettings {
             desk_enabled: false,
             battery_monitor_enabled: true,
             battery_bar_enabled: true,
+            battery_bar_desktop_only: true,
             battery_low_threshold: 20,
             battery_critical_threshold: 10,
             battery_poll_secs: 60,
@@ -288,6 +293,7 @@ impl Default for AppSettings {
             pet_kind: "cat".into(),
             pet_scale: 100,
             pet_wander: true,
+            pet_desktop_only: true,
             pet_x: -1,
             pet_y: -1,
             pet_name: String::new(),
@@ -460,4 +466,21 @@ impl AppSettings {
 #[tauri::command]
 pub fn cmd_settings() -> AppSettings {
     AppSettings::default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_only_defaults_true_for_pet_and_battery_bar() {
+        let s = AppSettings::default();
+        assert!(s.pet_desktop_only);
+        assert!(s.battery_bar_desktop_only);
+        // Старые настройки без новых полей получают значения по умолчанию (true).
+        let old = r#"{"hotkey":"Ctrl+Space","theme":"Dark"}"#;
+        let parsed: AppSettings = serde_json::from_str(old).unwrap();
+        assert!(parsed.pet_desktop_only);
+        assert!(parsed.battery_bar_desktop_only);
+    }
 }

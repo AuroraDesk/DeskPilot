@@ -1288,6 +1288,41 @@ fn desk_hwnd<R: Runtime>(app: &AppHandle<R>) -> Option<isize> {
     app.get_webview_window("desk").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize)
 }
 
+/// Переводит плавающее окно (питомец, панель заряда) на уровень рабочего стола
+/// (не поверх обычных окон, но выше окна рабочего стола DeskPilot) или возвращает
+/// его поверх всех окон.
+pub fn apply_window_layer<R: Runtime>(app: &AppHandle<R>, label: &str, desktop_only: bool) {
+    let Some(w) = app.get_webview_window(label) else { return };
+    if desktop_only {
+        let _ = w.set_always_on_top(false);
+        #[cfg(windows)]
+        if let Ok(h) = w.hwnd() {
+            let h = h.0 as isize;
+            let desk = desk_hwnd(app).filter(|d| unsafe { win::IsWindowVisible(*d) != 0 });
+            unsafe {
+                let ex = win::GetWindowLongPtrW(h, -20);
+                // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW: клик не активирует и не поднимает окно поверх других.
+                win::SetWindowLongPtrW(h, -20, ex | 0x08000000 | 0x00000080);
+                let after = match desk {
+                    Some(d) => d,
+                    None => 1, // HWND_BOTTOM
+                };
+                win::SetWindowPos(h, after, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+            }
+        }
+    } else {
+        #[cfg(windows)]
+        if let Ok(h) = w.hwnd() {
+            let h = h.0 as isize;
+            unsafe {
+                let ex = win::GetWindowLongPtrW(h, -20);
+                win::SetWindowLongPtrW(h, -20, ex & !0x08000000isize);
+            }
+        }
+        let _ = w.set_always_on_top(true);
+    }
+}
+
 /// Применяет настройки рабочего стола: показывает/скрывает окно и системные иконки.
 pub fn apply<R: Runtime>(app: &AppHandle<R>, settings: &AppSettings) {
     let Some(w) = app.get_webview_window("desk") else { return };

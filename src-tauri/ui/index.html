@@ -1354,6 +1354,10 @@
             <span>Показывать панель заряда у панели задач</span>
             <input type="checkbox" id="battery-bar-toggle" class="switch" checked />
           </label>
+          <label class="switch-row">
+            <span>Только на рабочем столе (не поверх окон)</span>
+            <input type="checkbox" id="battery-desktop-only-toggle" class="switch" checked />
+          </label>
           <div class="row">
             <div class="opt">
               <div class="opt-label">Ширина панели заряда</div>
@@ -1426,15 +1430,19 @@
 
           <div class="settings-page" data-page="pet">
           <h3>Питомец на рабочем столе</h3>
-          <p class="caption">Маленький питомец живёт поверх окон, реагирует на клики и может гулять по экрану. Перетаскивайте его мышью, чтобы посадить в удобное место; двойной клик открывает DeskPilot.</p>
-          <label class="switch-row">
-            <span>Включить питомца</span>
-            <input type="checkbox" id="pet-enabled-toggle" class="switch" />
-          </label>
-          <label class="switch-row">
-            <span>Гуляет по рабочему столу</span>
-            <input type="checkbox" id="pet-wander-toggle" class="switch" checked />
-          </label>
+<p class="caption">Маленький питомец живёт на рабочем столе, реагирует на клики и может гулять по нему. Перетаскивайте его мышью, чтобы посадить в удобное место; двойной клик открывает DeskPilot. При выключенном «Только на рабочем столе» питомец снова показывается поверх всех окон.</p>
+<label class="switch-row">
+<span>Включить питомца</span>
+<input type="checkbox" id="pet-enabled-toggle" class="switch" />
+</label>
+<label class="switch-row">
+<span>Гуляет по рабочему столу</span>
+<input type="checkbox" id="pet-wander-toggle" class="switch" checked />
+</label>
+<label class="switch-row">
+<span>Только на рабочем столе (не поверх окон)</span>
+<input type="checkbox" id="pet-desktop-only-toggle" class="switch" checked />
+</label>
           <h3>Кто живёт с вами</h3>
           <div class="pet-picker" id="pet-kind-seg">
             <button class="pet-card active" data-pet="cat"><span class="pet-emoji">🐱</span><span>Котик</span><small>Мурчит и машет хвостом</small></button>

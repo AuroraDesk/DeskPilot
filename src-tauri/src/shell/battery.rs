@@ -440,8 +440,8 @@ pub fn apply_bar<R: Runtime>(app: &AppHandle<R>, settings: &AppSettings) {
             lw as f64, lh as f64,
         )));
         position_bar(&w, settings, lw, lh);
-        let _ = w.set_always_on_top(true);
         let _ = w.show();
+        crate::shell::desk::apply_window_layer(app, "batterybar", settings.battery_bar_desktop_only);
     } else {
         let _ = w.hide();
     }
@@ -497,6 +497,23 @@ fn position_bar<R: Runtime>(
         )
     };
     let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+}
+
+/// Включает/выключает режим «только на рабочем столе» для панели заряда.
+pub fn set_desktop_only<R: Runtime>(app: &AppHandle<R>, desktop_only: bool) -> bool {
+    let Some(state) = app_state(app) else { return desktop_only };
+    let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    s.battery_bar_desktop_only = desktop_only;
+    let ok = {
+        let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
+        crate::data::repos::save_settings(&conn, &s).is_ok()
+    };
+    if ok {
+        *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = s.clone();
+    }
+    apply_bar(app, &s);
+    let _ = app.emit("settings-updated", &s);
+    s.battery_bar_desktop_only
 }
 
 /// Переключение панели заряда из меню трея.

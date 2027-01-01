@@ -77,8 +77,8 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>, settings: &AppSettings) {
     let _ = w.set_size(tauri::Size::Logical(tauri::LogicalSize::new(size, size)));
     let (x, y) = resolve_position(&w, settings);
     let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
-    let _ = w.set_always_on_top(true);
     let _ = w.show();
+    crate::shell::desk::apply_window_layer(app, "pet", settings.pet_desktop_only);
     let _ = w.emit(
         "pet-config",
         json!({
@@ -144,6 +144,23 @@ fn resolve_position<R: Runtime>(w: &tauri::WebviewWindow<R>, settings: &AppSetti
             (py + ph - wh - margin).clamp(min_y, max_y),
         )
     }
+}
+
+/// Включает/выключает режим «только на рабочем столе» для питомца.
+pub fn set_desktop_only<R: Runtime>(app: &AppHandle<R>, desktop_only: bool) -> bool {
+    let Some(state) = app.try_state::<Arc<AppState>>().map(|s| s.inner().clone()) else { return desktop_only };
+    let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    s.pet_desktop_only = desktop_only;
+    let ok = {
+        let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
+        crate::data::repos::save_settings(&conn, &s).is_ok()
+    };
+    if ok {
+        *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = s.clone();
+    }
+    apply(app, &s);
+    let _ = app.emit("settings-updated", &s);
+    s.pet_desktop_only
 }
 
 /// Переключение питомца из меню трея.
