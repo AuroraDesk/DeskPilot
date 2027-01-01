@@ -70,23 +70,6 @@ if (-not (Test-Path -LiteralPath $git)) { $git = "git" }
 $tag = "v$Version"
 $dist = Join-Path $root "dist"
 
-# Build extra release assets.
-$stage = Join-Path $dist "DeskPilot-$Version-windows-x64"
-if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
-New-Item -ItemType Directory -Force -Path $stage | Out-Null
-Copy-Item -LiteralPath (Join-Path $root "target\release\deskpilot.exe") -Destination $stage -Force
-$cli = Join-Path $root "target\release\deskpilot-cli.exe"
-if (Test-Path -LiteralPath $cli) { Copy-Item -LiteralPath $cli -Destination $stage -Force }
-Copy-Item -LiteralPath (Join-Path $root "LICENSE") -Destination $stage -Force
-Copy-Item -LiteralPath (Join-Path $root "README.md") -Destination $stage -Force
-$winZip = Join-Path $dist "DeskPilot-$Version-windows-x64.zip"
-if (Test-Path -LiteralPath $winZip) { Remove-Item -LiteralPath $winZip -Force }
-Compress-Archive -Path $stage -DestinationPath $winZip -CompressionLevel Optimal
-$srcZip = Join-Path $dist "DeskPilot-$Version-source.zip"
-if (Test-Path -LiteralPath $srcZip) { Remove-Item -LiteralPath $srcZip -Force }
-& $git archive --format=zip "--prefix=DeskPilot-$Version/" -o $srcZip HEAD
-if ($LASTEXITCODE -ne 0) { Write-Host "WARN: git archive failed, source zip skipped"; $srcZip = "" }
-
 # Commit and push sources.
 & $git add -A
 $st = & $git status --porcelain
@@ -106,12 +89,35 @@ if ($LASTEXITCODE -ne 0) { throw "git push main failed" }
 & $git push origin $tag
 if ($LASTEXITCODE -ne 0) { throw "git push tag failed" }
 
+# Build extra release assets (after the commit so the source archive matches the tag).
+$stage = Join-Path $dist "DeskPilot-$Version-windows-x64"
+if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $stage | Out-Null
+Copy-Item -LiteralPath (Join-Path $root "target\release\deskpilot.exe") -Destination $stage -Force
+$cli = Join-Path $root "target\release\deskpilot-cli.exe"
+if (Test-Path -LiteralPath $cli) { Copy-Item -LiteralPath $cli -Destination $stage -Force }
+Copy-Item -LiteralPath (Join-Path $root "LICENSE") -Destination $stage -Force
+Copy-Item -LiteralPath (Join-Path $root "README.md") -Destination $stage -Force
+$winZip = Join-Path $dist "DeskPilot-$Version-windows-x64.zip"
+if (Test-Path -LiteralPath $winZip) { Remove-Item -LiteralPath $winZip -Force }
+Compress-Archive -Path $stage -DestinationPath $winZip -CompressionLevel Optimal
+$srcZip = Join-Path $dist "DeskPilot-$Version-source.zip"
+if (Test-Path -LiteralPath $srcZip) { Remove-Item -LiteralPath $srcZip -Force }
+$oldEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+& $git archive --format=zip "--prefix=DeskPilot-$Version/" -o $srcZip HEAD
+$archCode = $LASTEXITCODE
+$ErrorActionPreference = $oldEap
+if ($archCode -ne 0) { Write-Host "WARN: git archive failed, source zip skipped"; $srcZip = "" }
+
 # GitHub token from env or stored Git credentials.
 $token = $env:GITHUB_TOKEN
 if (-not $token) {
-  $credOut = "protocol=https`nhost=github.com`n`n" | & $git credential fill 2>$null
-  $line = $credOut | Where-Object { $_ -match '^password=' } | Select-Object -First 1
-  if ($line) { $token = $line.Substring(9) }
+  $oldEap = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try { $credOut = "protocol=https`nhost=github.com`n`n" | & $git credential fill 2>&1 } finally { $ErrorActionPreference = $oldEap }
+  $line = @($credOut) | Where-Object { "$_" -match '^password=' } | Select-Object -First 1
+  if ($line) { $token = ("$line").Substring(9) }
 }
 if (-not $token) { throw "No GitHub token found. Set GITHUB_TOKEN or store credentials for github.com in Git Credential Manager." }
 $headers = @{ Authorization = "Bearer $token"; Accept = "application/vnd.github+json"; "User-Agent" = "DeskPilot-Release" }
