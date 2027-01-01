@@ -25,6 +25,8 @@ pub enum CliCommand {
     Reindex,
     Plugins,
     Undo,
+    Battery,
+    HidDebug,
     Info,
     Help,
 }
@@ -80,6 +82,8 @@ pub fn parse_args(args: &[String]) -> Result<CliCommand, String> {
         "reindex" => Ok(CliCommand::Reindex),
         "plugins" => Ok(CliCommand::Plugins),
         "undo" => Ok(CliCommand::Undo),
+        "battery" => Ok(CliCommand::Battery),
+        "hid-debug" => Ok(CliCommand::HidDebug),
         "info" => Ok(CliCommand::Info),
         "help" | "-h" | "--help" => Ok(CliCommand::Help),
         other => Err(format!("неизвестная подкоманда: {other} — 'help' для списка")),
@@ -128,6 +132,30 @@ fn execute(cmd: CliCommand, json: bool) -> Result<i32, String> {
     match cmd {
         CliCommand::Help => {
             print_help();
+            Ok(0)
+        }
+        CliCommand::HidDebug => {
+            for line in crate::shell::hid_battery::debug_scan() {
+                println!("{line}");
+            }
+            Ok(0)
+        }
+        CliCommand::Battery => {
+            let snap = crate::shell::battery::scan_all(20, true);
+            if json {
+                println!("{}", serde_json::to_string(&snap).map_err(|e| e.to_string())?);
+                return Ok(0);
+            }
+            if snap.devices.is_empty() {
+                println!("Устройства с зарядом не найдены.");
+                return Ok(1);
+            }
+            for d in &snap.devices {
+                match d.level {
+                    Some(l) => println!("{} — {}% ({}, {})", d.name, l, d.kind, d.source),
+                    None => println!("{} — заряд недоступен ({}, {})", d.name, d.kind, d.source),
+                }
+            }
             Ok(0)
         }
         CliCommand::Info => {
@@ -336,6 +364,7 @@ fn print_help() {
   deskpilot-cli undo                       откатить последнее изменение
   deskpilot-cli reindex                    перестроить индекс файлов
   deskpilot-cli plugins                    плагины и возможности движка
+  deskpilot-cli battery                    заряд устройств (BLE, USB-донглы Logitech)
   deskpilot-cli info                       информация о данных
   deskpilot-cli help                       эта справка"
     );

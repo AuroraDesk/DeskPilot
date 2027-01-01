@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Capability for the main window",
-  "windows": ["main", "palette", "minipanel", "downloadcheck"],
+  "windows": ["main", "palette", "minipanel", "downloadcheck", "pet", "batterybar", "desk", "region"],
   "permissions": [
     "core:default",
     "global-shortcut:allow-register",

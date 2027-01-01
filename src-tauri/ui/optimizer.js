@@ -410,8 +410,52 @@
     finally { btn.disabled = false; }
   });
 
+  // ---------- Профили оптимизации ----------
+  async function loadProfiles() {
+    try {
+      const st = await invoke("cmd_opt_profile_status");
+      const chip = q("opt-profile-chip");
+      if (chip) chip.textContent = st.applied_label ? "Активен: " + st.applied_label : "Не выбран";
+      const rb = q("opt-profile-rollback");
+      if (rb) rb.disabled = !st.can_rollback;
+      const cur = [];
+      if (st.current_power_name) cur.push("схема питания «" + st.current_power_name + "»");
+      cur.push("анимации " + (st.animations ? "вкл" : "выкл"));
+      cur.push("прозрачность " + (st.transparency ? "вкл" : "выкл"));
+      msg("opt-profile-msg", "Сейчас: " + cur.join(", ") + "." + (st.can_rollback ? " Есть сохранённое состояние для отката." : ""));
+    } catch (e) { msg("opt-profile-msg", String(e)); }
+  }
+  const PROFILE_NAMES = { game: "Игровой", eco: "Энергосбережение", balanced: "Сбалансированный" };
+  Object.keys(PROFILE_NAMES).forEach((id) => {
+    const btn = q("opt-profile-" + id);
+    if (!btn) return;
+    btn.addEventListener("click", async () => {
+      if (!window.confirm("Применить профиль «" + PROFILE_NAMES[id] + "»? Текущие схема питания и эффекты Windows будут сохранены для отката.")) return;
+      btn.disabled = true;
+      try {
+        const st = await invokeStrict("cmd_opt_profile_apply", { profile: id });
+        await loadPower();
+        await loadProfiles();
+        msg("opt-profile-msg", "Профиль «" + PROFILE_NAMES[id] + "» применён. Схема питания: «" + (st.current_power_name || "—") + "».");
+      } catch (e) { msg("opt-profile-msg", "Ошибка: " + String(e)); }
+      finally { btn.disabled = false; }
+    });
+  });
+  if (q("opt-profile-rollback")) q("opt-profile-rollback").addEventListener("click", async () => {
+    if (!window.confirm("Откатить изменения: вернуть схему питания и эффекты Windows, которые были до применения профиля?")) return;
+    const btn = q("opt-profile-rollback");
+    btn.disabled = true;
+    try {
+      const st = await invokeStrict("cmd_opt_profile_rollback");
+      await loadPower();
+      await loadProfiles();
+      msg("opt-profile-msg", "Изменения откатаны: схема питания «" + (st.current_power_name || "—") + "».");
+    } catch (e) { msg("opt-profile-msg", "Ошибка: " + String(e)); btn.disabled = false; }
+  });
+
   // Первичная загрузка лёгких списков
   loadStartup();
   loadPower();
   loadMaintenance();
+  loadProfiles();
 })();

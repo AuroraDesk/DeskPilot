@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<title>DeskPilot — выделение области</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; cursor: crosshair; user-select: none; -webkit-user-select: none; font-family: "Segoe UI", system-ui, sans-serif; }
+  #dim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.25); }
+  #sel { position: fixed; border: 2px solid #60a5fa; background: rgba(96, 165, 250, 0.12); box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.3); display: none; z-index: 2; box-sizing: border-box; }
+  #size { position: fixed; z-index: 3; padding: 2px 6px; border-radius: 6px; background: rgba(15, 23, 42, 0.9); color: #e2e8f0; font-size: 12px; display: none; }
+  #hint { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 4; padding: 6px 14px; border-radius: 9px; background: rgba(15, 23, 42, 0.92); color: #e2e8f0; font-size: 13px; border: 1px solid rgba(96, 165, 250, 0.45); }
+</style>
+</head>
+<body>
+  <div id="dim"></div>
+  <div id="sel"></div>
+  <div id="size"></div>
+  <div id="hint">Выделите область мышью · Esc — отмена</div>
+  <script>
+    (function () {
+      const T = window.__TAURI__;
+      const invoke = (cmd, args) => T.core.invoke(cmd, args || {});
+      let info = { vx: 0, vy: 0 };
+      invoke("cmd_region_info").then((r) => { if (r) info = r; }).catch(() => {});
+      const sel = document.getElementById("sel");
+      const sizeTag = document.getElementById("size");
+      let sx = 0, sy = 0, dragging = false, busy = false;
+      function rectOf(e) {
+        const x = Math.min(sx, e.clientX), y = Math.min(sy, e.clientY);
+        return { x: x, y: y, w: Math.abs(e.clientX - sx), h: Math.abs(e.clientY - sy) };
+      }
+      window.addEventListener("mousedown", (e) => {
+        if (e.button !== 0 || busy) return;
+        dragging = true;
+        sx = e.clientX;
+        sy = e.clientY;
+        sel.style.display = "block";
+        sel.style.left = sx + "px";
+        sel.style.top = sy + "px";
+        sel.style.width = "0px";
+        sel.style.height = "0px";
+      });
+      window.addEventListener("mousemove", (e) => {
+        if (!dragging) return;
+        const r = rectOf(e);
+        sel.style.left = r.x + "px";
+        sel.style.top = r.y + "px";
+        sel.style.width = r.w + "px";
+        sel.style.height = r.h + "px";
+        sizeTag.style.display = "block";
+        sizeTag.style.left = (r.x + 6) + "px";
+        sizeTag.style.top = Math.max(4, r.y - 24) + "px";
+        sizeTag.textContent = r.w + " × " + r.h;
+      });
+      window.addEventListener("mouseup", async (e) => {
+        if (!dragging || e.button !== 0) return;
+        dragging = false;
+        const r = rectOf(e);
+        if (r.w < 5 || r.h < 5) {
+          sel.style.display = "none";
+          sizeTag.style.display = "none";
+          return;
+        }
+        if (busy) return;
+        busy = true;
+        const dpr = window.devicePixelRatio || 1;
+        const gx = Math.round(info.vx + r.x * dpr);
+        const gy = Math.round(info.vy + r.y * dpr);
+        const gw = Math.round(r.w * dpr);
+        const gh = Math.round(r.h * dpr);
+        try {
+          await invoke("cmd_shot_region_finish", { x: gx, y: gy, w: gw, h: gh, copy: true });
+        } catch (err) {
+          try { await invoke("cmd_region_cancel"); } catch (_) {}
+        }
+      });
+      window.addEventListener("keydown", async (e) => {
+        if (e.key === "Escape") {
+          try { await invoke("cmd_region_cancel"); } catch (_) {}
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

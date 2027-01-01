@@ -1,4 +1,5 @@
 pub mod config;
+pub mod diag;
 pub mod folders;
 pub mod license;
 pub mod paths;

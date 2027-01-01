@@ -22,8 +22,7 @@ fn now_unix() -> i64 {
 
 #[cfg(windows)]
 fn hide_window(cmd: &mut Command) {
-    use std::os::windows::process::CommandExt;
-    cmd.creation_flags(0x08000000);
+    crate::shell::hide_console(cmd);
 }
 
 #[cfg(not(windows))]
@@ -985,69 +984,50 @@ try { $events = @(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Dia
     })
 }
 
-#[derive(Serialize)]
-struct PowerPlan {
-    guid: String,
-    name: String,
-    active: bool,
-}
-
-#[tauri::command]
-pub fn cmd_opt_power_info() -> Value {
-    let plans = ps_json(r#"
+/// Список схем питания Windows: (GUID, имя, активна).
+fn power_plans_list() -> Vec<(String, String, bool)> {
+    let arr = ps_json(r#"
 @(Get-CimInstance -Namespace root\cimv2\power -ClassName Win32_PowerPlan | ForEach-Object {
   $guid = '';
   if ($_.InstanceID -match '\{([0-9a-fA-F-]+)\}') { $guid = $Matches[1] }
   [pscustomobject]@{ Guid=$guid; Name=$_.ElementName; Active=[bool]$_.IsActive }
 })
 "#).map(as_array).unwrap_or(json!([]));
-    let animations = {
-        #[cfg(windows)]
-        {
-            use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
-            use winreg::RegKey;
-            let k = RegKey::predef(HKEY_CURRENT_USER);
-            k.open_subkey_with_flags(r"Control Panel\Desktop\WindowMetrics", KEY_READ).ok()
-                .and_then(|key| key.get_value::<String, _>("MinAnimate").ok())
-                .map(|v| v.trim() != "0").unwrap_or(true)
+    let mut out = Vec::new();
+    if let Some(list) = arr.as_array() {
+        for v in list {
+            let guid = v.get("Guid").and_then(|g| g.as_str()).unwrap_or("").to_string();
+            let name = v.get("Name").and_then(|g| g.as_str()).unwrap_or("").to_string();
+            let active = v.get("Active").and_then(|g| g.as_bool()).unwrap_or(false);
+            if !guid.is_empty() {
+                out.push((guid, name, active));
+            }
         }
-        #[cfg(not(windows))]
-        { true }
-    };
-    let transparency = {
-        #[cfg(windows)]
-        {
-            use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
-            use winreg::RegKey;
-            let k = RegKey::predef(HKEY_CURRENT_USER);
-            k.open_subkey_with_flags(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", KEY_READ).ok()
-                .and_then(|key| key.get_value::<u32, _>("EnableTransparency").ok())
-                .map(|v| v != 0).unwrap_or(true)
-        }
-        #[cfg(not(windows))]
-        { true }
-    };
-    json!({ "plans": plans, "animations": animations, "transparency": transparency })
+    }
+    out
 }
 
-#[tauri::command]
-pub fn cmd_opt_power_set(guid: String) -> Result<Value, String> {
-    let g = guid.trim().trim_matches(['{', '}']);
-    if g.len() != 36 || !g.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
-        return Err("Некорректный идентификатор схемы питания".into());
+fn read_visual_state() -> (bool, bool) {
+    #[cfg(windows)]
+    {
+        use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
+        use winreg::RegKey;
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let animations = hkcu.open_subkey_with_flags(r"Control Panel\Desktop\WindowMetrics", KEY_READ).ok()
+            .and_then(|key| key.get_value::<String, _>("MinAnimate").ok())
+            .map(|v| v.trim() != "0").unwrap_or(true);
+        let transparency = hkcu.open_subkey_with_flags(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", KEY_READ).ok()
+            .and_then(|key| key.get_value::<u32, _>("EnableTransparency").ok())
+            .map(|v| v != 0).unwrap_or(true);
+        (animations, transparency)
     }
-    let mut cmd = Command::new("powercfg");
-    cmd.args(["/setactive", g]);
-    hide_window(&mut cmd);
-    let out = cmd.output().map_err(|e| format!("Не удалось переключить схему питания: {e}"))?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    #[cfg(not(windows))]
+    {
+        (true, true)
     }
-    Ok(json!({ "ok": true }))
 }
 
-#[tauri::command]
-pub fn cmd_opt_visual_set(animations: Option<bool>, transparency: Option<bool>) -> Result<Value, String> {
+fn write_visual_state(animations: Option<bool>, transparency: Option<bool>) {
     #[cfg(windows)]
     {
         use winreg::enums::{HKEY_CURRENT_USER, KEY_WRITE};
@@ -1068,9 +1048,197 @@ pub fn cmd_opt_visual_set(animations: Option<bool>, transparency: Option<bool>) 
                 let _ = key.set_value("EnableTransparency", &(if t { 1u32 } else { 0u32 }));
             }
         }
-        let _ = Command::new("rundll32.exe").args(["user32.dll,UpdatePerUserSystemParameters"]).spawn();
+        let mut cmd = Command::new("rundll32.exe");
+        cmd.args(["user32.dll,UpdatePerUserSystemParameters"]);
+        hide_window(&mut cmd);
+        let _ = cmd.spawn();
     }
+    #[cfg(not(windows))]
+    let _ = (animations, transparency);
+}
+
+fn apply_power_plan_guid(guid: &str) -> Result<(), String> {
+    let g = guid.trim().trim_matches(['{', '}']);
+    if g.len() != 36 || !g.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+        return Err("Некорректный идентификатор схемы питания".into());
+    }
+    let mut cmd = Command::new("powercfg");
+    cmd.args(["/setactive", g]);
+    hide_window(&mut cmd);
+    let out = cmd.output().map_err(|e| format!("Не удалось переключить схему питания: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cmd_opt_power_info() -> Value {
+    let plans: Vec<Value> = power_plans_list()
+        .into_iter()
+        .map(|(guid, name, active)| json!({ "Guid": guid, "Name": name, "Active": active }))
+        .collect();
+    let (animations, transparency) = read_visual_state();
+    json!({ "plans": plans, "animations": animations, "transparency": transparency })
+}
+
+#[tauri::command]
+pub fn cmd_opt_power_set(guid: String) -> Result<Value, String> {
+    apply_power_plan_guid(&guid)?;
     Ok(json!({ "ok": true }))
+}
+
+#[tauri::command]
+pub fn cmd_opt_visual_set(animations: Option<bool>, transparency: Option<bool>) -> Result<Value, String> {
+    write_visual_state(animations, transparency);
+    Ok(json!({ "ok": true }))
+}
+
+// ================= Профили оптимизации =================
+
+#[derive(Clone, Serialize, Deserialize)]
+struct ProfileBackup {
+    /// Какой профиль применён последним (game | eco | balanced).
+    applied: String,
+    saved_at: i64,
+    /// Состояние до первого применения профиля — для отката.
+    power_guid: String,
+    power_name: String,
+    animations: bool,
+    transparency: bool,
+}
+
+fn profile_backup_path(state: &AppState) -> PathBuf {
+    PathBuf::from(&state.paths.data_directory).join("optimization_profile_backup.json")
+}
+
+fn load_profile_backup(state: &AppState) -> Option<ProfileBackup> {
+    std::fs::read_to_string(profile_backup_path(state))
+        .ok()
+        .and_then(|t| serde_json::from_str::<ProfileBackup>(&t).ok())
+}
+
+fn save_profile_backup(state: &AppState, b: &ProfileBackup) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(b).map_err(|e| e.to_string())?;
+    std::fs::write(profile_backup_path(state), text).map_err(|e| format!("Не удалось сохранить резервную копию профиля: {e}"))
+}
+
+fn profile_label(id: &str) -> &'static str {
+    match id {
+        "game" => "Игровой",
+        "eco" => "Энергосбережение",
+        "balanced" => "Сбалансированный",
+        _ => "",
+    }
+}
+
+fn pick_plan_for_profile(plans: &[(String, String, bool)], profile: &str) -> Option<(String, String)> {
+    let keys: &[&str] = match profile {
+        "game" => &["high performance", "высокая производительность", "ultimate", "максимальная производительность"],
+        "eco" => &["power saver", "энергосбережение"],
+        "balanced" => &["balanced", "сбалансирован"],
+        _ => return None,
+    };
+    for (g, n, _) in plans {
+        let ln = n.to_lowercase();
+        if keys.iter().any(|k| ln.contains(k)) {
+            return Some((g.clone(), n.clone()));
+        }
+    }
+    // Стандартные GUID схем Windows, если имя локализовано нестандартно.
+    let fallback = match profile {
+        "game" => "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c",
+        "eco" => "a1841308-3541-4fab-bc81-f71556f20b4a",
+        "balanced" => "381b4222-f694-41f0-9685-ff5bb260df2e",
+        _ => "",
+    };
+    plans
+        .iter()
+        .find(|(g, _, _)| g.eq_ignore_ascii_case(fallback))
+        .map(|(g, n, _)| (g.clone(), n.clone()))
+}
+
+fn profile_status(state: &AppState) -> Value {
+    let plans = power_plans_list();
+    let active = plans.iter().find(|(_, _, a)| *a).cloned();
+    let (animations, transparency) = read_visual_state();
+    let backup = load_profile_backup(state);
+    json!({
+        "applied": backup.as_ref().map(|b| b.applied.clone()).unwrap_or_default(),
+        "applied_label": backup.as_ref().map(|b| profile_label(&b.applied).to_string()).unwrap_or_default(),
+        "can_rollback": backup.is_some(),
+        "saved_at": backup.as_ref().map(|b| b.saved_at).unwrap_or(0),
+        "saved_power_name": backup.as_ref().map(|b| b.power_name.clone()).unwrap_or_default(),
+        "saved_animations": backup.as_ref().map(|b| b.animations).unwrap_or(animations),
+        "saved_transparency": backup.as_ref().map(|b| b.transparency).unwrap_or(transparency),
+        "current_power_name": active.as_ref().map(|(_, n, _)| n.clone()).unwrap_or_default(),
+        "current_power_guid": active.as_ref().map(|(g, _, _)| g.clone()).unwrap_or_default(),
+        "animations": animations,
+        "transparency": transparency,
+    })
+}
+
+#[tauri::command]
+pub fn cmd_opt_profile_status(state: State<'_, Arc<AppState>>) -> Value {
+    profile_status(state.inner())
+}
+
+#[tauri::command]
+pub fn cmd_opt_profile_apply(state: State<'_, Arc<AppState>>, profile: String) -> Result<Value, String> {
+    let st = state.inner();
+    let profile = profile.trim().to_lowercase();
+    if !matches!(profile.as_str(), "game" | "eco" | "balanced") {
+        return Err("Неизвестный профиль оптимизации".into());
+    }
+    let plans = power_plans_list();
+    let (guid, name) = pick_plan_for_profile(&plans, &profile)
+        .ok_or_else(|| "Подходящая схема питания не найдена в системе".to_string())?;
+    // Снимок исходного состояния сохраняем один раз — до первого применения профиля.
+    let backup = match load_profile_backup(st) {
+        Some(b) => ProfileBackup { applied: profile.clone(), ..b },
+        None => {
+            let (animations, transparency) = read_visual_state();
+            let (cur_guid, cur_name) = plans
+                .iter()
+                .find(|(_, _, a)| *a)
+                .map(|(g, n, _)| (g.clone(), n.clone()))
+                .unwrap_or_else(|| (guid.clone(), name.clone()));
+            ProfileBackup {
+                applied: profile.clone(),
+                saved_at: now_unix(),
+                power_guid: cur_guid,
+                power_name: cur_name,
+                animations,
+                transparency,
+            }
+        }
+    };
+    apply_power_plan_guid(&guid)?;
+    match profile.as_str() {
+        "game" | "eco" => write_visual_state(Some(false), Some(false)),
+        _ => write_visual_state(Some(true), Some(true)),
+    }
+    save_profile_backup(st, &backup)?;
+    Ok(profile_status(st))
+}
+
+#[tauri::command]
+pub fn cmd_opt_profile_rollback(state: State<'_, Arc<AppState>>) -> Result<Value, String> {
+    let st = state.inner();
+    let backup = load_profile_backup(st).ok_or_else(|| "Нет сохранённого состояния для отката".to_string())?;
+    let mut errors: Vec<String> = Vec::new();
+    if !backup.power_guid.is_empty() {
+        if let Err(e) = apply_power_plan_guid(&backup.power_guid) {
+            errors.push(format!("схема питания: {e}"));
+        }
+    }
+    write_visual_state(Some(backup.animations), Some(backup.transparency));
+    if errors.is_empty() {
+        let _ = std::fs::remove_file(profile_backup_path(st));
+        Ok(profile_status(st))
+    } else {
+        Err(format!("Откат выполнен частично: {}", errors.join("; ")))
+    }
 }
 
 // ================= Программы =================

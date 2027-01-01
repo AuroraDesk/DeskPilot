@@ -13,6 +13,7 @@ data/
 
 # Misc
 *.tmp
+*.bak
 Thumbs.db
 desktop.ini
 *.log

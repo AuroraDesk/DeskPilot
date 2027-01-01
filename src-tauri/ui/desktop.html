@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<title>DeskPilot — рабочий стол</title>
+<link rel="stylesheet" href="desktop.css" />
+</head>
+<body class="desk-body">
+  <div id="desk-surface" class="desk-surface"></div>
+  <div id="desk-free" class="desk-free"></div>
+  <div id="desk-boxes" class="desk-boxes"></div>
+  <div id="desk-widgets" class="desk-widgets"></div>
+  <div id="desk-bar" class="desk-bar"></div>
+  <div id="desk-modal" class="desk-modal" hidden>
+    <div class="desk-modal-card">
+      <div class="desk-modal-head"><b id="desk-modal-title">Настройки бокса</b><button id="desk-modal-close" class="desk-box-ico" type="button">✕</button></div>
+      <div id="desk-modal-body" class="desk-modal-body"></div>
+    </div>
+  </div>
+  <div id="desk-dlg" class="desk-modal desk-dlg" hidden>
+    <div class="desk-modal-card desk-dlg-card">
+      <div class="desk-modal-head"><b id="desk-dlg-title">DeskPilot</b></div>
+      <div class="desk-modal-body">
+        <div id="desk-dlg-text" class="desk-dlg-text"></div>
+        <input id="desk-dlg-input" class="dm-input" type="text" hidden />
+        <div class="dm-actions">
+          <button id="desk-dlg-cancel" class="btn btn-mini" type="button">Отмена</button>
+          <button id="desk-dlg-ok" class="btn btn-primary" type="button">ОК</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="desk-widget-menu" class="desk-widget-menu" hidden></div>
+  <div id="desk-toast" class="desk-toast" hidden></div>
+  <script src="desktop.js"></script>
+</body>
+</html>

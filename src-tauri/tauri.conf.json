@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "DeskPilot",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "identifier": "com.deskpilot.desktop",
   "build": {
     "frontendDist": "ui"
@@ -65,6 +65,51 @@
         "skipTaskbar": true,
         "shadow": true,
         "transparent": true
+      },
+      {
+        "label": "pet",
+        "title": "DeskPilot — питомец",
+        "url": "index.html?pet=1",
+        "width": 190,
+        "height": 190,
+        "resizable": false,
+        "visible": false,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": false,
+        "transparent": true,
+        "focus": false
+      },
+      {
+        "label": "batterybar",
+        "title": "DeskPilot — заряд устройств",
+        "url": "index.html?batterybar=1",
+        "width": 320,
+        "height": 54,
+        "resizable": false,
+        "visible": false,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": false,
+        "transparent": true,
+        "focus": false
+      },
+      {
+        "label": "desk",
+        "title": "DeskPilot — рабочий стол",
+        "url": "desktop.html",
+        "width": 1280,
+        "height": 800,
+        "resizable": false,
+        "visible": false,
+        "decorations": false,
+        "alwaysOnTop": false,
+        "skipTaskbar": true,
+        "shadow": false,
+        "transparent": true,
+        "focus": false
       }
     ],
     "security": {

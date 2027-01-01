@@ -8,9 +8,11 @@ use base64::Engine;
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::State;
+
+use crate::data::AppState;
 
 const AUTO_LOCK_SECS: u64 = 300;
 const B64: base64::engine::general_purpose::GeneralPurpose = base64::engine::general_purpose::STANDARD;
@@ -198,11 +200,22 @@ fn reveal_password(id: i64, master: &str) -> Result<String, String> {
         .ok_or_else(|| "Запись не найдена".to_string())
 }
 
-fn copy_pwd(pwd: &str, paste: bool) {
+fn copy_pwd(pwd: &str, paste: bool, clear_secs: u32) {
     crate::shell::clipboard::copy_text(pwd);
     if paste {
         std::thread::sleep(Duration::from_millis(80));
         crate::shell::clipboard::send_paste();
+    }
+    // Автоочистка буфера: через N секунд, только если там всё ещё этот пароль.
+    if clear_secs > 0 {
+        let expected = pwd.to_string();
+        let secs = clear_secs as u64;
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(secs));
+            if crate::shell::clipboard::clear_if_text(&expected) {
+                crate::shell::seclog::log("clipboard", &format!("Буфер обмена очищен через {} с после копирования пароля", secs));
+            }
+        });
     }
 }
 
@@ -244,8 +257,15 @@ pub async fn cmd_pm_unlock(state: State<'_, PmState>, master: String) -> Result<
         decrypt_vault(&file, &master)
     })
     .await
-    .map_err(|e| format!("Ошибка открытия сейфа: {e}"))??;
-    let (salt, key, entries) = decrypted;
+    .map_err(|e| format!("Ошибка открытия сейфа: {e}"))?;
+    let (salt, key, entries) = match decrypted {
+        Ok(v) => v,
+        Err(e) => {
+            crate::shell::seclog::log("passwords", &format!("Неудачная попытка открыть менеджер паролей ({e})"));
+            return Err(e);
+        }
+    };
+    crate::shell::seclog::log("passwords", "Менеджер паролей разблокирован");
     {
         let mut guard = state.inner.lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some(Unlocked { salt, key, entries, touched: Instant::now() });
@@ -324,17 +344,38 @@ pub async fn cmd_pm_reveal(id: i64, master: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub async fn cmd_pm_copy(id: i64, master: String, paste: Option<bool>) -> Result<(), String> {
+pub async fn cmd_pm_copy(
+    app_state: State<'_, Arc<AppState>>,
+    id: i64,
+    master: String,
+    paste: Option<bool>,
+) -> Result<(), String> {
+    let clear_secs = app_state
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .pm_clip_clear_secs;
     let pwd = tauri::async_runtime::spawn_blocking(move || reveal_password(id, &master))
         .await
         .map_err(|e| format!("Ошибка расшифровки: {e}"))??;
-    copy_pwd(&pwd, paste.unwrap_or(false));
+    copy_pwd(&pwd, paste.unwrap_or(false), clear_secs);
+    crate::shell::seclog::log("passwords", "Пароль записи скопирован в буфер обмена");
     Ok(())
 }
 
 /// Быстрая вставка пароля из палитры (требует разблокированного сейфа).
 #[tauri::command]
-pub fn cmd_pm_use(state: State<'_, PmState>, id: i64, paste: Option<bool>) -> Result<(), String> {
+pub fn cmd_pm_use(
+    state: State<'_, PmState>,
+    app_state: State<'_, Arc<AppState>>,
+    id: i64,
+    paste: Option<bool>,
+) -> Result<(), String> {
+    let clear_secs = app_state
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .pm_clip_clear_secs;
     let pwd = with_unlocked(state.inner(), |u| {
         u.entries
             .iter()
@@ -342,7 +383,8 @@ pub fn cmd_pm_use(state: State<'_, PmState>, id: i64, paste: Option<bool>) -> Re
             .map(|e| e.password.clone())
             .ok_or_else(|| "Запись не найдена".to_string())
     })?;
-    copy_pwd(&pwd, paste.unwrap_or(false));
+    copy_pwd(&pwd, paste.unwrap_or(false), clear_secs);
+    crate::shell::seclog::log("passwords", "Пароль записи скопирован в буфер обмена");
     Ok(())
 }
 

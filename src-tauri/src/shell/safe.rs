@@ -357,10 +357,12 @@ fn unlock_safe_blocking(state: &AppState, safe: &SafeState, password: &str) -> R
             guard.locked_until = None;
             guard.unlocked = Some(Unlocked { key, meta: meta.clone(), entries });
             drop(guard);
+            crate::shell::seclog::log("safe", "Сейф открыт");
             Ok(status(state, safe))
         }
         Err(_) => {
             note_failure(&mut guard);
+            crate::shell::seclog::log("safe", "Неудачная попытка открытия сейфа");
             Err("Неверный пароль".into())
         }
     }

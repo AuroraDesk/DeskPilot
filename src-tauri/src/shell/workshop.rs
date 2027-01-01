@@ -74,6 +74,7 @@ fn run_curl(args: &[String]) -> Result<Vec<u8>, String> {
     cmd.args(["-sS", "-L", "--connect-timeout", "10", "-A", "DeskPilot-Workshop"]);
     cmd.args(args);
     cmd.arg("-w").arg("\n%{http_code}");
+    crate::shell::hide_console(&mut cmd);
     let out = cmd.output().map_err(|e| format!("Не удалось запустить curl: {e}"))?;
     if out.stdout.is_empty() {
         let err = String::from_utf8_lossy(&out.stderr);

@@ -61,6 +61,37 @@ pub struct ClipItemDto {
     pub files: Vec<String>,
     pub has_image: bool,
     pub pinned: bool,
+    /// Папка пользователя (метка записи); пустая — без папки.
+    pub folder: String,
+    /// Теги через запятую (нормализованные).
+    pub tags: String,
+}
+
+/// Колонки папок и тегов появились позже — добавляем их в существующую БД.
+fn ensure_meta_schema(conn: &rusqlite::Connection) {
+    let _ = conn.execute("ALTER TABLE clipboard ADD COLUMN folder TEXT NOT NULL DEFAULT ''", []);
+    let _ = conn.execute("ALTER TABLE clipboard ADD COLUMN tags TEXT NOT NULL DEFAULT ''", []);
+}
+
+/// Нормализует строку тегов: через запятую, без пустых и повторов, не более 12.
+fn normalize_tags(raw: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for part in raw.split([',', ';', '\n']) {
+        let t = part.trim().trim_start_matches('#').trim();
+        if t.is_empty() {
+            continue;
+        }
+        let t: String = t.chars().take(24).collect();
+        let low = t.to_lowercase();
+        if out.iter().any(|x| x.to_lowercase() == low) {
+            continue;
+        }
+        out.push(t);
+        if out.len() >= 12 {
+            break;
+        }
+    }
+    out.join(", ")
 }
 
 #[derive(Serialize)]
@@ -130,6 +161,8 @@ fn row_to_dto(
     files: String,
     image_path: String,
     pinned: i64,
+    folder: String,
+    tags: String,
 ) -> ClipItemDto {
     let files_vec: Vec<String> = if files.is_empty() {
         vec![]
@@ -145,18 +178,24 @@ fn row_to_dto(
         files: files_vec,
         has_image: !image_path.is_empty(),
         pinned: pinned != 0,
+        folder,
+        tags,
     }
 }
 
 /// Список истории (новые сверху, закреплённые — в начале). query — подстрока.
-pub fn list_items(state: &AppState, query: Option<&str>, limit: usize) -> Vec<ClipItemDto> {
+/// `folder`/`tag` — необязательные фильтры по меткам.
+pub fn list_items(state: &AppState, query: Option<&str>, folder: Option<&str>, tag: Option<&str>, limit: usize) -> Vec<ClipItemDto> {
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_meta_schema(&conn);
     let Ok(mut stmt) = conn.prepare(
-        "SELECT id, ts, kind, text, sub, files, image_path, pinned FROM clipboard ORDER BY pinned DESC, id DESC LIMIT 2000",
+        "SELECT id, ts, kind, text, sub, files, image_path, pinned, folder, tags FROM clipboard ORDER BY pinned DESC, id DESC LIMIT 2000",
     ) else {
         return vec![];
     };
     let q = query.unwrap_or("").trim().to_lowercase();
+    let want_folder = folder.unwrap_or("").trim().to_lowercase();
+    let want_tag = tag.unwrap_or("").trim().trim_start_matches('#').to_lowercase();
     let rows = stmt.query_map([], |r| {
         Ok(row_to_dto(
             r.get(0)?,
@@ -167,13 +206,23 @@ pub fn list_items(state: &AppState, query: Option<&str>, limit: usize) -> Vec<Cl
             r.get(5)?,
             r.get(6)?,
             r.get(7)?,
+            r.get::<_, Option<String>>(8)?.unwrap_or_default(),
+            r.get::<_, Option<String>>(9)?.unwrap_or_default(),
         ))
     });
     let Ok(rows) = rows else { return vec![] };
     let mut out: Vec<ClipItemDto> = Vec::new();
     for item in rows.flatten() {
+        if !want_folder.is_empty() && item.folder.trim().to_lowercase() != want_folder {
+            continue;
+        }
+        if !want_tag.is_empty()
+            && !item.tags.split(',').any(|t| t.trim().trim_start_matches('#').to_lowercase() == want_tag)
+        {
+            continue;
+        }
         if !q.is_empty() {
-            let hay = format!("{}\n{}", item.text, item.files.join("\n")).to_lowercase();
+            let hay = format!("{}\n{}\n{}\n{}", item.text, item.files.join("\n"), item.folder, item.tags).to_lowercase();
             if !hay.contains(&q) {
                 continue;
             }
@@ -188,8 +237,9 @@ pub fn list_items(state: &AppState, query: Option<&str>, limit: usize) -> Vec<Cl
 
 fn get_item(state: &AppState, id: i64) -> Option<ClipItemDto> {
     let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_meta_schema(&conn);
     conn.query_row(
-        "SELECT id, ts, kind, text, sub, files, image_path, pinned FROM clipboard WHERE id = ?1",
+        "SELECT id, ts, kind, text, sub, files, image_path, pinned, folder, tags FROM clipboard WHERE id = ?1",
         params![id],
         |r| {
             Ok(row_to_dto(
@@ -201,6 +251,8 @@ fn get_item(state: &AppState, id: i64) -> Option<ClipItemDto> {
                 r.get(5)?,
                 r.get(6)?,
                 r.get(7)?,
+                r.get::<_, Option<String>>(8)?.unwrap_or_default(),
+                r.get::<_, Option<String>>(9)?.unwrap_or_default(),
             ))
         },
     )
@@ -563,6 +615,44 @@ mod win {
         }
     }
 
+    /// Читает текущий текст из системного буфера (CF_UNICODETEXT).
+    pub fn get_text() -> Option<String> {
+        unsafe {
+            if OpenClipboard(None).is_err() {
+                return None;
+            }
+            let mut out: Option<String> = None;
+            if IsClipboardFormatAvailable(CF_UNICODETEXT).is_ok() {
+                if let Ok(h) = GetClipboardData(CF_UNICODETEXT) {
+                    lock_bytes(h, |ptr, len| {
+                        let units = std::slice::from_raw_parts(ptr as *const u16, len / 2);
+                        let n = units.iter().position(|&c| c == 0).unwrap_or(units.len());
+                        out = Some(String::from_utf16_lossy(&units[..n]));
+                    });
+                }
+            }
+            let _ = CloseClipboard();
+            out
+        }
+    }
+
+    /// Очищает буфер, только если в нём всё ещё лежит ожидаемый текст.
+    pub fn clear_if_text(expected: &str) -> bool {
+        let Some(cur) = get_text() else { return false };
+        if cur != expected {
+            return false;
+        }
+        IGNORE_UNTIL_MS.store(now_ms() + SELF_WRITE_IGNORE_MS, Ordering::Relaxed);
+        unsafe {
+            if OpenClipboard(None).is_err() {
+                return false;
+            }
+            let ok = EmptyClipboard().is_ok();
+            let _ = CloseClipboard();
+            ok
+        }
+    }
+
     /// Записывает список файлов (CF_HDROP) в системный буфер.
     pub fn set_files(paths: &[String]) {
         if paths.is_empty() {
@@ -822,6 +912,31 @@ pub fn copy_text(s: &str) {
     let _ = s;
 }
 
+/// Текущий текст из системного буфера обмена.
+pub fn current_text() -> Option<String> {
+    #[cfg(windows)]
+    {
+        win::get_text()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// Очищает системный буфер, только если в нём всё ещё ожидаемый текст.
+pub fn clear_if_text(expected: &str) -> bool {
+    #[cfg(windows)]
+    {
+        win::clear_if_text(expected)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = expected;
+        false
+    }
+}
+
 fn bmp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.len() < 26 || &bytes[0..2] != b"BM" {
         return None;
@@ -899,8 +1014,75 @@ pub fn win_shim_windows_accent() -> Option<String> {
 // ===========================================================================
 
 #[tauri::command]
-pub fn cmd_clip_list(state: State<'_, Arc<AppState>>, query: Option<String>) -> Vec<ClipItemDto> {
-    list_items(state.inner(), query.as_deref(), 300)
+pub fn cmd_clip_list(
+    state: State<'_, Arc<AppState>>,
+    query: Option<String>,
+    folder: Option<String>,
+    tag: Option<String>,
+) -> Vec<ClipItemDto> {
+    list_items(state.inner(), query.as_deref(), folder.as_deref(), tag.as_deref(), 300)
+}
+
+/// Сохраняет папку и теги записи буфера. None — не менять соответствующее поле.
+#[tauri::command]
+pub fn cmd_clip_set_meta(
+    state: State<'_, Arc<AppState>>,
+    id: i64,
+    folder: Option<String>,
+    tags: Option<String>,
+) -> bool {
+    // Читаем запись до захвата соединения: get_item сам берёт мьютекс БД.
+    let Some(item) = get_item(state.inner(), id) else {
+        return false;
+    };
+    let new_folder = match folder {
+        Some(f) => f.trim().chars().take(60).collect::<String>(),
+        None => item.folder,
+    };
+    let new_tags = match tags {
+        Some(t) => normalize_tags(&t),
+        None => item.tags,
+    };
+    let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_meta_schema(&conn);
+    conn.execute(
+        "UPDATE clipboard SET folder = ?2, tags = ?3 WHERE id = ?1",
+        params![id, new_folder, new_tags],
+    )
+    .is_ok()
+}
+
+/// Список всех папок и тегов, встречающихся в истории буфера.
+#[tauri::command]
+pub fn cmd_clip_meta(state: State<'_, Arc<AppState>>) -> serde_json::Value {
+    let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
+    ensure_meta_schema(&conn);
+    let mut folders: Vec<String> = Vec::new();
+    let mut tags: Vec<String> = Vec::new();
+    if let Ok(mut stmt) = conn.prepare("SELECT folder, tags FROM clipboard WHERE folder <> '' OR tags <> ''") {
+        if let Ok(rows) = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+            ))
+        }) {
+            for (folder, tg) in rows.flatten() {
+                let f = folder.trim();
+                if !f.is_empty() && !folders.iter().any(|x| x.eq_ignore_ascii_case(f)) {
+                    folders.push(f.to_string());
+                }
+                for t in tg.split(',') {
+                    let t = t.trim().trim_start_matches('#').trim();
+                    if !t.is_empty() && !tags.iter().any(|x| x.eq_ignore_ascii_case(t)) {
+                        tags.push(t.to_string());
+                    }
+                }
+            }
+        }
+    }
+    folders.sort_by_key(|s| s.to_lowercase());
+    tags.sort_by_key(|s| s.to_lowercase());
+    serde_json::json!({ "folders": folders, "tags": tags })
 }
 
 #[tauri::command]
@@ -1175,4 +1357,17 @@ fn base64_encode(data: &[u8]) -> String {
         out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_tags_list() {
+        assert_eq!(normalize_tags(" #Работа , важное;работа,,  "), "Работа, важное");
+        assert_eq!(normalize_tags(""), "");
+        let many: String = (0..20).map(|i| format!("t{i}")).collect::<Vec<_>>().join(",");
+        assert_eq!(normalize_tags(&many).split(", ").count(), 12);
+    }
 }

@@ -4,6 +4,8 @@ const qs = new URLSearchParams(location.search);
 const isPaletteWindow = qs.get("palette") === "1";
 const isMiniWindow = qs.get("mini") === "1";
 const isDownloadCheckWindow = qs.get("downloadcheck") === "1";
+const isPetWindow = qs.get("pet") === "1";
+const isBatteryBarWindow = qs.get("batterybar") === "1";
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -305,6 +307,19 @@ function applyCustomization(s) {
   document.body.classList.toggle("search-autohide", s.search_autohide !== false);
 
   const b = document.body.style;
+  // Шрифт интерфейса (переменная --font используется во всех стилях).
+  const FONTS = {
+    system: '"Segoe UI", system-ui, -apple-system, sans-serif',
+    segoe: '"Segoe UI", system-ui, sans-serif',
+    georgia: 'Georgia, "Times New Roman", serif',
+    consolas: 'Consolas, "Courier New", monospace',
+  };
+  const fontVal = FONTS[s.font_family] || FONTS.system;
+  if (s.font_family && s.font_family !== "system") b.setProperty("--font", fontVal);
+  else b.removeProperty("--font");
+  // Скорость анимации питомца (множитель длительности keyframes).
+  const petK = s.pet_speed === "slow" ? 1.6 : s.pet_speed === "fast" ? 0.6 : 1;
+  b.setProperty("--pet-k", String(petK));
   const winAccent = (s.use_windows_accent && window.__winAccent) ? normalizeHex(window.__winAccent) : "";
   const accentColor = normalizeHex(s.accent_color) || winAccent || "";
   const accent2 = normalizeHex(s.accent_color2) || "";
@@ -771,6 +786,10 @@ if (isPaletteWindow) {
 } else if (isDownloadCheckWindow) {
   initDownloadCheck();
   syncCursorPackTheme();
+} else if (isPetWindow) {
+  initPetWindow();
+} else if (isBatteryBarWindow) {
+  initBatteryBarWindow();
 } else {
   initMain();
 }
@@ -840,6 +859,8 @@ async function initMain() {
   installHelp();
   initSearch();
   initSettings();
+  initBatteryUi();
+  initPetUi();
   initRules();
   initJournal();
   initClipboard();
@@ -854,6 +875,451 @@ async function initMain() {
   initDesktopSort();
   initSecurity();
   initUpdater();
+  initDiagnostics();
+  initTools();
+  initDesktop();
+}
+
+// ======== Рабочий стол в стиле iTop: управление из основного окна ========
+async function initDesktop() {
+  const view = $("#view-desktop");
+  if (!view) return;
+  const byId = (id) => document.getElementById(id);
+  const setMsg = (id, t) => { const el = byId(id); if (el) el.textContent = t || ""; };
+  const errText = (e) => (typeof e === "string" ? e : (e && e.message) || String(e));
+  const parseExts = (s) => String(s || "").split(/[,\s;]+/).map((x) => x.trim()).filter(Boolean);
+  let state = null;
+
+  function applyDeskState(st) {
+    if (!st || !st.doc) return;
+    state = st;
+    const info = byId("desk-info");
+    if (info) {
+      info.textContent = "Боксов: " + st.doc.boxes.length + " из " + st.max_boxes + (st.is_pro ? " (Pro)" : " (бесплатная версия)") + " · страниц: " + st.doc.pages.length;
+    }
+    const r = st.doc.rules || {};
+    if (byId("desk-rules-docs")) byId("desk-rules-docs").value = (r.docs || []).join(", ");
+    if (byId("desk-rules-images")) byId("desk-rules-images").value = (r.images || []).join(", ");
+    if (byId("desk-rules-apps")) byId("desk-rules-apps").value = (r.apps || []).join(", ");
+  }
+
+  async function loadDeskState() {
+    try { applyDeskState(await invoke("cmd_desk_state")); } catch (e) { setMsg("desk-msg", errText(e)); }
+  }
+
+  const toggle = byId("desk-enabled-toggle");
+  if (toggle) {
+    try {
+      const c = await invoke("cmd_get_settings");
+      if (c && c.settings) toggle.checked = !!c.settings.desk_enabled;
+    } catch (_) {}
+    toggle.addEventListener("change", async () => {
+      try {
+        const cur = await invoke("cmd_get_settings");
+        const settings = Object.assign({}, cur ? cur.settings : {}, { desk_enabled: toggle.checked });
+        const res = await invoke("cmd_save_settings", { settings });
+        if (res && res.ok) {
+          window.__settings = settings;
+          setMsg("desk-msg", toggle.checked ? "Рабочий стол DeskPilot включён: иконки Windows скрыты" : "Включены стандартные иконки Windows");
+        } else {
+          setMsg("desk-msg", "Ошибка сохранения настроек");
+        }
+      } catch (e) { setMsg("desk-msg", errText(e)); }
+    });
+  }
+
+  byId("desk-open-btn")?.addEventListener("click", async () => {
+    try {
+      const c = await invoke("cmd_get_settings");
+      if (c && c.settings && !c.settings.desk_enabled) {
+        setMsg("desk-msg", "Сначала включите переключатель «Рабочий стол DeskPilot».");
+        return;
+      }
+      await invoke("cmd_show_window", { label: "desk" });
+    } catch (e) { setMsg("desk-msg", errText(e)); }
+  });
+  byId("desk-scan-btn")?.addEventListener("click", async () => {
+    try { applyDeskState(await invoke("cmd_desk_scan")); setMsg("desk-msg", "Иконки рабочего стола синхронизированы"); }
+    catch (e) { setMsg("desk-msg", errText(e)); }
+  });
+  byId("desk-sort-btn")?.addEventListener("click", async () => {
+    try {
+      applyDeskState(await invoke("cmd_desk_auto_sort"));
+      setMsg("desk-msg", "Иконки разложены по группам в боксы. Откройте рабочий стол, чтобы увидеть результат.");
+    } catch (e) { setMsg("desk-msg", errText(e)); }
+  });
+  byId("desk-rules-save")?.addEventListener("click", async () => {
+    const rules = {
+      docs: parseExts((byId("desk-rules-docs") || {}).value),
+      images: parseExts((byId("desk-rules-images") || {}).value),
+      apps: parseExts((byId("desk-rules-apps") || {}).value),
+    };
+    try {
+      applyDeskState(await invoke("cmd_desk_rules_set", { rules }));
+      setMsg("desk-rules-msg", "Правила сохранены");
+    } catch (e) { setMsg("desk-rules-msg", errText(e)); }
+  });
+
+  // --- Скриншоты ---
+  const shotStatus = (t) => setMsg("shot-result", t);
+  const copyOn = () => { const el = byId("shot-clip"); return el ? !!el.checked : true; };
+  const bindShot = (id, fn) => byId(id)?.addEventListener("click", async () => {
+    try { await fn(); } catch (e) { shotStatus("Ошибка: " + errText(e)); }
+  });
+  bindShot("shot-full", async () => { shotStatus("Снимаю экран…"); await invoke("cmd_shot_full", { copy: copyOn() }); });
+  bindShot("shot-window", async () => { shotStatus("Снимаю активное окно…"); await invoke("cmd_shot_window", { copy: copyOn() }); });
+  bindShot("shot-region", async () => { shotStatus("Выделите область на экране…"); await invoke("cmd_shot_region_start"); });
+  bindShot("shot-scroll", async () => { shotStatus("Прокручиваю окно и склеиваю кадры…"); await invoke("cmd_shot_scroll", { copy: copyOn() }); });
+  const ev = window.__TAURI__ && window.__TAURI__.event;
+  if (ev && ev.listen) ev.listen("shot-result", (e) => {
+    const p = e && e.payload ? e.payload : {};
+    shotStatus((p.message || "") + (p.path ? " — " + p.path : ""));
+  });
+
+  await loadDeskState();
+}
+
+// ======== Утилиты: пипет, конвертер, заметки, скриншот с задержкой ========
+async function initTools() {
+  const toolsView = $("#view-tools");
+  if (!toolsView) return;
+  const status = $("#tools-status");
+
+  // --- Цветовой пипет ---
+  const pickBtn = $("#pick-color-btn");
+  const swatch = $("#pick-color-swatch");
+  const hexEl = $("#pick-color-hex");
+  const rgbEl = $("#pick-color-rgb");
+  const pickStatus = $("#pick-color-status");
+  const pickCopy = $("#pick-color-copy");
+  let pickedHex = "";
+  if (pickBtn) {
+    let countdownTimer = null;
+    pickBtn.addEventListener("click", () => {
+      if (countdownTimer) return;
+      if (pickStatus) pickStatus.textContent = "Наведите курсор на нужную точку экрана…";
+      let left = 3;
+      pickBtn.disabled = true;
+      pickBtn.textContent = "Определяем… " + left;
+      countdownTimer = setInterval(async () => {
+        left -= 1;
+        if (left > 0) {
+          pickBtn.textContent = "Определяем… " + left;
+          return;
+        }
+        clearInterval(countdownTimer);
+        countdownTimer = null;
+        try {
+          const res = await invoke("cmd_pick_pixel_color");
+          if (res && res.hex) {
+            pickedHex = res.hex;
+            if (swatch) swatch.style.background = res.hex;
+            if (hexEl) hexEl.textContent = res.hex;
+            if (rgbEl) rgbEl.textContent = "rgb(" + res.r + ", " + res.g + ", " + res.b + ") · x=" + res.x + ", y=" + res.y;
+            if (pickCopy) pickCopy.hidden = false;
+            if (pickStatus) pickStatus.textContent = "Цвет взят из точки под курсором";
+          } else {
+            if (pickStatus) pickStatus.textContent = "Не удалось определить цвет под курсором";
+          }
+        } catch (e) {
+          if (pickStatus) pickStatus.textContent = "Ошибка пипета: " + String(e);
+        } finally {
+          pickBtn.disabled = false;
+          pickBtn.textContent = "Определить цвет (3 с)";
+        }
+      }, 1000);
+    });
+  }
+  if (pickCopy) pickCopy.addEventListener("click", async () => {
+    if (!pickedHex) return;
+    try {
+      await navigator.clipboard.writeText(pickedHex);
+      if (pickStatus) pickStatus.textContent = "HEX скопирован в буфер: " + pickedHex;
+    } catch (_) {
+      if (pickStatus) pickStatus.textContent = "Не удалось скопировать HEX";
+    }
+  });
+
+  // --- Конвертер единиц ---
+  const convCat = $("#conv-cat");
+  const convValue = $("#conv-value");
+  const convFrom = $("#conv-from");
+  const convTo = $("#conv-to");
+  const convResult = $("#conv-result");
+  const convSwap = $("#conv-swap");
+  const CONV = {
+    data: {
+      units: { b: "Байты", kb: "Килобайты", mb: "Мегабайты", gb: "Гигабайты", tb: "Терабайты", bit: "Биты" },
+      base: { b: 1, kb: 1024, mb: 1048576, gb: 1073741824, tb: 1099511627776, bit: 1 / 8 },
+    },
+    temp: { units: { c: "°C", f: "°F", k: "К" }, special: true },
+    len: {
+      units: { mm: "мм", cm: "см", m: "м", km: "км", inch: "дюйм", ft: "фут", mi: "миля" },
+      base: { mm: 0.001, cm: 0.01, m: 1, km: 1000, inch: 0.0254, ft: 0.3048, mi: 1609.344 },
+    },
+    mass: {
+      units: { mg: "мг", g: "г", kg: "кг", t: "т", oz: "унц.", lb: "фунт" },
+      base: { mg: 0.000001, g: 0.001, kg: 1, t: 1000, oz: 0.028349523125, lb: 0.45359237 },
+    },
+  };
+  function fillConvUnits() {
+    if (!convCat || !convFrom || !convTo) return;
+    const cfg = CONV[convCat.value] || CONV.data;
+    const keys = Object.keys(cfg.units);
+    [convFrom, convTo].forEach((sel, idx) => {
+      sel.innerHTML = "";
+      keys.forEach((k) => {
+        const o = document.createElement("option");
+        o.value = k;
+        o.textContent = cfg.units[k];
+        sel.appendChild(o);
+      });
+      sel.value = keys[Math.min(idx === 0 ? 0 : 1, keys.length - 1)];
+    });
+    if (convCat.value === "temp") {
+      convFrom.value = "c";
+      convTo.value = "f";
+    }
+    convert();
+  }
+  function convert() {
+    if (!convResult || !convCat || !convValue || !convFrom || !convTo) return;
+    const v = parseFloat(convValue.value);
+    if (!isFinite(v)) {
+      convResult.textContent = "—";
+      return;
+    }
+    const cat = convCat.value;
+    let out;
+    if (cat === "temp") {
+      let c = v;
+      if (convFrom.value === "f") c = (v - 32) * 5 / 9;
+      else if (convFrom.value === "k") c = v - 273.15;
+      if (convTo.value === "c") out = c;
+      else if (convTo.value === "f") out = c * 9 / 5 + 32;
+      else out = c + 273.15;
+    } else {
+      const cfg = CONV[cat] || CONV.data;
+      const from = cfg.base[convFrom.value];
+      const to = cfg.base[convTo.value];
+      out = (from && to) ? v * from / to : NaN;
+    }
+    if (!isFinite(out)) {
+      convResult.textContent = "—";
+      return;
+    }
+    const pretty = Math.abs(out) >= 1e12 || (Math.abs(out) > 0 && Math.abs(out) < 1e-6)
+      ? out.toExponential(6)
+      : out.toLocaleString("ru-RU", { maximumFractionDigits: 8 });
+    const label = (CONV[cat] || CONV.data).units[convTo.value] || "";
+    convResult.textContent = pretty + " " + label;
+  }
+  if (convCat) {
+    convCat.addEventListener("change", fillConvUnits);
+    convValue.addEventListener("input", convert);
+    convFrom.addEventListener("change", convert);
+    convTo.addEventListener("change", convert);
+    if (convSwap) convSwap.addEventListener("click", () => {
+      const a = convFrom.value;
+      convFrom.value = convTo.value;
+      convTo.value = a;
+      convert();
+    });
+  }
+  fillConvUnits();
+
+  // --- Заметки ---
+  const noteTitle = $("#note-title");
+  const noteText = $("#note-text");
+  const noteSave = $("#note-save");
+  const noteNew = $("#note-new");
+  const noteDelete = $("#note-delete");
+  const noteStatus = $("#note-status");
+  const notesList = $("#notes-list");
+  let notes = [];
+  let currentNoteId = null;
+
+  function renderNotes() {
+    if (!notesList) return;
+    notesList.innerHTML = "";
+    if (!notes.length) {
+      notesList.innerHTML = '<li class="empty-hint">Заметок пока нет</li>';
+      return;
+    }
+    notes.forEach((n) => {
+      const li = document.createElement("li");
+      li.style.cursor = "pointer";
+      const title = (n.title || "").trim() || "(без заголовка)";
+      const preview = (n.text || "").replace(/\s+/g, " ").slice(0, 80);
+      li.innerHTML =
+        '<span class="item-main"><strong>' + escapeHtml(title) + "</strong>" +
+        '<div class="item-sub">' + escapeHtml(preview) + "</div></span>" +
+        '<span class="item-actions"><span class="badge ' + (n.id === currentNoteId ? "on" : "off") + '">' +
+        (n.id === currentNoteId ? "открыта" : "заметка") + "</span></span>";
+      li.addEventListener("click", () => {
+        currentNoteId = n.id;
+        if (noteTitle) noteTitle.value = n.title || "";
+        if (noteText) noteText.value = n.text || "";
+        renderNotes();
+      });
+      notesList.appendChild(li);
+    });
+  }
+  async function saveNotes() {
+    const ok = await invoke("cmd_notes_save", { notes });
+    if (noteStatus) noteStatus.textContent = ok ? "Сохранено" : "Не удалось сохранить заметки";
+    return ok;
+  }
+  async function loadNotes() {
+    const data = await invoke("cmd_notes_load");
+    notes = Array.isArray(data) ? data : [];
+    renderNotes();
+  }
+  if (noteSave) noteSave.addEventListener("click", async () => {
+    const title = (noteTitle && noteTitle.value || "").trim();
+    const text = (noteText && noteText.value || "");
+    if (!title && !text.trim()) {
+      if (noteStatus) noteStatus.textContent = "Пустая заметка — нечего сохранять";
+      return;
+    }
+    const now = Math.floor(Date.now() / 1000);
+    if (currentNoteId) {
+      const n = notes.find((x) => x.id === currentNoteId);
+      if (n) {
+        n.title = title;
+        n.text = text;
+        n.updated_at = now;
+      }
+    } else {
+      const id = "n" + Date.now();
+      notes.unshift({ id, title, text, updated_at: now });
+      currentNoteId = id;
+    }
+    if (await saveNotes()) renderNotes();
+  });
+  if (noteNew) noteNew.addEventListener("click", () => {
+    currentNoteId = null;
+    if (noteTitle) noteTitle.value = "";
+    if (noteText) noteText.value = "";
+    if (noteStatus) noteStatus.textContent = "Новая заметка";
+    renderNotes();
+  });
+  if (noteDelete) noteDelete.addEventListener("click", async () => {
+    if (!currentNoteId) {
+      if (noteStatus) noteStatus.textContent = "Выберите заметку в списке";
+      return;
+    }
+    notes = notes.filter((x) => x.id !== currentNoteId);
+    currentNoteId = null;
+    if (noteTitle) noteTitle.value = "";
+    if (noteText) noteText.value = "";
+    if (await saveNotes()) {
+      if (noteStatus) noteStatus.textContent = "Заметка удалена";
+      renderNotes();
+    }
+  });
+  await loadNotes();
+
+  // --- Скриншот с задержкой ---
+  const shotDelay = $("#shot-delay");
+  const shotBtn = $("#shot-delayed");
+  const shotStatus = $("#shot-status");
+  if (shotBtn) {
+    let counting = null;
+    shotBtn.addEventListener("click", () => {
+      if (counting) return;
+      const secs = parseInt((shotDelay && shotDelay.value) || "0", 10) || 0;
+      if (secs <= 0) {
+        doShot();
+        return;
+      }
+      let left = secs;
+      shotBtn.disabled = true;
+      shotBtn.textContent = "Снимок через " + left + " с";
+      if (shotStatus) shotStatus.textContent = "Приготовьтесь…";
+      counting = setInterval(() => {
+        left -= 1;
+        if (left > 0) {
+          shotBtn.textContent = "Снимок через " + left + " с";
+          return;
+        }
+        clearInterval(counting);
+        counting = null;
+        doShot();
+      }, 1000);
+    });
+  }
+  async function doShot() {
+    if (shotStatus) shotStatus.textContent = "Делаю снимок…";
+    try {
+      const path = await invoke("cmd_screenshot");
+      if (shotStatus) shotStatus.textContent = path ? "Скриншот сохранён: " + path : "Не удалось сделать скриншот";
+      if (status) status.textContent = path ? "Скриншот готов" : "";
+    } catch (e) {
+      if (shotStatus) shotStatus.textContent = "Ошибка скриншота: " + String(e);
+    } finally {
+      if (shotBtn) {
+        shotBtn.disabled = false;
+        shotBtn.textContent = "Сделать скриншот";
+      }
+    }
+  }
+}
+
+// ======== Диагностика и список изменений ========
+async function initDiagnostics() {
+  const out = $("#diag-output");
+  const status = $("#diag-status");
+  if (!out) return;
+  let report = "";
+
+  async function refresh() {
+    const info = await invoke("cmd_diagnostics_info");
+    if (!info) {
+      if (status) status.textContent = "Не удалось собрать отчёт";
+      return;
+    }
+    report = info.report || "";
+    out.textContent = report;
+    out.hidden = false;
+    if (status) status.textContent = "Отчёт от " + new Date().toLocaleTimeString("ru-RU");
+  }
+
+  const btnRefresh = $("#diag-refresh");
+  if (btnRefresh) btnRefresh.addEventListener("click", refresh);
+  const btnExport = $("#diag-export");
+  if (btnExport) btnExport.addEventListener("click", async () => {
+    const p = await invoke("cmd_diagnostics_export");
+    if (status) status.textContent = p ? "Сохранено: " + p : "Ошибка сохранения отчёта";
+  });
+  const btnCopy = $("#diag-copy");
+  if (btnCopy) btnCopy.addEventListener("click", async () => {
+    if (!report) await refresh();
+    if (!report) return;
+    try {
+      await navigator.clipboard.writeText(report);
+      if (status) status.textContent = "Отчёт скопирован в буфер";
+    } catch (_) {
+      if (status) status.textContent = "Не удалось скопировать отчёт";
+    }
+  });
+  await refresh();
+
+  // Список изменений (CHANGELOG.md, встроен в сборку).
+  const chBtn = $("#changelog-toggle");
+  const chBox = $("#changelog-box");
+  if (chBtn && chBox) {
+    let loaded = false;
+    chBtn.addEventListener("click", async () => {
+      if (!loaded) {
+        const text = await invoke("cmd_changelog");
+        chBox.textContent = text || "Список изменений недоступен";
+        loaded = true;
+      }
+      chBox.hidden = !chBox.hidden;
+      chBtn.textContent = chBox.hidden ? "Показать список изменений" : "Скрыть список изменений";
+    });
+  }
 }
 
 // ======== Лицензия: статус, активация ключа ========
@@ -884,6 +1350,26 @@ async function initLicense() {
     }
     msgEl.textContent = msg;
     if (machineEl) machineEl.textContent = st.machine_id || "—";
+    const trialLine = $("#license-trial-line");
+    const trialLeft = $("#license-trial-left");
+    if (trialLine && trialLeft) {
+      if (st.state === "trial") {
+        trialLeft.textContent = (st.trial_days_left != null ? st.trial_days_left : "—") + " из " + (st.trial_total_days || 7) + " дн.";
+        trialLine.hidden = false;
+      } else {
+        trialLine.hidden = true;
+      }
+    }
+    const expLine = $("#license-exp-line");
+    const expEl = $("#license-expires");
+    if (expLine && expEl) {
+      if (st.expires_at) {
+        expEl.textContent = new Date(st.expires_at * 1000).toLocaleDateString("ru-RU");
+        expLine.hidden = false;
+      } else {
+        expLine.hidden = true;
+      }
+    }
   }
   renderLicense(await invoke("cmd_license_status"));
   const actBtn = $("#license-activate");
@@ -1328,6 +1814,15 @@ async function initSettings() {
     savePatch({ density: d }, "Плотность сохранена");
   }));
 
+  // --- Шрифт интерфейса ---
+  const fontSeg = $$("#font-seg .seg2");
+  const setFontActive = (f) => fontSeg.forEach((b) => b.classList.toggle("active", (b.dataset.font || "system") === f));
+  fontSeg.forEach((btn) => btn.addEventListener("click", () => {
+    const f = btn.dataset.font || "system";
+    setFontActive(f);
+    savePatch({ font_family: f }, "Шрифт сохранён");
+  }));
+
   // --- Прозрачность мини-панели ---
   const opInput = $("#panel-opacity");
   const opLabel = $("#panel-opacity-val");
@@ -1501,6 +1996,7 @@ async function initSettings() {
       if (sizeLabel) sizeLabel.textContent = sz + "px";
     }
     if (densitySeg.length) setDensityActive(c.density || "normal");
+    if (fontSeg.length) setFontActive(c.font_family || "system");
     if (opInput) {
       const o = parseInt(c.panel_opacity, 10) || 94;
       opInput.value = o;
@@ -1662,24 +2158,100 @@ async function initRules() {
     invoke("cmd_save_rule", { rule }).then(renderRules);
   });
 
+  // Шаблоны правил: одно нажатие — готовое правило с переименованием по дате.
+  const RULE_TEMPLATES = {
+    pdf: { name: "PDF: имя с датой", exts: ["pdf"] },
+    screenshots: { name: "Скриншоты: имя с датой", exts: ["png", "jpg", "jpeg", "bmp", "webp"] },
+    photos: { name: "Фото: имя с датой", exts: ["jpg", "jpeg", "png", "heic", "webp", "bmp"] },
+    docs: { name: "Документы Office: имя с датой", exts: ["doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "rtf"] },
+  };
+  const tplMsg = $("#rule-templates-msg");
+  const tplWrap = $("#rule-templates");
+  if (tplWrap) tplWrap.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-tpl]");
+    if (!btn) return;
+    const tpl = RULE_TEMPLATES[btn.dataset.tpl];
+    if (!tpl) return;
+    const rule = {
+      id: 0,
+      name: tpl.name,
+      enabled: true,
+      condition: { ext: tpl.exts, name_regex: null, name_starts_with: null, name_ends_with: null, size_bytes: null, modified_days: null, path_under: [] },
+      action: { type: "rename", target: null, template: "{date}_{name}{ext}" },
+    };
+    const res = await invoke("cmd_save_rule", { rule });
+    if (tplMsg) tplMsg.textContent = res && res.ok ? "Шаблон добавлен: " + tpl.name : "Не удалось добавить шаблон";
+    await renderRules();
+  });
+
   renderRules();
+
+  // Автоприменение правил к новым файлам (настройка rules_watch_enabled).
+  const watchToggle = $("#rules-watch-toggle");
+  if (watchToggle) {
+    watchToggle.checked = !!(window.__settings && window.__settings.rules_watch_enabled);
+    watchToggle.addEventListener("change", async () => {
+      const settings = Object.assign({}, window.__settings || {}, { rules_watch_enabled: watchToggle.checked });
+      const res = await invoke("cmd_save_settings", { settings });
+      if (res && res.ok) {
+        window.__settings = settings;
+        if (tplMsg) tplMsg.textContent = watchToggle.checked ? "Автоприменение правил включено" : "Автоприменение правил выключено";
+      } else {
+        watchToggle.checked = !watchToggle.checked;
+      }
+    });
+  }
 }
 
 async function initJournal() {
   const list = $("#journal-list");
   const activeCb = $("#journal-active");
+  const searchEl = $("#journal-search");
+  const opSel = $("#journal-op");
+  const statusEl = $("#journal-status");
+  const exportBtn = $("#journal-export");
+  const undoAllBtn = $("#undo-all-active");
   const byId = new Map();
+  let allEntries = [];
+  let visibleEntries = [];
+
+  function filterEntries(entries) {
+    const q = (searchEl && searchEl.value || "").trim().toLowerCase();
+    const op = opSel ? opSel.value : "";
+    return entries.filter((e) => {
+      if (op) {
+        const code = String(e.op || "").toLowerCase();
+        const isRename = code.includes("rename") || code === "переименование";
+        if (op === "rename" && !isRename) return false;
+        if (op === "move" && isRename) return false;
+      }
+      if (!q) return true;
+      const hay = [e.op, e.rule_name, e.source_path, e.destination_path, e.ts, e.message].join(" ").toLowerCase();
+      return hay.includes(q);
+    });
+  }
+
+  function csvCell(v) {
+    const s = String(v == null ? "" : v);
+    return '"' + s.replace(/"/g, '""') + '"';
+  }
 
   async function render() {
     const data = await invoke("cmd_journal", { activeOnly: activeCb.checked });
     list.innerHTML = "";
     byId.clear();
-    const entries = data && data.entries || [];
-    if (entries.length === 0) {
-      list.innerHTML = '<li class="empty-hint">Журнал пуст</li>';
+    allEntries = (data && data.entries) || [];
+    visibleEntries = filterEntries(allEntries);
+    if (statusEl) {
+      statusEl.textContent = allEntries.length
+        ? "Показано " + visibleEntries.length + " из " + allEntries.length
+        : "";
+    }
+    if (visibleEntries.length === 0) {
+      list.innerHTML = '<li class="empty-hint">' + (allEntries.length ? "Ничего не найдено" : "Журнал пуст") + "</li>";
       return;
     }
-    entries.forEach((entry) => {
+    visibleEntries.forEach((entry) => {
       byId.set(entry.id, entry);
       const li = document.createElement("li");
       li.innerHTML =
@@ -1703,6 +2275,8 @@ async function initJournal() {
   }
 
   activeCb.addEventListener("change", render);
+  if (searchEl) searchEl.addEventListener("input", render);
+  if (opSel) opSel.addEventListener("change", render);
   $("#undo-last").addEventListener("click", async () => {
     await invoke("cmd_undo", { entries: null });
     render();
@@ -1716,6 +2290,41 @@ async function initJournal() {
     selected.sort((a, b) => b.id - a.id);
     await invoke("cmd_undo", { entries: selected });
     render();
+  });
+  if (undoAllBtn) undoAllBtn.addEventListener("click", async () => {
+    // Отменяем все активные записи текущего сеанса (в обратном порядке).
+    const data = await invoke("cmd_journal", { activeOnly: true });
+    const active = ((data && data.entries) || []).filter((e) => !e.undone);
+    if (active.length === 0) {
+      if (statusEl) statusEl.textContent = "Нет активных операций для отмены";
+      return;
+    }
+    active.sort((a, b) => b.id - a.id);
+    const res = await invoke("cmd_undo", { entries: active });
+    if (statusEl && res) statusEl.textContent = "Отменено " + res.undone + " из " + res.total;
+    await render();
+  });
+  if (exportBtn) exportBtn.addEventListener("click", () => {
+    const rows = visibleEntries.length ? visibleEntries : allEntries;
+    if (!rows.length) {
+      if (statusEl) statusEl.textContent = "Журнал пуст — нечего экспортировать";
+      return;
+    }
+    const head = ["id", "ts", "op", "rule_name", "source_path", "destination_path", "result", "message", "undone"];
+    const lines = [head.join(",")];
+    rows.forEach((e) => {
+      lines.push([e.id, e.ts, e.op, e.rule_name, e.source_path, e.destination_path, e.result, e.message, e.undone ? 1 : 0].map(csvCell).join(","));
+    });
+    const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+    a.href = url;
+    a.download = "deskpilot-journal-" + stamp + ".csv";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 500);
+    if (statusEl) statusEl.textContent = "Экспортировано записей: " + rows.length;
   });
 
   render();
@@ -1745,15 +2354,45 @@ async function initClipboard() {
     return kind === "link" ? "🔗" : kind === "files" ? "📁" : kind === "image" ? "🖼" : "📄";
   }
 
+  async function loadClipMeta() {
+    const folderEl = $("#clip-folder-filter");
+    const tagEl = $("#clip-tag-filter");
+    if (!folderEl && !tagEl) return;
+    const meta = await invoke("cmd_clip_meta");
+    if (!meta) return;
+    const fill = (sel, list, allLabel) => {
+      if (!sel) return;
+      const cur = sel.value;
+      sel.innerHTML = "";
+      const o0 = document.createElement("option");
+      o0.value = "";
+      o0.textContent = allLabel;
+      sel.appendChild(o0);
+      (list || []).forEach((v) => {
+        const o = document.createElement("option");
+        o.value = v;
+        o.textContent = v;
+        sel.appendChild(o);
+      });
+      sel.value = (list || []).includes(cur) ? cur : "";
+    };
+    fill(folderEl, meta.folders, "Все папки");
+    fill(tagEl, meta.tags, "Все теги");
+  }
+
   async function render() {
     const my = ++seq;
     const q = search ? search.value.trim() : "";
-    const items = await invoke("cmd_clip_list", { query: q || null });
+    const folderEl = $("#clip-folder-filter");
+    const tagEl = $("#clip-tag-filter");
+    const fSel = folderEl ? folderEl.value : "";
+    const tSel = tagEl ? tagEl.value : "";
+    const items = await invoke("cmd_clip_list", { query: q || null, folder: fSel || null, tag: tSel || null });
     if (my !== seq) return;
     list.innerHTML = "";
     const arr = items || [];
     if (arr.length === 0) {
-      list.innerHTML = '<li class="empty-hint">' + (q ? "Ничего не найдено" : "История буфера пуста — скопируйте что-нибудь") + "</li>";
+      list.innerHTML = '<li class="empty-hint">' + (q || fSel || tSel ? "Ничего не найдено" : "История буфера пуста — скопируйте что-нибудь") + "</li>";
       return;
     }
     let thumbSlots = 24;
@@ -1767,13 +2406,14 @@ async function initClipboard() {
       li.innerHTML =
         '<span class="item-main">' +
           "<strong>" + iconForClip(c.kind) + " " + escapeHtml(previewText(c)) + "</strong>" +
-          '<div class="item-sub">' + escapeHtml(metaKind) + " · " + escapeHtml(c.sub) + " · " + escapeHtml(c.ts) + (c.pinned ? " · 📌 закреплено" : "") + "</div>" +
+          '<div class="item-sub">' + escapeHtml(metaKind) + " · " + escapeHtml(c.sub) + " · " + escapeHtml(c.ts) + (c.pinned ? " · 📌 закреплено" : "") + (c.folder ? " · 📁 " + escapeHtml(c.folder) : "") + (c.tags ? " · 🏷 " + escapeHtml(c.tags) : "") + "</div>" +
         "</span>" +
         '<span class="item-actions">' +
           '<button class="tool-btn" data-act="copy">Копировать</button>' +
           '<button class="tool-btn" data-act="paste">Вставить</button>' +
           (c.has_image && !autoThumb ? '<button class="tool-btn" data-act="preview">Показать</button>' : "") +
           (c.kind === "image" ? '<button class="tool-btn" data-act="ocr">Текст (OCR)</button>' : "") +
+          '<button class="tool-btn" data-act="meta">Метки</button>' +
           '<button class="tool-btn" data-act="pin">' + (c.pinned ? "Открепить" : "Закрепить") + "</button>" +
           '<button class="tool-btn danger" data-act="del">Удалить</button>' +
         "</span>";
@@ -1782,8 +2422,17 @@ async function initClipboard() {
         const act = btn.dataset.act;
         if (act === "copy") { await invoke("cmd_clip_copy", { id: c.id, paste: false }); }
         else if (act === "paste") { await invoke("cmd_clip_copy", { id: c.id, paste: true }); }
+        else if (act === "meta") {
+          const fVal = window.prompt("Папка (пусто — без папки):", c.folder || "");
+          if (fVal === null) return;
+          const tVal = window.prompt("Теги через запятую:", c.tags || "");
+          if (tVal === null) return;
+          await invoke("cmd_clip_set_meta", { id: c.id, folder: String(fVal).slice(0, 60), tags: String(tVal) });
+          await loadClipMeta();
+          render();
+        }
         else if (act === "pin") { await invoke("cmd_clip_pin", { id: c.id, pinned: !c.pinned }); render(); }
-        else if (act === "del") { await invoke("cmd_clip_delete", { id: c.id }); render(); }
+        else if (act === "del") { await invoke("cmd_clip_delete", { id: c.id }); loadClipMeta(); render(); }
         else if (act === "ocr") {
           const text = await invoke("cmd_clip_ocr", { id: c.id });
           if (typeof text === "string" && text.trim()) {
@@ -1823,6 +2472,10 @@ async function initClipboard() {
   }
 
   if (search) search.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(render, 150); });
+  const clipFolderFilter = $("#clip-folder-filter");
+  const clipTagFilter = $("#clip-tag-filter");
+  if (clipFolderFilter) clipFolderFilter.addEventListener("change", render);
+  if (clipTagFilter) clipTagFilter.addEventListener("change", render);
   const cleanupMsg = (text) => {
     const el = $("#clip-cleanup-msg");
     if (el) el.textContent = text || "";
@@ -1832,6 +2485,7 @@ async function initClipboard() {
     if (!window.confirm("Очистить историю буфера? Закреплённые записи останутся.")) return;
     await invoke("cmd_clip_clear", { keepPinned: true });
     cleanupMsg("");
+    await loadClipMeta();
     render();
   });
   const dedupBtn = $("#clip-dedup");
@@ -1871,6 +2525,7 @@ async function initClipboard() {
     if (text && text.trim()) { await invoke("cmd_clip_add_snippet", { text }); render(); }
   });
 
+  await loadClipMeta();
   render();
 }
 
@@ -2044,14 +2699,55 @@ async function initMacros() {
   };
   const risky = (events) => events.some((e) => e.type === "open_url" || e.type === "launch");
 
+  const folderFilter = $("#macro-folder-filter");
+  const tagFilter = $("#macro-tag-filter");
+  const parseTags = (s) => String(s || "").split(",").map((t) => t.trim()).filter(Boolean);
+  function updateMacroFilters(items) {
+    const folders = [];
+    const tags = [];
+    (items || []).forEach((m) => {
+      const f = String(m.folder || "").trim();
+      if (f && !folders.some((x) => x.toLowerCase() === f.toLowerCase())) folders.push(f);
+      parseTags(m.tags).forEach((t) => { if (!tags.some((x) => x.toLowerCase() === t.toLowerCase())) tags.push(t); });
+    });
+    folders.sort((a, b) => a.localeCompare(b, "ru"));
+    tags.sort((a, b) => a.localeCompare(b, "ru"));
+    const fill = (sel, list, label) => {
+      if (!sel) return;
+      const cur = sel.value;
+      sel.innerHTML = "";
+      const o0 = document.createElement("option");
+      o0.value = "";
+      o0.textContent = label;
+      sel.appendChild(o0);
+      list.forEach((v) => {
+        const o = document.createElement("option");
+        o.value = v;
+        o.textContent = v;
+        sel.appendChild(o);
+      });
+      sel.value = list.includes(cur) ? cur : "";
+    };
+    fill(folderFilter, folders, "Все папки");
+    fill(tagFilter, tags, "Все теги");
+  }
+
   const renderList = (items) => {
     all = items || [];
+    updateMacroFilters(all);
+    const fWant = folderFilter ? folderFilter.value.toLowerCase() : "";
+    const tWant = tagFilter ? tagFilter.value.toLowerCase() : "";
+    const shown = all.filter((m) => {
+      if (fWant && String(m.folder || "").trim().toLowerCase() !== fWant) return false;
+      if (tWant && !parseTags(m.tags).some((t) => t.toLowerCase() === tWant)) return false;
+      return true;
+    });
     list.innerHTML = "";
-    if (!all.length) {
-      list.innerHTML = '<li class="empty-hint">Макросов нет. Нажмите «Начать запись» или импортируйте JSON.</li>';
+    if (!shown.length) {
+      list.innerHTML = '<li class="empty-hint">' + (all.length ? "По выбранной папке или тегу макросов нет." : "Макросов нет. Нажмите «Начать запись» или импортируйте JSON.") + "</li>";
       return;
     }
-    all.forEach((m) => {
+    shown.forEach((m) => {
       const li = document.createElement("li");
       const parts = [];
       parts.push("Шагов: " + (m.event_count || 0));
@@ -2082,6 +2778,8 @@ async function initMacros() {
     const items = await invoke("cmd_macro_list", { query: q, favoriteOnly: fav });
     renderList(Array.isArray(items) ? items : []);
   }
+  if (folderFilter) folderFilter.addEventListener("change", () => renderList(all));
+  if (tagFilter) tagFilter.addEventListener("change", () => renderList(all));
   async function refreshRuns() {
     const ul = $("#macro-runs");
     if (!ul) return;
@@ -2448,33 +3146,63 @@ async function initMacros() {
   });
 
   const MACRO_LIBRARY = [
-    { name: "Свернуть все окна", events: [{ type: "hotkey", keys: "Super+D", delay_ms: 0 }] },
-    { name: "Переключить окно (Alt+Tab)", events: [{ type: "hotkey", keys: "Alt+Tab", delay_ms: 0 }] },
-    { name: "Заблокировать экран (Win+L)", events: [{ type: "hotkey", keys: "Super+L", delay_ms: 0 }] },
-    { name: "Сохранить документ (Ctrl+S)", events: [{ type: "hotkey", keys: "Ctrl+S", delay_ms: 0 }] },
-    { name: "Печать документа (Ctrl+P)", events: [{ type: "hotkey", keys: "Ctrl+P", delay_ms: 0 }] },
-    { name: "Диспетчер задач", events: [{ type: "hotkey", keys: "Ctrl+Shift+Esc", delay_ms: 0 }] },
-    { name: "Открыть Блокнот и напечатать", events: [{ type: "launch", path: "notepad.exe", delay_ms: 0 }, { type: "wait", ms: 1500, delay_ms: 0 }, { type: "text", text: "DeskPilot", delay_ms: 0 }] },
-    { name: "Открыть Калькулятор", events: [{ type: "launch", path: "calc.exe", delay_ms: 0 }, { type: "wait", ms: 1200, delay_ms: 0 }] },
-    { name: "Открыть Загрузки", events: [{ type: "launch", path: "%USERPROFILE%\\Downloads", delay_ms: 0 }, { type: "wait", ms: 1200, delay_ms: 0 }] },
-    { name: "Открыть сайт погоды", events: [{ type: "open_url", url: "https://yandex.ru/pogoda", delay_ms: 0 }, { type: "wait", ms: 3000, delay_ms: 0 }] },
-    { name: "Пауза 5 минут", events: [{ type: "wait", ms: 300000, delay_ms: 0 }] },
-    { name: "Рабочий режим: Блокнот + Калькулятор", events: [
+    { name: "Свернуть все окна", cat: "system", events: [{ type: "hotkey", keys: "Super+D", delay_ms: 0 }] },
+    { name: "Переключить окно (Alt+Tab)", cat: "system", events: [{ type: "hotkey", keys: "Alt+Tab", delay_ms: 0 }] },
+    { name: "Заблокировать экран (Win+L)", cat: "system", events: [{ type: "hotkey", keys: "Super+L", delay_ms: 0 }] },
+    { name: "Сохранить документ (Ctrl+S)", cat: "work", events: [{ type: "hotkey", keys: "Ctrl+S", delay_ms: 0 }] },
+    { name: "Печать документа (Ctrl+P)", cat: "work", events: [{ type: "hotkey", keys: "Ctrl+P", delay_ms: 0 }] },
+    { name: "Диспетчер задач", cat: "system", events: [{ type: "hotkey", keys: "Ctrl+Shift+Esc", delay_ms: 0 }] },
+    { name: "Открыть Блокнот и напечатать", cat: "programs", events: [{ type: "launch", path: "notepad.exe", delay_ms: 0 }, { type: "wait", ms: 1500, delay_ms: 0 }, { type: "text", text: "DeskPilot", delay_ms: 0 }] },
+    { name: "Открыть Калькулятор", cat: "programs", events: [{ type: "launch", path: "calc.exe", delay_ms: 0 }, { type: "wait", ms: 1200, delay_ms: 0 }] },
+    { name: "Открыть Загрузки", cat: "programs", events: [{ type: "launch", path: "%USERPROFILE%\\Downloads", delay_ms: 0 }, { type: "wait", ms: 1200, delay_ms: 0 }] },
+    { name: "Открыть сайт погоды", cat: "web", events: [{ type: "open_url", url: "https://yandex.ru/pogoda", delay_ms: 0 }, { type: "wait", ms: 3000, delay_ms: 0 }] },
+    { name: "Пауза 5 минут", cat: "work", events: [{ type: "wait", ms: 300000, delay_ms: 0 }] },
+    { name: "Рабочий режим: Блокнот + Калькулятор", cat: "work", events: [
       { type: "launch", path: "notepad.exe", delay_ms: 0 },
       { type: "launch", path: "calc.exe", delay_ms: 1000 },
       { type: "wait", ms: 1500, delay_ms: 0 },
       { type: "window_layout", title: "Блокнот", x: 0, y: 0, width: 960, height: 1040, delay_ms: 200 },
       { type: "window_layout", title: "Калькулятор", x: 960, y: 0, width: 960, height: 1040, delay_ms: 200 }
     ] },
-    { name: "Открыть отчёт по ссылке", events: [{ type: "open_url", url: "https://", delay_ms: 0 }, { type: "wait", ms: 3000, delay_ms: 0 }] }
+    { name: "Открыть отчёт по ссылке", cat: "web", events: [{ type: "open_url", url: "https://", delay_ms: 0 }, { type: "wait", ms: 3000, delay_ms: 0 }] }
   ];
+  const LIB_CATS = { system: "Система и окна", programs: "Программы и файлы", web: "Интернет", work: "Работа", custom: "Мои шаблоны" };
+  const USER_LIB_KEY = "dp_macro_library_v1";
+  function loadUserLibrary() {
+    try {
+      const raw = localStorage.getItem(USER_LIB_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr.filter((x) => x && typeof x.name === "string" && Array.isArray(x.events)) : [];
+    } catch (_) { return []; }
+  }
+  function saveUserLibrary(arr) {
+    try { localStorage.setItem(USER_LIB_KEY, JSON.stringify(arr)); } catch (_) {}
+  }
+  let libView = [];
   function renderLibrary() {
     const ul = $("#macro-library-list"); if (!ul) return;
+    const catSel = $("#macro-library-cat");
+    const cat = catSel ? catSel.value : "";
+    const user = loadUserLibrary();
+    const items = [];
+    MACRO_LIBRARY.forEach((item) => { if (!cat || item.cat === cat) items.push({ name: item.name, events: item.events, cat: item.cat, custom: -1 }); });
+    user.forEach((item, idx) => {
+      const c = item.cat || "custom";
+      if (!cat || cat === "custom" || c === cat) items.push({ name: item.name, events: item.events, cat: c, custom: idx });
+    });
+    libView = items;
     ul.innerHTML = "";
-    MACRO_LIBRARY.forEach((item, i) => {
+    if (!items.length) {
+      ul.innerHTML = '<li class="empty-hint">В этой категории шаблонов пока нет.</li>';
+      return;
+    }
+    items.forEach((item, i) => {
       const li = document.createElement("li");
-      li.innerHTML = '<span class="item-main"><strong>' + escapeHtml(item.name) + '</strong><div class="item-sub">Шагов: ' + item.events.length + '</div></span>' +
-        '<span class="item-actions"><button class="tool-btn" data-lib-import="' + i + '">Импортировать</button></span>';
+      const catLabel = LIB_CATS[item.cat] || "Шаблон";
+      li.innerHTML = '<span class="item-main"><strong>' + escapeHtml(item.name) + (item.custom >= 0 ? ' <span class="badge on">мой</span>' : '') + '</strong>' +
+        '<div class="item-sub">' + escapeHtml(catLabel) + ' · Шагов: ' + item.events.length + '</div></span>' +
+        '<span class="item-actions"><button class="tool-btn" data-lib-import="' + i + '">Импортировать</button>' +
+        (item.custom >= 0 ? '<button class="tool-btn danger" data-lib-remove="' + item.custom + '">Убрать</button>' : '') + '</span>';
       ul.appendChild(li);
     });
   }
@@ -2483,9 +3211,35 @@ async function initMacros() {
     box.hidden = !box.hidden;
     if (!box.hidden) renderLibrary();
   });
+  $("#macro-library-cat")?.addEventListener("change", renderLibrary);
+  $("#macro-save-library")?.addEventListener("click", () => {
+    if (!detail || !Array.isArray(detail.events) || !detail.events.length) {
+      msg("Сначала откройте макрос кнопкой «Шаги» — в библиотеку сохранятся его шаги.");
+      return;
+    }
+    const name = window.prompt("Название шаблона в библиотеке:", detail.name || "Мой шаблон");
+    if (name === null) return;
+    const clean = String(name).trim().slice(0, 60) || "Мой шаблон";
+    const user = loadUserLibrary();
+    user.push({ name: clean, cat: "custom", events: JSON.parse(JSON.stringify(detail.events)) });
+    saveUserLibrary(user.slice(-50));
+    msg("Шаблон «" + clean + "» сохранён в библиотеку (категория «Мои шаблоны»).");
+    const box = $("#macro-library"); if (box && !box.hidden) renderLibrary();
+  });
   $("#macro-library-list")?.addEventListener("click", async (e) => {
+    const rem = e.target.closest("button[data-lib-remove]");
+    if (rem) {
+      const idx = Number(rem.dataset.libRemove);
+      const user = loadUserLibrary();
+      if (idx >= 0 && idx < user.length) {
+        user.splice(idx, 1);
+        saveUserLibrary(user);
+        renderLibrary();
+      }
+      return;
+    }
     const btn = e.target.closest("button[data-lib-import]"); if (!btn) return;
-    const item = MACRO_LIBRARY[Number(btn.dataset.libImport)]; if (!item) return;
+    const item = libView[Number(btn.dataset.libImport)]; if (!item) return;
     await createTemplate(item.name, JSON.parse(JSON.stringify(item.events)));
   });
   $("#macro-import-file-btn")?.addEventListener("click", () => $("#macro-import-file")?.click());
@@ -3071,6 +3825,60 @@ async function initSystem() {
     const out = $("#clean-result");
     if (out) out.textContent = res && res.message ? res.message : "Очистка выполнена (пусто).";
   });
+
+  // --- Здоровье ПК: процессор, память, диск, аптайм, батарея ---
+  const healthGrid = $("#health-grid");
+  const healthChip = $("#health-chip");
+  const healthSummary = $("#health-summary");
+  const fmtUptime = (sec) => {
+    const s = Math.max(0, parseInt(sec, 10) || 0);
+    const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+    return (d ? d + " д " : "") + (h ? h + " ч " : "") + m + " мин";
+  };
+  const healthTile = (label, value, sub) =>
+    '<div class="health-tile"><div class="health-tile-label">' + escapeHtml(label) + '</div>' +
+    '<div class="health-tile-value">' + escapeHtml(value) + '</div>' +
+    '<div class="health-tile-sub">' + escapeHtml(sub || "") + '</div></div>';
+  async function refreshHealth() {
+    if (!healthGrid) return;
+    try {
+      const h = await invoke("cmd_health_dashboard");
+      if (!h) return;
+      const cpu = Number(h.cpu_percent) || 0;
+      const ramPct = parseInt(h.ram_percent, 10) || 0;
+      const diskPct = parseInt(h.disk_percent, 10) || 0;
+      const hasBat = h.battery_percent !== null && h.battery_percent !== undefined;
+      const batText = hasBat ? (parseInt(h.battery_percent, 10) + "%") : "Нет батареи";
+      const batSub = hasBat ? (h.battery_charging ? "заряжается" : "от батареи") : "системная батарея не найдена";
+      healthGrid.innerHTML =
+        healthTile("Процессор", cpu.toFixed(0) + "%", "текущая загрузка") +
+        healthTile("Память", ramPct + "%", (h.ram_used_mb || 0) + " из " + (h.ram_total_mb || 0) + " МБ") +
+        healthTile("Диск C:", diskPct + "%", "свободно " + (h.disk_free_gb || 0) + " из " + (h.disk_total_gb || 0) + " ГБ") +
+        healthTile("Аптайм", fmtUptime(h.uptime_secs), "с последней загрузки") +
+        healthTile("Батарея", batText, batSub);
+      const score = Number(h.score) || 0;
+      if (healthChip) {
+        healthChip.textContent = (h.score != null ? score + "/100 · " : "") + (h.verdict || "");
+        healthChip.className = "chip " + (score >= 70 ? "chip-green" : score >= 50 ? "chip-teal" : "chip-red");
+      }
+      if (healthSummary) {
+        healthSummary.textContent = "Оценка " + (h.score != null ? score : "—") + " из 100 — " + (h.verdict || "—") +
+          ". Процессор " + cpu.toFixed(0) + "%, память " + ramPct + "%, диск C: занято " + diskPct + "%.";
+      }
+      const st = $("#health-status");
+      if (st) st.textContent = "Обновлено в " + new Date().toLocaleTimeString("ru-RU");
+    } catch (e) {
+      const st = $("#health-status");
+      if (st) st.textContent = "Не удалось получить показатели";
+    }
+  }
+  const healthRefresh = $("#health-refresh");
+  if (healthRefresh) healthRefresh.addEventListener("click", refreshHealth);
+  refreshHealth();
+  setInterval(() => {
+    const v = document.getElementById("view-system");
+    if (v && v.classList.contains("active") && !document.hidden) refreshHealth();
+  }, 5000);
 }
 
 async function initSchedule() {
@@ -3112,8 +3920,13 @@ async function initSchedule() {
     const now = Date.now() / 1000;
     powerItems.forEach((p) => {
       const li = document.createElement("li");
+      const kind = p.trigger_kind || "time";
+      let sub;
+      if (kind === "idle") sub = "при простое " + (p.trigger_value || 0) + " мин · ожидание";
+      else if (kind === "battery_low") sub = "при заряде батареи ниже " + (p.trigger_value || 0) + "% · ожидание";
+      else sub = fmtPowerAt(p.run_at) + (p.repeat_daily ? " · ежедневно" : "") + " · осталось " + fmtPowerRemain(Math.ceil(p.run_at - now));
       li.innerHTML = '<span class="item-main"><strong>' + escapeHtml(powerLabels[p.action] || p.action) + '</strong>' +
-        '<div class="item-sub">' + escapeHtml(fmtPowerAt(p.run_at) + (p.repeat_daily ? " · ежедневно" : "") + " · осталось " + fmtPowerRemain(Math.ceil(p.run_at - now))) + '</div></span>' +
+        '<div class="item-sub">' + escapeHtml(sub) + '</div></span>' +
         '<span class="item-actions"><button class="tool-btn danger" data-power-cancel="' + p.id + '">Отменить</button></span>';
       ul.appendChild(li);
     });
@@ -3128,29 +3941,50 @@ async function initSchedule() {
     if (after) after.hidden = mode !== "after";
     if (at) at.hidden = mode !== "at";
   }
+  function syncPowerTrigger() {
+    const trig = $("#power-trigger") ? $("#power-trigger").value : "time";
+    const tg = $("#power-time-group"), iw = $("#power-idle-wrap"), bw = $("#power-battery-wrap");
+    if (tg) tg.hidden = trig !== "time";
+    if (iw) iw.hidden = trig !== "idle";
+    if (bw) bw.hidden = trig !== "battery_low";
+    syncPowerMode();
+  }
   $("#power-mode")?.addEventListener("change", syncPowerMode);
-  syncPowerMode();
+  $("#power-trigger")?.addEventListener("change", syncPowerTrigger);
+  syncPowerTrigger();
   $("#power-add")?.addEventListener("click", async () => {
     const action = $("#power-action").value;
-    const mode = $("#power-mode").value;
-    let runAt, daily = false;
-    if (mode === "after") {
-      const minutes = Math.max(1, Math.min(10080, parseInt(($("#power-minutes") || {}).value || "30", 10) || 30));
-      runAt = Math.floor(Date.now() / 1000) + minutes * 60;
+    const triggerKind = $("#power-trigger") ? $("#power-trigger").value : "time";
+    let runAt = 0, daily = false, triggerValue = 0, conditionText;
+    if (triggerKind === "time") {
+      const mode = $("#power-mode").value;
+      if (mode === "after") {
+        const minutes = Math.max(1, Math.min(10080, parseInt(($("#power-minutes") || {}).value || "30", 10) || 30));
+        runAt = Math.floor(Date.now() / 1000) + minutes * 60;
+      } else {
+        const t = ($("#power-time") || {}).value || "23:00";
+        const parts = t.split(":").map(Number);
+        const d = new Date();
+        d.setHours(parts[0] || 23, parts[1] || 0, 0, 0);
+        if (d.getTime() <= Date.now() + 3000) d.setDate(d.getDate() + 1);
+        runAt = Math.floor(d.getTime() / 1000);
+        daily = !!($("#power-daily") || {}).checked;
+      }
+      conditionText = fmtPowerAt(runAt) + (daily ? " (ежедневно)" : "");
+    } else if (triggerKind === "idle") {
+      triggerValue = Math.max(1, Math.min(1440, parseInt(($("#power-idle-minutes") || {}).value || "15", 10) || 15));
+      if ($("#power-idle-minutes")) $("#power-idle-minutes").value = triggerValue;
+      conditionText = "при простое " + triggerValue + " мин";
     } else {
-      const t = ($("#power-time") || {}).value || "23:00";
-      const parts = t.split(":").map(Number);
-      const d = new Date();
-      d.setHours(parts[0] || 23, parts[1] || 0, 0, 0);
-      if (d.getTime() <= Date.now() + 3000) d.setDate(d.getDate() + 1);
-      runAt = Math.floor(d.getTime() / 1000);
-      daily = !!($("#power-daily") || {}).checked;
+      triggerValue = Math.max(5, Math.min(50, parseInt(($("#power-battery-pct") || {}).value || "20", 10) || 20));
+      if ($("#power-battery-pct")) $("#power-battery-pct").value = triggerValue;
+      conditionText = "при заряде батареи ниже " + triggerValue + "%";
     }
     const label = powerLabels[action] || action;
-    if (!window.confirm("Запланировать: " + label + " — " + fmtPowerAt(runAt) + (daily ? " (ежедневно)" : "") + "?")) return;
-    const items = await invoke("cmd_power_add", { action, runAt, daily });
-    if (Array.isArray(items)) { powerItems = items; renderPowerList(); powerStatus("Таймер добавлен: " + label + " на " + fmtPowerAt(runAt)); }
-    else powerStatus("Не удалось добавить таймер.");
+    if (!window.confirm("Запланировать: " + label + " — " + conditionText + "?")) return;
+    const items = await invoke("cmd_power_add", { action, runAt, daily, triggerKind, triggerValue });
+    if (Array.isArray(items)) { powerItems = items; renderPowerList(); powerStatus("Добавлено: " + label + " — " + conditionText); }
+    else powerStatus("Не удалось добавить условие.");
   });
   $("#power-list")?.addEventListener("click", async (e) => {
     const btn = e.target.closest("button[data-power-cancel]"); if (!btn) return;
@@ -3177,8 +4011,14 @@ async function initSchedule() {
     powerStatus(typeof res === "string" ? res : "Нет запланированного выключения Windows.");
   });
   await refreshPowerList();
-  setInterval(renderPowerList, 1000);
-  setInterval(refreshPowerList, 5000);
+  setInterval(() => {
+    const v = document.getElementById("view-schedule");
+    if (!document.hidden && v && v.classList.contains("active")) renderPowerList();
+  }, 1000);
+  setInterval(() => {
+    const v = document.getElementById("view-schedule");
+    if (!document.hidden && v && v.classList.contains("active")) refreshPowerList();
+  }, 5000);
 }
 
 // ======== Горячие клавиши: индивидуальные сочетания ========
@@ -3772,6 +4612,163 @@ async function initPasswords() {
   }
 
   await pmRefresh();
+
+  // --- Генератор паролей (локально, без сохранения) ---
+  const genOut = $("#pm-gen-out");
+  const genLen = $("#pm-gen-len");
+  if (genOut && genLen) {
+    const LOWER = "abcdefghijklmnopqrstuvwxyz";
+    const UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const DIGITS = "0123456789";
+    const SYMBOLS = "!@#$%^&*()-_=+[]{};:,.?";
+    const AMBIGUOUS = /[0O1lI|`'"~]/;
+    const lenVal = $("#pm-gen-len-val");
+
+    function genRandomInt(max) {
+      const arr = new Uint32Array(1);
+      const limit = Math.floor(0xFFFFFFFF / max) * max;
+      let v = 0;
+      do { crypto.getRandomValues(arr); v = arr[0]; } while (v >= limit);
+      return v % max;
+    }
+
+    function generatePassword() {
+      const len = Math.max(8, Math.min(64, parseInt(genLen.value, 10) || 20));
+      const pools = [LOWER];
+      if ($("#pm-gen-upper") && $("#pm-gen-upper").checked) pools.push(UPPER);
+      if ($("#pm-gen-digits") && $("#pm-gen-digits").checked) pools.push(DIGITS);
+      if ($("#pm-gen-symbols") && $("#pm-gen-symbols").checked) pools.push(SYMBOLS);
+      const clean = (s) => (($("#pm-gen-ambig") && $("#pm-gen-ambig").checked) ? [...s].filter((c) => !AMBIGUOUS.test(c)).join("") : s);
+      const cleanPools = pools.map(clean).filter(Boolean);
+      const chars = cleanPools.join("");
+      if (!chars) return "";
+      const out = [];
+      // По одному символу из каждого выбранного набора — чтобы все категории были в пароле.
+      cleanPools.forEach((p) => out.push(p[genRandomInt(p.length)]));
+      for (let i = out.length; i < len; i++) out.push(chars[genRandomInt(chars.length)]);
+      // Перемешиваем Фишером–Йетсом.
+      for (let i = out.length - 1; i > 0; i--) {
+        const j = genRandomInt(i + 1);
+        [out[i], out[j]] = [out[j], out[i]];
+      }
+      return out.join("");
+    }
+
+    function strengthOf(pwd) {
+      if (!pwd) return { pct: 0, label: "—" };
+      const pool = (/[a-z]/.test(pwd) ? 26 : 0) + (/[A-Z]/.test(pwd) ? 26 : 0) + (/\d/.test(pwd) ? 10 : 0) + (/[^A-Za-z0-9]/.test(pwd) ? 28 : 0);
+      const bits = pwd.length * Math.log2(Math.max(2, pool));
+      const pct = Math.max(4, Math.min(100, Math.round((bits / 128) * 100)));
+      const label = bits < 40 ? "слабый" : bits < 60 ? "средний" : bits < 90 ? "надёжный" : "очень надёжный";
+      return { pct, label };
+    }
+
+    function renderGenerator() {
+      const pwd = generatePassword();
+      genOut.value = pwd;
+      const st = strengthOf(pwd);
+      const meter = $("#pm-gen-meter");
+      if (meter) {
+        meter.style.width = st.pct + "%";
+        meter.style.background = st.pct < 40 ? "#f87171" : st.pct < 65 ? "#fbbf24" : "#34d399";
+      }
+      const lbl = $("#pm-gen-strength");
+      if (lbl) lbl.textContent = st.label;
+    }
+
+    if (lenVal) lenVal.textContent = genLen.value;
+    genLen.addEventListener("input", () => {
+      if (lenVal) lenVal.textContent = genLen.value;
+      renderGenerator();
+    });
+    ["#pm-gen-upper", "#pm-gen-digits", "#pm-gen-symbols", "#pm-gen-ambig"].forEach((sel) => {
+      const cb = $(sel);
+      if (cb) cb.addEventListener("change", renderGenerator);
+    });
+    const genBtn = $("#pm-gen-btn");
+    if (genBtn) genBtn.addEventListener("click", renderGenerator);
+    const genCopy = $("#pm-gen-copy");
+    if (genCopy) genCopy.addEventListener("click", async () => {
+      if (!genOut.value) renderGenerator();
+      try {
+        await navigator.clipboard.writeText(genOut.value);
+        pmFormMsg("Пароль из генератора скопирован в буфер.");
+      } catch (_) {
+        genOut.select();
+        document.execCommand("copy");
+        pmFormMsg("Пароль из генератора скопирован в буфер.");
+      }
+    });
+    const genUse = $("#pm-gen-use");
+    if (genUse) genUse.addEventListener("click", () => {
+      if (!genOut.value) renderGenerator();
+      const pwdEl = $("#pm-password");
+      if (pwdEl) {
+        pwdEl.value = genOut.value;
+        pwdEl.focus();
+        pmFormMsg("Пароль из генератора подставлен в форму.");
+      }
+    });
+    renderGenerator();
+  }
+
+  // --- Очистка буфера после копирования пароля (pm_clip_clear_secs) ---
+  const clipSeg = $("#pm-clip-clear-seg");
+  if (clipSeg) {
+    const btns = $$("#pm-clip-clear-seg .seg2");
+    const c0 = await invoke("cmd_get_settings");
+    const savedSecs = parseInt(((c0 && c0.settings) || {}).pm_clip_clear_secs, 10);
+    const syncSecs = (v) => btns.forEach((b) => b.classList.toggle("active", parseInt(b.dataset.secs, 10) === v));
+    syncSecs(Number.isFinite(savedSecs) ? savedSecs : 30);
+    btns.forEach((b) => b.addEventListener("click", async () => {
+      const secs = parseInt(b.dataset.secs, 10) || 0;
+      const c = await invoke("cmd_get_settings");
+      if (!c || !c.settings) return;
+      const settings = Object.assign({}, c.settings, { pm_clip_clear_secs: secs });
+      const res = await invoke("cmd_save_settings", { settings });
+      if (res && res.ok) {
+        window.__settings = settings;
+        syncSecs(secs);
+        pmFormMsg(secs > 0 ? "Буфер будет очищаться через " + secs + " с" : "Очистка буфера отключена");
+      }
+    }));
+  }
+
+  // --- Журнал безопасности ---
+  const secList = $("#seclog-list");
+  if (secList) {
+    const secStatus = $("#seclog-status");
+    const kindLabel = { passwords: "Пароли", safe: "Сейф", clipboard: "Буфер", quarantine: "Карантин" };
+    async function renderSecLog() {
+      const entries = await invoke("cmd_seclog_list", { limit: 100 });
+      secList.innerHTML = "";
+      const rows = Array.isArray(entries) ? entries : [];
+      if (secStatus) secStatus.textContent = rows.length ? "Записей: " + rows.length : "";
+      if (!rows.length) {
+        secList.innerHTML = '<li class="empty-hint">Событий пока нет</li>';
+        return;
+      }
+      rows.forEach((e) => {
+        const li = document.createElement("li");
+        li.innerHTML =
+          '<span class="item-main">' +
+            "<strong>" + escapeHtml(kindLabel[e.kind] || e.kind || "Событие") + "</strong>" +
+            '<div class="item-sub">' + escapeHtml(e.text || "") + "</div>" +
+            '<div class="item-sub">' + escapeHtml(new Date((e.ts || 0) * 1000).toLocaleString("ru-RU")) + "</div>" +
+          "</span>";
+        secList.appendChild(li);
+      });
+    }
+    const secRefresh = $("#seclog-refresh");
+    if (secRefresh) secRefresh.addEventListener("click", renderSecLog);
+    const secClear = $("#seclog-clear");
+    if (secClear) secClear.addEventListener("click", async () => {
+      const ok = await invoke("cmd_seclog_clear");
+      if (secStatus) secStatus.textContent = ok === false ? "Не удалось очистить журнал" : "Журнал очищен";
+      renderSecLog();
+    });
+    renderSecLog();
+  }
 }
 
 // ======== Умная сортировка рабочего стола ========
@@ -3896,6 +4893,61 @@ async function initSecurity() {
     const res = await invoke("cmd_security_check_file", { path: f.path });
     if (status) status.textContent = res && res.message ? res.message : "Не удалось выполнить проверку";
   });
+
+  // --- Исключения: не предлагать проверку для указанных расширений ---
+  const excludeInput = $("#vt-exclude-exts");
+  if (excludeInput) {
+    excludeInput.value = Array.isArray(s0.vt_exclude_exts) ? s0.vt_exclude_exts.join(", ") : "";
+  }
+  const saveExcludeBtn = $("#vt-save-exclude");
+  if (saveExcludeBtn) saveExcludeBtn.addEventListener("click", () => {
+    const raw = (excludeInput && excludeInput.value) || "";
+    const exts = raw.split(/[,\s;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+    const norm = [...new Set(exts.map((e) => (e.startsWith(".") ? e : "." + e)))];
+    if (excludeInput) excludeInput.value = norm.join(", ");
+    saveVt({ vt_exclude_exts: norm }, norm.length ? "Исключения сохранены" : "Исключения очищены");
+  });
+
+  // --- Карантин загрузок ---
+  const qList = $("#quarantine-list");
+  const qStatus = $("#quarantine-status");
+  async function renderQuarantine() {
+    if (!qList) return;
+    const items = await invoke("cmd_security_quarantine_list");
+    qList.innerHTML = "";
+    const list = Array.isArray(items) ? items : [];
+    if (qStatus) qStatus.textContent = list.length ? "Файлов в карантине: " + list.length : "";
+    if (!list.length) {
+      qList.innerHTML = '<li class="empty-hint">Карантин пуст</li>';
+      return;
+    }
+    list.forEach((it) => {
+      const li = document.createElement("li");
+      const mb = ((it.size || 0) / 1048576).toFixed(2);
+      li.innerHTML =
+        '<span class="item-main"><strong>' + escapeHtml(it.name) + "</strong>" +
+        '<div class="item-sub">' + escapeHtml(it.original_path) + "</div>" +
+        '<div class="item-sub">' + mb + " МБ · " + new Date((it.added_at || 0) * 1000).toLocaleString("ru-RU") + "</div></span>" +
+        '<span class="item-actions">' +
+          '<button class="tool-btn" data-act="restore" data-id="' + escapeHtml(it.id) + '">Вернуть</button>' +
+          '<button class="tool-btn danger" data-act="del" data-id="' + escapeHtml(it.id) + '">Удалить</button>' +
+        "</span>";
+      li.querySelector('[data-act="restore"]').addEventListener("click", async () => {
+        const res = await invoke("cmd_security_quarantine_restore", { id: it.id });
+        if (qStatus) qStatus.textContent = res ? "Возвращено: " + res : "Не удалось вернуть файл";
+        renderQuarantine();
+      });
+      li.querySelector('[data-act="del"]').addEventListener("click", async () => {
+        const res = await invoke("cmd_security_quarantine_delete", { id: it.id });
+        if (qStatus) qStatus.textContent = res === false ? "Не удалось удалить файл" : "Файл удалён из карантина";
+        renderQuarantine();
+      });
+      qList.appendChild(li);
+    });
+  }
+  const qRefresh = $("#quarantine-refresh");
+  if (qRefresh) qRefresh.addEventListener("click", renderQuarantine);
+  renderQuarantine();
 }
 
 // ======== Окно проверки скачанного файла (поверх всех окон) ========
@@ -3909,6 +4961,7 @@ async function initDownloadCheck() {
   const statusEl = $("#downloadcheck-status");
   const checkBtn = $("#downloadcheck-check");
   const skipBtn = $("#downloadcheck-skip");
+  const qBtn = $("#downloadcheck-quarantine");
   let pending = null;
   let busy = false;
   const core = (tauri && tauri.core) ? tauri.core : null;
@@ -3931,6 +4984,10 @@ async function initDownloadCheck() {
     if (checkBtn) {
       checkBtn.disabled = !!busy;
       checkBtn.hidden = false;
+    }
+    if (qBtn) {
+      qBtn.disabled = !!busy;
+      qBtn.hidden = false;
     }
     if (skipBtn) skipBtn.textContent = "Пропустить";
   }
@@ -3967,6 +5024,26 @@ async function initDownloadCheck() {
     if (busy || !core) return;
     try { await core.invoke("cmd_security_dismiss_download"); } catch (_) {}
     if (overlay) overlay.hidden = true;
+  });
+
+  if (qBtn) qBtn.addEventListener("click", async () => {
+    if (!pending || !core || busy) return;
+    busy = true;
+    qBtn.disabled = true;
+    if (checkBtn) checkBtn.disabled = true;
+    if (skipBtn) skipBtn.disabled = true;
+    if (statusEl) statusEl.textContent = "Перемещаю файл в карантин…";
+    try {
+      await core.invoke("cmd_security_quarantine_file", { path: pending.path });
+      try { await core.invoke("cmd_security_dismiss_download"); } catch (_) {}
+      if (overlay) overlay.hidden = true;
+    } catch (e) {
+      if (statusEl) statusEl.textContent = "Не удалось поместить в карантин: " + String(e);
+      busy = false;
+      if (qBtn) qBtn.disabled = false;
+      if (checkBtn) checkBtn.disabled = false;
+      if (skipBtn) skipBtn.disabled = false;
+    }
   });
 
   await refresh();
@@ -4132,4 +5209,723 @@ async function initUpdater() {
     setTimeout(() => doCheck(false), 4000);
     setInterval(() => doCheck(false), 6 * 60 * 60 * 1000);
   }
+}
+
+// ======== Батареи (BatteryHub) ========
+function batteryIconSvg(kind) {
+  switch (kind) {
+    case "mouse": return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="3" width="12" height="18" rx="6"/><path d="M12 3v7"/></svg>';
+    case "headphones": return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="13" width="4" height="7" rx="2"/><rect x="17" y="13" width="4" height="7" rx="2"/></svg>';
+    case "keyboard": return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="3"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M8 14h8"/></svg>';
+    case "gamepad": return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 8h10a5 5 0 0 1 4.6 7l-.7 1.8a2.6 2.6 0 0 1-4.5.6L15 16H9l-1.4 1.4a2.6 2.6 0 0 1-4.5-.6L2.4 15A5 5 0 0 1 7 8Z"/><path d="M7.5 12.5v3M6 14h3M16 12.5h.01M18 14.5h.01"/></svg>';
+    case "system": return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="3"/><rect x="8" y="6" width="8" height="7" rx="1.5"/><path d="M10 19h4"/></svg>';
+    default: return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="7" width="16" height="10" rx="2.5"/><path d="M21 10v4"/><path d="M5.5 12h6"/></svg>';
+  }
+}
+function batteryKindLabel(kind) {
+  return ({ mouse: "Мышь", headphones: "Наушники", keyboard: "Клавиатура", gamepad: "Геймпад", system: "Системная батарея", other: "Устройство" })[kind] || "Устройство";
+}
+function batterySourceLabel(source) {
+  switch (source) {
+    case "ble": return "Bluetooth LE";
+    case "hidpp": return "USB-донгл · Logitech HID++";
+    case "g435": return "USB-донгл · LIGHTSPEED";
+    case "system": return "Системная";
+    default: return "";
+  }
+}
+function batteryChipHtml(d, threshold) {
+  const lvl = typeof d.level === "number" ? d.level : null;
+  const low = lvl !== null && lvl <= threshold && d.charging !== true;
+  const charging = d.charging === true ? " charging" : "";
+  return '<span class="battery-chip' + (low ? " low" : "") + charging + '" title="' + escapeHtml(d.name) + '">' + batteryIconSvg(d.kind) + (lvl !== null ? '<span>' + lvl + "%</span>" : "") + "</span>";
+}
+function renderBatterySnapshot(snap) {
+  if (!snap) return;
+  window.__batterySnap = snap;
+  const threshold = typeof snap.threshold === "number" ? snap.threshold : 20;
+  const devices = Array.isArray(snap.devices) ? snap.devices : [];
+  const bar = document.getElementById("batterybar-items");
+  if (bar) {
+    bar.innerHTML = devices.length
+      ? devices.map((d) => batteryChipHtml(d, threshold)).join("")
+      : '<span class="batterybar-empty">' + (snap.updated_at ? "Устройства не найдены" : "Сканируем…") + "</span>";
+  }
+  const mini = document.getElementById("mini-battery");
+  if (mini) {
+    if (devices.length) {
+      mini.innerHTML = devices.map((d) => batteryChipHtml(d, threshold)).join("");
+      mini.hidden = false;
+    } else {
+      mini.innerHTML = "";
+      mini.hidden = true;
+    }
+  }
+  const list = document.getElementById("battery-settings-list");
+  if (list) {
+    if (!devices.length) {
+      list.innerHTML = '<p class="caption">' + (snap.updated_at ? "Устройства с зарядом не найдены. Подключите Bluetooth-устройство и нажмите «Обновить сейчас»." : "Сканируем устройства…") + "</p>";
+    } else {
+      list.innerHTML = devices.map((d) => {
+        const lvl = typeof d.level === "number" ? d.level : null;
+        const low = lvl !== null && lvl <= threshold && d.charging !== true;
+        return '<div class="battery-row' + (low ? " low" : "") + '">' +
+          '<span class="battery-ico">' + batteryIconSvg(d.kind) + "</span>" +
+          '<div class="battery-meta"><div class="battery-name">' + escapeHtml(d.name) + "</div>" +
+          '<div class="battery-kind">' + escapeHtml(batteryKindLabel(d.kind)) + (batterySourceLabel(d.source) ? " · " + escapeHtml(batterySourceLabel(d.source)) : "") + (d.charging === true ? " · заряжается" : "") + "</div>" +
+          (lvl !== null ? '<div class="battery-bar"><div class="battery-fill" style="width:' + Math.max(0, Math.min(100, lvl)) + '%"></div></div>' : "") +
+          "</div>" +
+          '<div class="battery-pct">' + (lvl !== null ? lvl + "%" : "—") + "</div></div>";
+      }).join("");
+    }
+  }
+  const status = document.getElementById("battery-status");
+  if (status && snap.updated_at) {
+    const t = new Date(snap.updated_at * 1000);
+    status.textContent = "Обновлено в " + t.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+  }
+}
+function initBatteryUi() {
+  const byId = (id) => document.getElementById(id);
+  const thrSeg = $$("#battery-threshold-seg .seg2");
+  const critSeg = $$("#battery-critical-seg .seg2");
+  const pollSeg = $$("#battery-poll-seg .seg2");
+  const widthSeg = $$("#battery-width-seg .seg2");
+  const heightSeg = $$("#battery-height-seg .seg2");
+  function syncBatteryControls() {
+    const s = window.__settings || {};
+    const mon = byId("battery-monitor-toggle");
+    if (mon) mon.checked = s.battery_monitor_enabled !== false;
+    const barT = byId("battery-bar-toggle");
+    if (barT) barT.checked = s.battery_bar_enabled !== false;
+    const thr = parseInt(s.battery_low_threshold, 10) || 20;
+    thrSeg.forEach((b) => b.classList.toggle("active", parseInt(b.dataset.threshold, 10) === thr));
+    const crit = parseInt(s.battery_critical_threshold, 10) || 10;
+    critSeg.forEach((b) => b.classList.toggle("active", parseInt(b.dataset.critical, 10) === crit));
+    const poll = parseInt(s.battery_poll_secs, 10) || 60;
+    pollSeg.forEach((b) => b.classList.toggle("active", parseInt(b.dataset.poll, 10) === poll));
+    const w = parseInt(s.battery_bar_width, 10) || 320;
+    widthSeg.forEach((b) => b.classList.toggle("active", parseInt(b.dataset.w, 10) === w));
+    const h = parseInt(s.battery_bar_height, 10) || 54;
+    heightSeg.forEach((b) => b.classList.toggle("active", parseInt(b.dataset.h, 10) === h));
+  }
+  window.__syncBatteryControls = syncBatteryControls;
+  syncBatteryControls();
+  async function saveBattery(patch, msg) {
+    const settings = Object.assign({}, window.__settings || {}, patch);
+    const res = await invoke("cmd_save_settings", { settings });
+    if (res && res.ok) {
+      window.__settings = settings;
+      syncBatteryControls();
+      const st = byId("battery-status");
+      if (st && msg) st.textContent = msg;
+    }
+  }
+  const mon = byId("battery-monitor-toggle");
+  if (mon) mon.addEventListener("change", () => saveBattery({ battery_monitor_enabled: mon.checked }, mon.checked ? "Мониторинг включён" : "Мониторинг выключен"));
+  const barT = byId("battery-bar-toggle");
+  if (barT) barT.addEventListener("change", () => saveBattery({ battery_bar_enabled: barT.checked }, barT.checked ? "Панель заряда показана" : "Панель заряда скрыта"));
+  thrSeg.forEach((b) => b.addEventListener("click", () => saveBattery({ battery_low_threshold: parseInt(b.dataset.threshold, 10) || 20 }, "Порог сохранён")));
+  critSeg.forEach((b) => b.addEventListener("click", () => saveBattery({ battery_critical_threshold: parseInt(b.dataset.critical, 10) || 10 }, "Критический порог сохранён")));
+  pollSeg.forEach((b) => b.addEventListener("click", () => saveBattery({ battery_poll_secs: parseInt(b.dataset.poll, 10) || 60 }, "Интервал сохранён")));
+  widthSeg.forEach((b) => b.addEventListener("click", () => saveBattery({ battery_bar_width: parseInt(b.dataset.w, 10) || 320 }, "Ширина панели сохранена")));
+  heightSeg.forEach((b) => b.addEventListener("click", () => saveBattery({ battery_bar_height: parseInt(b.dataset.h, 10) || 54 }, "Высота панели сохранена")));
+  const resetBar = byId("battery-bar-reset");
+  if (resetBar) resetBar.addEventListener("click", async () => {
+    await invoke("cmd_battery_bar_reset");
+    try {
+      const r = await invoke("cmd_get_settings");
+      if (r && r.settings) {
+        window.__settings = r.settings;
+        syncBatteryControls();
+      }
+    } catch (e) {}
+    const st = byId("battery-status");
+    if (st) st.textContent = "Панель возвращена на место";
+  });
+  const refresh = byId("battery-refresh");
+  if (refresh) refresh.addEventListener("click", () => {
+    const st = byId("battery-status");
+    if (st) st.textContent = "Сканируем…";
+    invoke("cmd_battery_refresh");
+  });
+  const ev = window.__TAURI__ && window.__TAURI__.event;
+  if (ev && ev.listen) ev.listen("battery-update", (e) => { if (e && e.payload) { renderBatterySnapshot(e.payload); loadBatteryHistory(); } });
+
+  // --- История заряда ---
+  const histList = byId("battery-history-list");
+  const histStatus = byId("battery-history-status");
+  const fmtHistTime = (ts) => new Date(Number(ts) * 1000).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  async function loadBatteryHistory() {
+    if (!histList) return;
+    try {
+      const items = await invoke("cmd_battery_history", { limit: 40 });
+      const list = Array.isArray(items) ? items : [];
+      histList.innerHTML = "";
+      if (!list.length) {
+        histList.innerHTML = '<li class="empty-hint">История пока пуста — замеры появятся после первого сканирования.</li>';
+        if (histStatus) histStatus.textContent = "";
+        return;
+      }
+      list.forEach((p) => {
+        const li = document.createElement("li");
+        const lvl = (p.level === null || p.level === undefined) ? "—" : p.level + "%";
+        const stateText = p.charging === true ? "заряжается" : p.charging === false ? "от батареи" : "";
+        li.innerHTML = '<span class="item-main"><strong>' + escapeHtml(p.name) + "</strong>" +
+          '<div class="item-sub">' + escapeHtml(fmtHistTime(p.ts) + (stateText ? " · " + stateText : "")) + "</div></span>" +
+          '<span class="item-actions"><span class="badge">' + escapeHtml(lvl) + "</span></span>";
+        histList.appendChild(li);
+      });
+      if (histStatus) histStatus.textContent = "Записей: " + list.length;
+    } catch (e) { if (histStatus) histStatus.textContent = "Не удалось загрузить историю"; }
+  }
+  const histRefresh = byId("battery-history-refresh");
+  if (histRefresh) histRefresh.addEventListener("click", loadBatteryHistory);
+  const histClear = byId("battery-history-clear");
+  if (histClear) histClear.addEventListener("click", async () => {
+    if (!window.confirm("Очистить историю заряда устройств?")) return;
+    const ok = await invoke("cmd_battery_history_clear");
+    if (histStatus) histStatus.textContent = ok ? "История очищена" : "Не удалось очистить историю";
+    loadBatteryHistory();
+  });
+  loadBatteryHistory();
+
+  invoke("cmd_battery_list").then((snap) => { if (snap) renderBatterySnapshot(snap); });
+}
+
+// ======== Питомцы рабочего стола ========
+function initPetUi() {
+  const byId = (id) => document.getElementById(id);
+  const enabledEl = byId("pet-enabled-toggle");
+  const wanderEl = byId("pet-wander-toggle");
+  const toggleBtn = byId("pet-toggle-btn");
+  const centerBtn = byId("pet-center-btn");
+  const statusEl = byId("pet-status");
+  const cards = $$("#pet-kind-seg .pet-card");
+  const scaleSeg = $$("#pet-scale-seg .seg2");
+  const speedSeg = $$("#pet-speed-seg .seg2");
+  const soundToggle = byId("pet-sound-toggle");
+  const accSeg = $$("#pet-accessory-seg .seg2");
+  const nameInput = byId("pet-name-input");
+  const bodyInput = byId("pet-body-color");
+  const accentInput = byId("pet-accent-color");
+  const colorReset = byId("pet-color-reset");
+  const uploadBtn = byId("pet-upload-btn");
+  const imageClear = byId("pet-image-clear");
+  const imageInput = byId("pet-image-input");
+  const imageHint = byId("pet-image-hint");
+  const savePresetBtn = byId("pet-save-preset");
+  const presetsEl = byId("pet-presets");
+  const previewEl = byId("pet-preview");
+  let nameTimer = null;
+
+  function currentCfg() {
+    const s = window.__settings || {};
+    return {
+      pet_kind: s.pet_kind || "cat",
+      pet_name: (s.pet_name || "").trim(),
+      pet_body_color: s.pet_body_color || "",
+      pet_accent_color: s.pet_accent_color || "",
+      pet_accessory: s.pet_accessory || "none",
+      pet_image: s.pet_image || "",
+    };
+  }
+  function renderPresets() {
+    if (!presetsEl) return;
+    const s = window.__settings || {};
+    const list = Array.isArray(s.pet_presets) ? s.pet_presets : [];
+    if (!list.length) {
+      presetsEl.innerHTML = '<p class="caption">Пока пусто. Настройте внешность или загрузите картинку и сохраните — питомец появится здесь.</p>';
+      return;
+    }
+    presetsEl.innerHTML = list.map((p, i) =>
+      '<div class="pet-preset-card" data-idx="' + i + '">' +
+        '<div class="pet-preset-thumb">' + renderPetHtml(p) + '</div>' +
+        '<div class="pet-preset-meta"><div class="pet-preset-name">' + escapeHtml(p.name || "Мой питомец") + '</div>' +
+        '<small>' + escapeHtml(petKindTitle(p.kind)) + (p.accessory && p.accessory !== "none" ? " · " + escapeHtml(petAccessoryTitle(p.accessory)) : "") + '</small></div>' +
+        '<button class="btn btn-mini pet-preset-apply" data-idx="' + i + '" title="Выбрать питомца">Выбрать</button>' +
+        '<button class="btn btn-mini pet-preset-del" data-idx="' + i + '" title="Удалить питомца">×</button>' +
+      '</div>'
+    ).join("");
+    presetsEl.querySelectorAll(".pet-preset-apply").forEach((b) => b.addEventListener("click", () => {
+      const p = list[parseInt(b.dataset.idx, 10)];
+      if (!p) return;
+      savePet({
+        pet_name: p.name || "Мой питомец",
+        pet_kind: p.kind || "cat",
+        pet_body_color: p.body_color || "",
+        pet_accent_color: p.accent_color || "",
+        pet_accessory: p.accessory || "none",
+        pet_image: p.image || "",
+      }, "Питомец выбран: " + (p.name || "Мой питомец"));
+    }));
+    presetsEl.querySelectorAll(".pet-preset-del").forEach((b) => b.addEventListener("click", () => {
+      const idx = parseInt(b.dataset.idx, 10);
+      const next = list.slice();
+      next.splice(idx, 1);
+      savePet({ pet_presets: next }, "Питомец удалён");
+    }));
+  }
+  function updatePreview() {
+    if (previewEl) previewEl.innerHTML = renderPetHtml(currentCfg());
+  }
+  function syncPetControls() {
+    const s = window.__settings || {};
+    if (enabledEl) enabledEl.checked = !!s.pet_enabled;
+    if (wanderEl) wanderEl.checked = s.pet_wander !== false;
+    const kind = s.pet_kind || "cat";
+    cards.forEach((c) => c.classList.toggle("active", c.dataset.pet === kind));
+    const scale = parseInt(s.pet_scale, 10) || 100;
+    scaleSeg.forEach((b) => b.classList.toggle("active", parseInt(b.dataset.scale, 10) === scale));
+    const acc = s.pet_accessory || "none";
+    accSeg.forEach((b) => b.classList.toggle("active", (b.dataset.acc || "none") === acc));
+    const speed = s.pet_speed || "normal";
+    speedSeg.forEach((b) => b.classList.toggle("active", (b.dataset.speed || "normal") === speed));
+    if (soundToggle) soundToggle.checked = !!s.pet_sound;
+    if (nameInput && document.activeElement !== nameInput) nameInput.value = s.pet_name || "";
+    const defs = petDefaultColors(kind === "custom" ? "cat" : kind);
+    if (bodyInput) bodyInput.value = s.pet_body_color || defs.body;
+    if (accentInput) accentInput.value = s.pet_accent_color || defs.accent;
+    const hasImg = !!(s.pet_kind === "custom" && s.pet_image);
+    if (imageClear) imageClear.hidden = !hasImg;
+    if (imageHint) imageHint.textContent = hasImg ? "Загружено своё изображение питомца." : "PNG, JPG, WebP, GIF или SVG до 6 МБ — ваш питомец будет выглядеть как эта картинка.";
+    if (toggleBtn) toggleBtn.textContent = s.pet_enabled ? "Скрыть питомца" : "Показать питомца";
+    if (statusEl) statusEl.textContent = s.pet_enabled ? "Питомец на рабочем столе" : "";
+    renderPresets();
+    updatePreview();
+  }
+  window.__syncPetControls = syncPetControls;
+  syncPetControls();
+  async function savePet(patch, msg) {
+    const settings = Object.assign({}, window.__settings || {}, patch);
+    const res = await invoke("cmd_save_settings", { settings });
+    if (res && res.ok) {
+      window.__settings = settings;
+      syncPetControls();
+      if (statusEl && msg) statusEl.textContent = msg;
+      return true;
+    }
+    if (statusEl) statusEl.textContent = "Ошибка сохранения";
+    return false;
+  }
+  if (enabledEl) enabledEl.addEventListener("change", () => savePet({ pet_enabled: enabledEl.checked }));
+  if (wanderEl) wanderEl.addEventListener("change", () => savePet({ pet_wander: wanderEl.checked }, wanderEl.checked ? "Питомец гуляет" : "Питомец сидит на месте"));
+  cards.forEach((c) => c.addEventListener("click", () => savePet({ pet_kind: c.dataset.pet || "cat" }, "Питомец выбран")));
+  scaleSeg.forEach((b) => b.addEventListener("click", () => savePet({ pet_scale: parseInt(b.dataset.scale, 10) || 100 }, "Размер сохранён")));
+  accSeg.forEach((b) => b.addEventListener("click", () => savePet({ pet_accessory: b.dataset.acc || "none" }, "Аксессуар выбран")));
+  speedSeg.forEach((b) => b.addEventListener("click", () => savePet({ pet_speed: b.dataset.speed || "normal" }, "Скорость анимации сохранена")));
+  if (soundToggle) soundToggle.addEventListener("change", () => savePet({ pet_sound: soundToggle.checked }, soundToggle.checked ? "Звуки питомца включены" : "Звуки питомца выключены"));
+  if (nameInput) {
+    nameInput.addEventListener("input", () => {
+      clearTimeout(nameTimer);
+      nameTimer = setTimeout(() => savePet({ pet_name: nameInput.value.trim() }, "Имя сохранено"), 450);
+    });
+  }
+  if (bodyInput) bodyInput.addEventListener("change", () => savePet({ pet_body_color: bodyInput.value }, "Цвет сохранён"));
+  if (accentInput) accentInput.addEventListener("change", () => savePet({ pet_accent_color: accentInput.value }, "Цвет сохранён"));
+  if (colorReset) colorReset.addEventListener("click", () => savePet({ pet_body_color: "", pet_accent_color: "" }, "Цвета по умолчанию"));
+  if (uploadBtn && imageInput) {
+    uploadBtn.addEventListener("click", () => imageInput.click());
+    imageInput.addEventListener("change", async () => {
+      const f = imageInput.files && imageInput.files[0];
+      if (!f) return;
+      if (f.size > 6 * 1024 * 1024) {
+        if (statusEl) statusEl.textContent = "Файл больше 6 МБ";
+        imageInput.value = "";
+        return;
+      }
+      const dataUrl = await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+        r.readAsDataURL(f);
+      }).catch(() => null);
+      imageInput.value = "";
+      if (!dataUrl) return;
+      try {
+        const path = await invoke("cmd_pet_upload_image", { data: String(dataUrl) });
+        if (path) {
+          const baseName = f.name.replace(/\.[^.]+$/, "").slice(0, 32);
+          await savePet({
+            pet_kind: "custom",
+            pet_image: path,
+            pet_name: (nameInput && nameInput.value.trim()) || baseName,
+          }, "Свой питомец загружен");
+        }
+      } catch (e) {
+        if (statusEl) statusEl.textContent = "Не удалось загрузить картинку: " + String(e);
+      }
+    });
+  }
+  if (imageClear) imageClear.addEventListener("click", () => savePet({ pet_kind: "cat", pet_image: "" }, "Своё изображение убрано"));
+  if (savePresetBtn) savePresetBtn.addEventListener("click", () => {
+    const s = window.__settings || {};
+    if (s.pet_kind === "custom" && !s.pet_image) {
+      if (statusEl) statusEl.textContent = "Сначала загрузите картинку";
+      return;
+    }
+    const preset = {
+      name: (s.pet_name || "").trim() || (s.pet_kind === "custom" ? "Мой питомец" : "Питомец"),
+      kind: s.pet_kind || "cat",
+      body_color: s.pet_body_color || "",
+      accent_color: s.pet_accent_color || "",
+      accessory: s.pet_accessory || "none",
+      image: s.pet_image || "",
+    };
+    const list = Array.isArray(s.pet_presets) ? s.pet_presets.slice() : [];
+    if (list.length >= 24) list.shift();
+    list.push(preset);
+    savePet({ pet_presets: list }, "Питомец сохранён в «Мои питомцы»");
+  });
+  if (toggleBtn) toggleBtn.addEventListener("click", () => {
+    const s = window.__settings || {};
+    savePet({ pet_enabled: !s.pet_enabled });
+  });
+  if (centerBtn) centerBtn.addEventListener("click", async () => {
+    await invoke("cmd_pet_reset_position");
+    const r = await invoke("cmd_get_settings");
+    if (r && r.settings) {
+      window.__settings = r.settings;
+      syncPetControls();
+    }
+    if (statusEl) statusEl.textContent = "Питомец возвращён на место";
+  });
+  const ev = window.__TAURI__ && window.__TAURI__.event;
+  if (ev && ev.listen) ev.listen("settings-updated", (e) => {
+    if (e && e.payload) {
+      window.__settings = e.payload;
+      syncPetControls();
+      if (typeof window.__syncBatteryControls === "function") window.__syncBatteryControls();
+    }
+  });
+}
+
+const PET_SPRITES = {
+  cat: '<svg viewBox="0 0 160 160" class="pet-svg"><defs><radialGradient id="pSh" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#000" stop-opacity=".35"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient></defs><ellipse cx="80" cy="146" rx="46" ry="10" fill="url(#pSh)"/><g class="pet-body"><path class="pet-tail" d="M118 128 C 150 124, 150 92, 132 88" fill="none" stroke="#f59e0b" stroke-width="10" stroke-linecap="round"/><path d="M52 118 C 46 86, 62 70, 80 70 C 98 70, 114 86, 108 118 C 104 134, 92 138, 80 138 C 68 138, 56 134, 52 118 Z" fill="#fbbf24"/><path d="M56 96 C 44 84, 40 66, 46 58 C 58 62, 68 72, 70 82 Z" fill="#fbbf24"/><path d="M104 96 C 116 84, 120 66, 114 58 C 102 62, 92 72, 90 82 Z" fill="#fbbf24"/><path d="M56 84 C 50 78, 48 70, 50 66 C 56 68, 62 74, 64 80 Z" fill="#f9a8d4"/><path d="M104 84 C 110 78, 112 70, 110 66 C 104 68, 98 74, 96 80 Z" fill="#f9a8d4"/><ellipse cx="80" cy="92" rx="30" ry="26" fill="#fcd34d"/><ellipse cx="64" cy="112" rx="10" ry="7" fill="#fef3c7" opacity=".7"/><ellipse cx="96" cy="112" rx="10" ry="7" fill="#fef3c7" opacity=".7"/><g class="pet-eyes"><ellipse class="pet-eye" cx="68" cy="88" rx="4.5" ry="6" fill="#1f2937"/><ellipse class="pet-eye" cx="92" cy="88" rx="4.5" ry="6" fill="#1f2937"/></g><circle cx="66.5" cy="86" r="1.6" fill="#fff"/><circle cx="90.5" cy="86" r="1.6" fill="#fff"/><path d="M77 99 L 80 102 L 83 99" fill="none" stroke="#1f2937" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M74 102 C 76 106, 78 106, 80 102 C 82 106, 84 106, 86 102" fill="none" stroke="#92400e" stroke-width="2" stroke-linecap="round"/><path d="M50 100 L 38 98 M50 104 L 39 106" stroke="#92400e" stroke-width="1.7" stroke-linecap="round" opacity=".6"/><path d="M110 100 L 122 98 M110 104 L 121 106" stroke="#92400e" stroke-width="1.7" stroke-linecap="round" opacity=".6"/></g></svg>',
+  fox: '<svg viewBox="0 0 160 160" class="pet-svg"><defs><radialGradient id="pSh" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#000" stop-opacity=".35"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient></defs><ellipse cx="80" cy="146" rx="44" ry="10" fill="url(#pSh)"/><g class="pet-body"><path class="pet-tail" d="M112 126 C 146 132, 156 102, 134 92 C 128 90, 122 94, 124 102" fill="#fb923c" stroke="#ea580c" stroke-width="2"/><path d="M132 96 C 140 94, 146 100, 142 108 C 138 112, 130 110, 126 106 Z" fill="#fff7ed"/><path d="M52 118 C 50 88, 62 72, 80 72 C 98 72, 110 88, 108 118 C 104 136, 92 140, 80 140 C 68 140, 56 136, 52 118 Z" fill="#fb923c"/><path d="M56 96 C 42 86, 38 62, 46 52 C 58 58, 68 70, 72 82 Z" fill="#fb923c" stroke="#ea580c" stroke-width="1.5"/><path d="M104 96 C 118 86, 122 62, 114 52 C 102 58, 92 70, 88 82 Z" fill="#fb923c" stroke="#ea580c" stroke-width="1.5"/><path d="M58 84 C 50 78, 46 68, 48 62 C 54 66, 62 74, 64 80 Z" fill="#fed7aa"/><path d="M102 84 C 110 78, 114 68, 112 62 C 106 66, 98 74, 96 80 Z" fill="#fed7aa"/><ellipse cx="80" cy="94" rx="30" ry="26" fill="#fdba74"/><path d="M80 108 C 72 124, 66 138, 74 140 C 78 140, 79 132, 80 126 C 81 132, 82 140, 86 140 C 94 138, 88 124, 80 108 Z" fill="#fff7ed"/><g class="pet-eyes"><ellipse class="pet-eye" cx="68" cy="90" rx="4.5" ry="6" fill="#1f2937"/><ellipse class="pet-eye" cx="92" cy="90" rx="4.5" ry="6" fill="#1f2937"/></g><circle cx="66.5" cy="88" r="1.6" fill="#fff"/><circle cx="90.5" cy="88" r="1.6" fill="#fff"/><path d="M78 99 L 80 102 L 82 99" fill="#1f2937"/><path d="M75 105 C 77 108, 79 108, 80 105 C 81 108, 83 108, 85 105" fill="none" stroke="#7c2d12" stroke-width="2" stroke-linecap="round"/></g></svg>',
+  dragon: '<svg viewBox="0 0 160 160" class="pet-svg"><defs><radialGradient id="pSh" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#000" stop-opacity=".35"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient></defs><ellipse cx="80" cy="146" rx="44" ry="10" fill="url(#pSh)"/><g class="pet-body"><path class="pet-wing" d="M58 98 C 30 78, 20 50, 34 40 C 46 46, 56 62, 62 82 Z" fill="#34d399" stroke="#059669" stroke-width="2"/><path class="pet-wing" d="M102 98 C 130 78, 140 50, 126 40 C 114 46, 104 62, 98 82 Z" fill="#34d399" stroke="#059669" stroke-width="2"/><path class="pet-tail" d="M112 126 C 144 128, 150 104, 136 96 C 144 108, 132 116, 116 116 Z" fill="#10b981" stroke="#059669" stroke-width="2"/><path d="M52 118 C 48 84, 64 70, 80 70 C 96 70, 112 84, 108 118 C 104 136, 92 140, 80 140 C 68 140, 56 136, 52 118 Z" fill="#34d399"/><ellipse cx="80" cy="116" rx="18" ry="20" fill="#a7f3d0" opacity=".8"/><path d="M58 74 C 60 60, 70 54, 78 56 C 74 62, 70 70, 68 78 Z" fill="#6ee7b7"/><path d="M102 74 C 100 60, 90 54, 82 56 C 86 62, 90 70, 92 78 Z" fill="#6ee7b7"/><path d="M78 70 L 80 60 L 82 70 Z" fill="#fbbf24"/><ellipse cx="80" cy="92" rx="30" ry="25" fill="#6ee7b7"/><g class="pet-eyes"><ellipse class="pet-eye" cx="68" cy="88" rx="5" ry="7" fill="#0f172a"/><ellipse class="pet-eye" cx="92" cy="88" rx="5" ry="7" fill="#0f172a"/></g><circle cx="66.3" cy="85.5" r="1.8" fill="#fff"/><circle cx="90.3" cy="85.5" r="1.8" fill="#fff"/><path d="M74 100 C 76 103, 79 103, 80 100 C 81 103, 84 103, 86 100" fill="none" stroke="#065f46" stroke-width="2" stroke-linecap="round"/><circle cx="72" cy="103" r="1.4" fill="#f97316"/><circle cx="88" cy="103" r="1.4" fill="#f97316"/></g></svg>',
+  robot: '<svg viewBox="0 0 160 160" class="pet-svg"><defs><radialGradient id="pSh" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#000" stop-opacity=".35"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient></defs><ellipse cx="80" cy="146" rx="40" ry="9" fill="url(#pSh)"/><g class="pet-body"><path d="M80 40 L 80 30" stroke="#60a5fa" stroke-width="4" stroke-linecap="round"/><circle class="pet-antenna" cx="80" cy="26" r="6" fill="#f472b6"/><rect x="42" y="42" width="76" height="58" rx="20" fill="#93c5fd" stroke="#3b82f6" stroke-width="3"/><rect x="52" y="52" width="56" height="38" rx="12" fill="#0f172a"/><g class="pet-eyes"><circle class="pet-eye" cx="68" cy="70" r="6" fill="#38bdf8"/><circle class="pet-eye" cx="92" cy="70" r="6" fill="#38bdf8"/></g><circle cx="66.5" cy="68" r="1.8" fill="#e0f2fe"/><circle cx="90.5" cy="68" r="1.8" fill="#e0f2fe"/><path d="M70 78 C 75 83, 85 83, 90 78" fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round"/><rect x="56" y="104" width="48" height="36" rx="14" fill="#93c5fd" stroke="#3b82f6" stroke-width="3"/><circle cx="80" cy="120" r="9" fill="#e0f2fe" stroke="#3b82f6" stroke-width="2"/><circle cx="80" cy="120" r="3.5" fill="#3b82f6"/><ellipse cx="54" cy="112" rx="9" ry="14" fill="#93c5fd" stroke="#3b82f6" stroke-width="3" transform="rotate(18 54 112)"/><ellipse cx="106" cy="112" rx="9" ry="14" fill="#93c5fd" stroke="#3b82f6" stroke-width="3" transform="rotate(-18 106 112)"/><rect x="56" y="134" width="16" height="12" rx="5" fill="#60a5fa"/><rect x="88" y="134" width="16" height="12" rx="5" fill="#60a5fa"/></g></svg>',
+};
+const PET_LINES = {
+  cat: ["Мурр!", "Мяу!", "Погладь меня"],
+  fox: ["Тяв!", "Хитрый план готов", "Я не сплю!"],
+  dragon: ["Р-р-р!", "Пых!", "Искры летят!"],
+  robot: ["Бип-буп!", "Система в норме", "Привет!"],
+  custom: ["Привет!", "Я рядом!", "Погладь меня"],
+};
+const PET_PALETTES = {
+  cat: { body: ["#fbbf24", "#fcd34d"], accent: ["#f59e0b", "#f9a8d4"] },
+  fox: { body: ["#fb923c", "#fdba74"], accent: ["#ea580c", "#fed7aa"] },
+  dragon: { body: ["#34d399", "#6ee7b7"], accent: ["#10b981", "#059669"] },
+  robot: { body: ["#93c5fd", "#60a5fa"], accent: ["#3b82f6", "#f472b6"] },
+};
+function petKindTitle(kind) {
+  return ({ cat: "Котик", fox: "Лисёнок", dragon: "Дракончик", robot: "Робот", custom: "Своя картинка" })[kind] || "Питомец";
+}
+function petAccessoryTitle(acc) {
+  return ({ none: "без аксессуара", hat: "шляпа", glasses: "очки", crown: "корона", bow: "бантик", headphones: "наушники" })[acc] || "";
+}
+function petDefaultColors(kind) {
+  const pal = PET_PALETTES[kind] || PET_PALETTES.cat;
+  return { body: pal.body[0], accent: pal.accent[0] };
+}
+function petCfg(cfg) {
+  cfg = cfg || {};
+  return {
+    pet_kind: cfg.pet_kind || cfg.kind || "cat",
+    pet_name: cfg.pet_name || cfg.name || "",
+    pet_body_color: cfg.pet_body_color || cfg.body_color || "",
+    pet_accent_color: cfg.pet_accent_color || cfg.accent_color || "",
+    pet_accessory: cfg.pet_accessory || cfg.accessory || "none",
+    pet_image: cfg.pet_image || cfg.image || "",
+  };
+}
+function applyPetColors(svg, kind, c) {
+  let out = svg;
+  const pal = PET_PALETTES[kind];
+  if (pal && c.pet_body_color) pal.body.forEach((col) => { out = out.split(col).join(c.pet_body_color); });
+  if (pal && c.pet_accent_color) pal.accent.forEach((col) => { out = out.split(col).join(c.pet_accent_color); });
+  return out;
+}
+function petAccessorySvg(acc, kind) {
+  if (!acc || acc === "none") return "";
+  const eyeY = kind === "robot" ? 70 : 89;
+  switch (acc) {
+    case "hat":
+      return '<g class="pet-accessory"><ellipse cx="80" cy="52" rx="35" ry="8" fill="#1f2937"/><path d="M57 50 L61 15 Q80 9 99 15 L103 50 Z" fill="#111827"/><rect x="57" y="41" width="46" height="9" fill="#f59e0b"/></g>';
+    case "glasses":
+      return '<g class="pet-accessory" fill="rgba(255,255,255,.14)" stroke="#0f172a" stroke-width="3"><circle cx="68" cy="' + eyeY + '" r="12"/><circle cx="92" cy="' + eyeY + '" r="12"/><path d="M80 ' + eyeY + ' h0 M56 ' + (eyeY - 2) + ' L47 ' + (eyeY - 6) + ' M104 ' + (eyeY - 2) + ' L113 ' + (eyeY - 6) + '" fill="none"/></g>';
+    case "crown":
+      return '<g class="pet-accessory"><path d="M53 36 L64 11 L80 26 L96 11 L107 36 Z" fill="#fbbf24" stroke="#d97706" stroke-width="2" stroke-linejoin="round"/><circle cx="64" cy="13" r="3" fill="#fde68a"/><circle cx="80" cy="27" r="3" fill="#fde68a"/><circle cx="96" cy="13" r="3" fill="#fde68a"/></g>';
+    case "bow":
+      return '<g class="pet-accessory"><path d="M80 126 L60 115 L60 137 Z" fill="#ec4899" stroke="#be185d" stroke-width="2"/><path d="M80 126 L100 115 L100 137 Z" fill="#ec4899" stroke="#be185d" stroke-width="2"/><circle cx="80" cy="126" r="5" fill="#f472b6"/></g>';
+    case "headphones":
+      return '<g class="pet-accessory"><path d="M44 84 Q80 20 116 84" fill="none" stroke="#111827" stroke-width="6" stroke-linecap="round"/><rect x="34" y="78" width="14" height="26" rx="6" fill="#ef4444"/><rect x="112" y="78" width="14" height="26" rx="6" fill="#ef4444"/></g>';
+    default:
+      return "";
+  }
+}
+function petImageSrc(path) {
+  if (!path) return "";
+  try {
+    if (window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.convertFileSrc === "function") {
+      return window.__TAURI__.core.convertFileSrc(path);
+    }
+  } catch (e) {}
+  return path;
+}
+function renderPetHtml(cfg) {
+  const c = petCfg(cfg);
+  if (c.pet_kind === "custom" && c.pet_image) {
+    return '<img class="pet-custom-img" src="' + escapeHtml(petImageSrc(c.pet_image)) + '" alt="' + escapeHtml(c.pet_name || "Питомец") + '" draggable="false" />';
+  }
+  const k = PET_SPRITES[c.pet_kind] ? c.pet_kind : "cat";
+  let svg = applyPetColors(PET_SPRITES[k], k, c);
+  const acc = petAccessorySvg(c.pet_accessory, k);
+  if (acc) svg = svg.replace(/<\/svg>\s*$/, acc + "</svg>");
+  return svg;
+}
+
+async function initBatteryBarWindow() {
+  document.body.classList.add("batterybar-window");
+  const shell = document.getElementById("app-shell");
+  if (shell) shell.hidden = true;
+  const glow = document.getElementById("ambient-glow");
+  if (glow) glow.hidden = true;
+  const bar = document.getElementById("batterybar");
+  if (bar) bar.hidden = false;
+  const grip = document.getElementById("batterybar-grip");
+  const ev = window.__TAURI__ && window.__TAURI__.event;
+  if (ev && ev.listen) ev.listen("battery-update", (e) => { if (e && e.payload) renderBatterySnapshot(e.payload); });
+  const snap = await invoke("cmd_battery_list");
+  if (snap) renderBatterySnapshot(snap);
+
+  function saveBarPos() {
+    invoke("cmd_battery_bar_position").then((p) => {
+      if (p && typeof p.x === "number" && typeof p.y === "number") {
+        invoke("cmd_battery_bar_save_position", { x: p.x, y: p.y });
+      }
+    });
+  }
+  let down = null;
+  let dragged = false;
+  if (bar) {
+    bar.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      if (grip && grip.contains(e.target)) return;
+      down = { x: e.screenX, y: e.screenY };
+      dragged = false;
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (!down) return;
+      if (Math.abs(e.screenX - down.x) > 4 || Math.abs(e.screenY - down.y) > 4) {
+        down = null;
+        dragged = true;
+        invoke("cmd_window_start_drag");
+        setTimeout(saveBarPos, 350);
+        setTimeout(saveBarPos, 900);
+        setTimeout(saveBarPos, 1600);
+      }
+    });
+    window.addEventListener("mouseup", () => { down = null; if (dragged) setTimeout(saveBarPos, 150); });
+    bar.addEventListener("click", (e) => {
+      if (dragged) { dragged = false; return; }
+      if (grip && grip.contains(e.target)) return;
+      invoke("cmd_battery_open_settings");
+    });
+  }
+  if (grip) {
+    grip.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const sx = e.screenX;
+      const sy = e.screenY;
+      invoke("cmd_battery_bar_position").then((p) => {
+        if (!p || typeof p.width !== "number") return;
+        const dpr = window.devicePixelRatio || 1;
+        const start = { w: p.width / dpr, h: p.height / dpr };
+        let last = null;
+        let raf = 0;
+        const move = (me) => {
+          const w = Math.round(start.w + (me.screenX - sx) / dpr);
+          const h = Math.round(start.h + (me.screenY - sy) / dpr);
+          last = { w: Math.max(220, Math.min(720, w)), h: Math.max(36, Math.min(140, h)) };
+          if (raf) return;
+          raf = requestAnimationFrame(() => {
+            raf = 0;
+            if (last) invoke("cmd_battery_bar_resize", { width: last.w, height: last.h, save: false });
+          });
+        };
+        const up = () => {
+          window.removeEventListener("mousemove", move);
+          window.removeEventListener("mouseup", up);
+          if (last) invoke("cmd_battery_bar_resize", { width: last.w, height: last.h, save: true });
+        };
+        window.addEventListener("mousemove", move);
+        window.addEventListener("mouseup", up);
+      });
+    });
+  }
+}
+
+async function initPetWindow() {
+  document.body.classList.add("pet-window");
+  const shell = document.getElementById("app-shell");
+  if (shell) shell.hidden = true;
+  const glow = document.getElementById("ambient-glow");
+  if (glow) glow.hidden = true;
+  const stage = document.getElementById("pet-stage");
+  const charEl = document.getElementById("pet-character");
+  const bubble = document.getElementById("pet-bubble");
+  if (stage) stage.hidden = false;
+  let settings = {};
+  try {
+    const r = await invoke("cmd_get_settings");
+    settings = (r && r.settings) || {};
+  } catch (e) {}
+  function applyPetSpeed() {
+    const k = settings.pet_speed === "slow" ? 1.6 : settings.pet_speed === "fast" ? 0.6 : 1;
+    document.body.style.setProperty("--pet-k", String(k));
+  }
+  let petAudio = null;
+  function playPetSound(kind) {
+    if (!settings.pet_sound) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!petAudio) petAudio = new AC();
+      if (petAudio.state === "suspended") petAudio.resume().catch(() => {});
+      const now = petAudio.currentTime;
+      const osc = petAudio.createOscillator();
+      const gain = petAudio.createGain();
+      const base = kind === "robot" ? 880 : kind === "dragon" ? 220 : kind === "fox" ? 620 : 520;
+      osc.type = kind === "robot" ? "square" : "sine";
+      osc.frequency.setValueAtTime(base, now);
+      osc.frequency.exponentialRampToValueAtTime(base * 1.4, now + 0.09);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.06, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+      osc.connect(gain).connect(petAudio.destination);
+      osc.start(now);
+      osc.stop(now + 0.16);
+    } catch (_) { /* звук недоступен */ }
+  }
+  function renderKind() {
+    if (!charEl) return;
+    const c = petCfg(settings);
+    const k = c.pet_kind === "custom" && c.pet_image ? "custom" : (PET_SPRITES[c.pet_kind] ? c.pet_kind : "cat");
+    charEl.dataset.pet = k;
+    charEl.innerHTML = renderPetHtml(c);
+    applyPetSpeed();
+  }
+  renderKind();
+  let nameShown = false;
+  let down = null;
+  let dragged = false;
+  let lastInteract = Date.now();
+  if (stage) {
+    stage.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      down = { x: e.screenX, y: e.screenY };
+      dragged = false;
+      lastInteract = Date.now();
+    });
+  }
+  window.addEventListener("mousemove", (e) => {
+    if (!down) return;
+    if (Math.abs(e.screenX - down.x) > 4 || Math.abs(e.screenY - down.y) > 4) {
+      down = null;
+      dragged = true;
+      lastInteract = Date.now();
+      invoke("cmd_window_start_drag");
+      setTimeout(savePetPos, 650);
+      setTimeout(savePetPos, 1400);
+    }
+  });
+  window.addEventListener("mouseup", () => { down = null; lastInteract = Date.now(); });
+  function savePetPos() {
+    invoke("cmd_pet_position").then((p) => {
+      if (p && typeof p.x === "number" && typeof p.y === "number") invoke("cmd_pet_save_position", { x: p.x, y: p.y });
+    });
+  }
+  let happyTimer = null;
+  function react() {
+    if (!charEl) return;
+    lastInteract = Date.now();
+    charEl.classList.remove("happy");
+    void charEl.offsetWidth;
+    charEl.classList.add("happy");
+    clearTimeout(happyTimer);
+    happyTimer = setTimeout(() => charEl.classList.remove("happy"), 750);
+    const kind = charEl.dataset.pet || "cat";
+    playPetSound(kind);
+    const lines = PET_LINES[kind] || PET_LINES.cat;
+    const petName = (settings.pet_name || "").trim();
+    if (bubble) {
+      const line = lines[Math.floor(Math.random() * lines.length)];
+      bubble.textContent = petName ? petName + ": " + line : line;
+      bubble.classList.add("show");
+      setTimeout(() => bubble.classList.remove("show"), 1600);
+    }
+    if (stage) {
+      for (let i = 0; i < 3; i++) {
+        const s = document.createElement("span");
+        s.className = "pet-spark";
+        s.textContent = kind === "robot" ? "⚡" : kind === "dragon" ? "✦" : "♥";
+        s.style.left = (34 + Math.random() * 32) + "%";
+        s.style.animationDelay = (i * 0.09) + "s";
+        stage.appendChild(s);
+        setTimeout(() => s.remove(), 1200);
+      }
+    }
+  }
+  if (charEl) {
+    charEl.addEventListener("click", () => {
+      if (dragged) { dragged = false; return; }
+      react();
+    });
+    charEl.addEventListener("dblclick", () => invoke("cmd_show_window", { label: "main" }));
+  }
+  const ev = window.__TAURI__ && window.__TAURI__.event;
+  if (ev && ev.listen) {
+    ev.listen("pet-config", (e) => { if (e && e.payload) { settings = Object.assign({}, settings, e.payload); renderKind(); } });
+    ev.listen("settings-updated", (e) => { if (e && e.payload) { settings = e.payload; renderKind(); } });
+  }
+  if (!nameShown && bubble && (settings.pet_name || "").trim()) {
+    nameShown = true;
+    setTimeout(() => {
+      bubble.textContent = "Я — " + settings.pet_name.trim();
+      bubble.classList.add("show");
+      setTimeout(() => bubble.classList.remove("show"), 2400);
+    }, 900);
+  }
+  let wandering = false;
+  setInterval(async () => {
+    if (document.hidden || wandering || !settings.pet_wander || !settings.pet_enabled) return;
+    if (Date.now() - lastInteract < 9000) return;
+    if (Math.random() > 0.6) return;
+    const b = await invoke("cmd_pet_bounds");
+    const p = await invoke("cmd_pet_position");
+    if (!b || !p || typeof p.x !== "number") return;
+    const minX = b.left + 8, maxX = b.right - p.width - 8, minY = b.top + 8, maxY = b.bottom - p.height - 8;
+    if (maxX <= minX || maxY <= minY) return;
+    const dist = 40 + Math.floor(Math.random() * 120);
+    const tx = Math.max(minX, Math.min(maxX, p.x + (Math.random() < 0.5 ? -dist : dist)));
+    const ty = Math.max(minY, Math.min(maxY, p.y + (Math.random() - 0.5) * 36));
+    if (charEl) charEl.classList.toggle("flip", tx < p.x);
+    wandering = true;
+    const steps = 16;
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const x = Math.round(p.x + (tx - p.x) * t);
+      const y = Math.round(p.y + (ty - p.y) * t);
+      const ok = await invoke("cmd_pet_move", { x, y });
+      if (!ok) break;
+      await new Promise((r) => setTimeout(r, 35));
+    }
+    wandering = false;
+    if (charEl) charEl.classList.remove("flip");
+    savePetPos();
+  }, 9000);
 }

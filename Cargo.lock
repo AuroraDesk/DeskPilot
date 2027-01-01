@@ -1068,7 +1068,7 @@ dependencies = [
 
 [[package]]
 name = "deskpilot"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1092,6 +1092,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tracing",
  "windows",
+ "windows-future",
  "winreg 0.52.0",
 ]
 

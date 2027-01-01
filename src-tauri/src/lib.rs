@@ -105,7 +105,7 @@ pub fn run() {
             // Окна не закрываются насовсем: главное прячется в трей,
             // панели — просто скрываются, чтобы трей и хоткеи продолжали работать.
             tauri::WindowEvent::CloseRequested { api, .. }
-                if matches!(window.label(), "main" | "minipanel" | "palette") =>
+                if matches!(window.label(), "main" | "minipanel" | "palette" | "pet" | "batterybar") =>
             {
                 api.prevent_close();
                 if window.label() == "main" {
@@ -122,12 +122,16 @@ pub fn run() {
   let idx_handle = handle.clone();
   shell::macros::set_app_handle(handle.clone());
   std::thread::spawn(move || {
+                // Даём интерфейсу и окнам спокойно подняться, затем индексируем в фоне.
+                std::thread::sleep(std::time::Duration::from_secs(4));
                 let n = search::files::rebuild_index(&idx_state);
                 show_toast(&idx_handle, "DeskPilot", &format!("Индекс обновлён: {n} файлов"));
             });
 
-            // Наблюдение за изменениями ФС (ReadDirectoryChangesW) → быстрая переиндексация.
-            shell::watcher::start(app.state::<Arc<AppState>>().inner().clone());
+            // Наблюдение за изменениями ФС (ReadDirectoryChangesW) → быстрая переиндексация
+            // и (по настройке) автоприменение правил к новым файлам.
+            let watch_exec = app.state::<Arc<rules::engine::RuleExecutor>>().inner().clone();
+            shell::watcher::start(app.state::<Arc<AppState>>().inner().clone(), watch_exec);
 
             // Наблюдение за «Загрузками»: предложение проверить новый файл на VirusTotal.
             shell::security::start_download_watcher(app.handle().clone());
@@ -140,6 +144,9 @@ pub fn run() {
 
             // Планировщик сна, блокировки экрана и выключения компьютера.
             shell::power_sched::start_scheduler(handle.clone());
+
+            // Сторож окна рабочего стола DeskPilot (нижний z-порядок, скрытие иконок Windows).
+            shell::desk::start_guard(app.handle().clone());
 
             shell::tray::init_tray(app)?;
             {
@@ -243,6 +250,11 @@ pub fn run() {
                 .unwrap_or_else(|e| e.into_inner())
                 .clone();
             shell::panel::apply_panel_size(app.handle(), &saved);
+            shell::battery::apply_bar(app.handle(), &saved);
+            shell::pet::apply(app.handle(), &saved);
+            shell::desk::apply(app.handle(), &saved);
+            shell::battery::start(app.handle().clone());
+            shell::fullscreen::start(app.handle().clone());
             if let Some(main) = app.get_webview_window("main") {
                 if saved.backdrop != "off" {
                     let _ = shell::panel::set_backdrop(&main, &saved.backdrop);
@@ -266,6 +278,9 @@ pub fn run() {
             core::license::cmd_license_activate,
             core::license::cmd_license_deactivate,
             core::cmd_app_info,
+            core::diag::cmd_diagnostics_info,
+            core::diag::cmd_diagnostics_export,
+            core::diag::cmd_changelog,
             data::repos::cmd_roots,
             data::repos::cmd_get_settings,
             data::repos::cmd_save_settings,
@@ -277,6 +292,8 @@ pub fn run() {
             data::repos::cmd_export_settings,
             data::repos::cmd_import_settings,
             shell::clipboard::cmd_clip_list,
+            shell::clipboard::cmd_clip_set_meta,
+            shell::clipboard::cmd_clip_meta,
             shell::clipboard::cmd_clip_dedup,
             shell::clipboard::cmd_clip_delete_old_images,
             shell::clipboard::cmd_clip_delete,
@@ -317,6 +334,12 @@ pub fn run() {
             shell::security::cmd_security_check_file,
             shell::security::cmd_security_pending_download,
             shell::security::cmd_security_dismiss_download,
+            shell::security::cmd_security_quarantine_file,
+            shell::security::cmd_security_quarantine_list,
+            shell::security::cmd_security_quarantine_restore,
+            shell::security::cmd_security_quarantine_delete,
+            shell::seclog::cmd_seclog_list,
+            shell::seclog::cmd_seclog_clear,
             shell::safe::cmd_safe_status,
             shell::safe::cmd_safe_create,
             shell::safe::cmd_safe_unlock,
@@ -356,6 +379,9 @@ pub fn run() {
             shell::optimizer::cmd_opt_maintenance_info,
             shell::optimizer::cmd_opt_maintenance_set,
             shell::optimizer::cmd_opt_maintenance_run,
+            shell::optimizer::cmd_opt_profile_status,
+            shell::optimizer::cmd_opt_profile_apply,
+            shell::optimizer::cmd_opt_profile_rollback,
             shell::power_sched::cmd_power_list,
             shell::power_sched::cmd_power_add,
             shell::power_sched::cmd_power_cancel,
@@ -396,6 +422,9 @@ pub fn run() {
             shell::commands::cmd_windows_accent,
             shell::commands::cmd_screenshot,
             shell::commands::cmd_ocr_image,
+            shell::utilities::cmd_pick_pixel_color,
+            shell::utilities::cmd_notes_load,
+            shell::utilities::cmd_notes_save,
             shell::commands::cmd_toggle_topmost,
             rules::cmd_rules,
             rules::cmd_plugins,
@@ -427,6 +456,52 @@ pub fn run() {
 mini_open_full,
 mini_open_tab,
 cmd_show_window,
+            shell::health::cmd_health_dashboard,
+            shell::battery::cmd_battery_list,
+            shell::battery::cmd_battery_refresh,
+            shell::battery::cmd_battery_history,
+            shell::battery::cmd_battery_history_clear,
+            shell::battery::cmd_battery_open_settings,
+            shell::battery::cmd_battery_bar_position,
+            shell::battery::cmd_battery_bar_save_position,
+            shell::battery::cmd_battery_bar_resize,
+            shell::battery::cmd_battery_bar_reset,
+            shell::pet::cmd_pet_toggle,
+            shell::pet::cmd_pet_move,
+            shell::pet::cmd_pet_position,
+            shell::pet::cmd_pet_bounds,
+            shell::pet::cmd_pet_save_position,
+            shell::pet::cmd_pet_reset_position,
+            shell::pet::cmd_pet_upload_image,
+            shell::desk::cmd_desk_state,
+            shell::desk::cmd_desk_save,
+            shell::desk::cmd_desk_scan,
+            shell::desk::cmd_desk_auto_sort,
+            shell::desk::cmd_desk_rules_set,
+            shell::desk::cmd_desk_private_set,
+            shell::desk::cmd_desk_private_unlock,
+            shell::desk::cmd_desk_private_recover,
+            shell::desk::cmd_desk_portal_add,
+            shell::desk::cmd_desk_portal_list,
+            shell::desk::cmd_desk_add_file,
+            shell::desk::cmd_desk_fs_rename,
+            shell::desk::cmd_desk_fs_delete,
+            shell::desk::cmd_desk_touch,
+            shell::desk::cmd_desk_focus,
+            shell::icons::cmd_desk_icons,
+            shell::widgets::cmd_desk_feed,
+            shell::widgets::cmd_widget_system,
+            shell::widgets::cmd_widget_net,
+            shell::widgets::cmd_widget_media,
+            shell::widgets::cmd_widget_media_action,
+            shell::widgets::cmd_widget_media_volume,
+            shell::desk_shots::cmd_shot_full,
+            shell::desk_shots::cmd_shot_window,
+            shell::desk_shots::cmd_shot_region_start,
+            shell::desk_shots::cmd_shot_region_finish,
+            shell::desk_shots::cmd_shot_scroll,
+            shell::desk_shots::cmd_region_cancel,
+            shell::desk_shots::cmd_region_info,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
@@ -545,12 +620,15 @@ fn cmd_platform_info() -> serde_json::Value {
 /// Показать системное toast-уведомление (Windows 10/11).
 fn show_toast(app: &tauri::AppHandle, title: &str, body: &str) {
     use tauri_plugin_notification::NotificationExt;
+    let source = if body.to_lowercase().contains("индекс") { "Индекс" } else { "DeskPilot" };
+    shell::widgets::feed_push(source, &format!("{title} — {body}"));
     let _ = app.notification().builder().title(title).body(body).show();
 }
 
 #[tauri::command]
 fn cmd_notify(app: tauri::AppHandle, title: String, body: String) -> bool {
     use tauri_plugin_notification::NotificationExt;
+    shell::widgets::feed_push("DeskPilot", &format!("{title} — {body}"));
     app.notification()
         .builder()
         .title(title)
@@ -616,8 +694,15 @@ fn cmd_reindex(app: tauri::AppHandle, state: State<'_, Arc<AppState>>) -> i64 {
 }
 
 /// Показать окно по метке (palette, main и т.п.).
+/// Для окна «desk» применяет настройки рабочего стола: размер рабочей области,
+/// нижний z-порядок и скрытие системных иконок (без перехвата фокуса).
 #[tauri::command]
-fn cmd_show_window(app: tauri::AppHandle, label: String) -> Result<(), String> {
+fn cmd_show_window(app: tauri::AppHandle, state: State<'_, Arc<AppState>>, label: String) -> Result<(), String> {
+    if label == "desk" {
+        let s = state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        crate::shell::desk::apply(&app, &s);
+        return Ok(());
+    }
     if let Some(w) = app.get_webview_window(&label) {
         w.show().map_err(|e| e.to_string())?;
         let _ = w.set_focus();

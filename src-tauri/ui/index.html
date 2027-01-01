@@ -3,6 +3,13 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <script>
+    (function () {
+      var q = location.search;
+      if (q.indexOf("pet=1") >= 0) document.documentElement.classList.add("pet-mode");
+      if (q.indexOf("batterybar=1") >= 0) document.documentElement.classList.add("batterybar-mode");
+    })();
+  </script>
   <title>DeskPilot</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -40,39 +47,66 @@
       </div>
 
       <nav class="nav" id="tabs">
-        <button class="nav-item active" data-tab="rules">
-          <span class="nav-ico">≣</span><span>Правила</span>
-        </button>
-        <button class="nav-item" data-tab="journal">
-          <span class="nav-ico">◷</span><span>Журнал</span>
-        </button>
-        <button class="nav-item" data-tab="clipboard">
-          <span class="nav-ico">📋</span><span>Буфер</span>
-        </button>
-        <button class="nav-item" data-tab="macros">
-          <span class="nav-ico">⏺</span><span>Макросы</span>
-        </button>
-        <button class="nav-item" data-tab="workshop">
-          <span class="nav-ico">🛍</span><span>Мастерская</span>
-        </button>
-                <button class="nav-item" data-tab="cursors">
-          <span class="nav-ico">➤</span><span>Курсоры</span>
-        </button>
-        <button class="nav-item" data-tab="safe" id="nav-safe">
-          <span class="nav-ico">🔐</span><span>Сейф</span>
-        </button>
-        <button class="nav-item" data-tab="optimization" id="nav-optimization">
-          <span class="nav-ico">⚡</span><span>Оптимизация</span>
-        </button>
-        <button class="nav-item" data-tab="schedule">
-          <span class="nav-ico">◔</span><span>Расписание</span>
-        </button>
-        <button class="nav-item" data-tab="system">
-          <span class="nav-ico">◈</span><span>Система</span>
-        </button>
-        <button class="nav-item" data-tab="settings">
-          <span class="nav-ico">⚙</span><span>Настройки</span>
-        </button>
+        <div class="nav-group">
+          <div class="nav-group-title">Рабочий стол</div>
+          <button class="nav-item" data-tab="desktop">
+            <span class="nav-ico">🖥</span><span>Рабочий стол</span>
+          </button>
+        </div>
+        <div class="nav-group">
+          <div class="nav-group-title">Работа</div>
+          <button class="nav-item active" data-tab="rules">
+            <span class="nav-ico">≣</span><span>Правила</span>
+          </button>
+          <button class="nav-item" data-tab="journal">
+            <span class="nav-ico">◷</span><span>Журнал</span>
+          </button>
+        </div>
+        <div class="nav-group">
+          <div class="nav-group-title">Инструменты</div>
+          <button class="nav-item" data-tab="clipboard">
+            <span class="nav-ico">📋</span><span>Буфер</span>
+          </button>
+          <button class="nav-item" data-tab="macros">
+            <span class="nav-ico">⏺</span><span>Макросы</span>
+          </button>
+          <button class="nav-item" data-tab="workshop">
+            <span class="nav-ico">🛍</span><span>Мастерская</span>
+          </button>
+          <button class="nav-item" data-tab="tools">
+            <span class="nav-ico">🧰</span><span>Утилиты</span>
+          </button>
+        </div>
+        <div class="nav-group">
+          <div class="nav-group-title">Персонализация</div>
+          <button class="nav-item" data-tab="cursors">
+            <span class="nav-ico">➤</span><span>Курсоры</span>
+          </button>
+        </div>
+        <div class="nav-group">
+          <div class="nav-group-title">Безопасность</div>
+          <button class="nav-item" data-tab="safe" id="nav-safe">
+            <span class="nav-ico">🔐</span><span>Сейф</span>
+          </button>
+        </div>
+        <div class="nav-group">
+          <div class="nav-group-title">Система</div>
+          <button class="nav-item" data-tab="system">
+            <span class="nav-ico">◈</span><span>Система</span>
+          </button>
+          <button class="nav-item" data-tab="optimization" id="nav-optimization">
+            <span class="nav-ico">⚡</span><span>Оптимизация</span>
+          </button>
+          <button class="nav-item" data-tab="schedule">
+            <span class="nav-ico">◔</span><span>Расписание</span>
+          </button>
+        </div>
+        <div class="nav-group">
+          <div class="nav-group-title">Приложение</div>
+          <button class="nav-item" data-tab="settings">
+            <span class="nav-ico">⚙</span><span>Настройки</span>
+          </button>
+        </div>
       </nav>
 
       <div class="rail-foot">
@@ -93,6 +127,23 @@
             <button class="btn" id="run-rules">Применить (dry-run)</button>
           </div>
 
+          <h3>Шаблоны правил</h3>
+          <p class="caption">Готовое правило с переименованием по дате. Создаётся один раз — потом его можно включить, выключить или удалить.</p>
+          <div class="row" id="rule-templates">
+            <button class="btn btn-mini" data-tpl="pdf" type="button">PDF: имя с датой</button>
+            <button class="btn btn-mini" data-tpl="screenshots" type="button">Скриншоты: имя с датой</button>
+            <button class="btn btn-mini" data-tpl="photos" type="button">Фото: имя с датой</button>
+            <button class="btn btn-mini" data-tpl="docs" type="button">Документы Office: имя с датой</button>
+          </div>
+          <p class="caption" id="rule-templates-msg"></p>
+
+          <h3>Автоприменение</h3>
+          <label class="switch-row">
+            <span>Применять правила к новым файлам автоматически (Pro)</span>
+            <input type="checkbox" id="rules-watch-toggle" class="switch" />
+          </label>
+          <p class="caption">Наблюдает за индексируемыми папками: когда в них появляется или изменяется файл, к нему применяются включённые правила. Результат правила (переименованный или перемещённый файл) повторно не обрабатывается. Доступно в Pro — в пробном периоде или с лицензией.</p>
+
           <h3>Предпросмотр</h3>
           <ul id="rules-preview" class="plain-list small"></ul>
           <p class="caption" id="rules-preview-status"></p>
@@ -106,9 +157,20 @@
             <span class="row">
               <button class="btn" id="undo-last">Откатить последнее</button>
               <button class="btn" id="undo-selected">Откатить выбранные</button>
+              <button class="btn" id="journal-export">Экспорт CSV</button>
               <label class="check-row"><input type="checkbox" id="journal-active" /> только активные</label>
             </span>
           </div>
+          <div class="row">
+            <input id="journal-search" class="text-input" placeholder="Поиск по журналу: файл, путь, правило…" autocomplete="off" spellcheck="false" />
+            <select id="journal-op" class="text-input" title="Тип операции">
+              <option value="">Все операции</option>
+              <option value="move">Перемещение</option>
+              <option value="rename">Переименование</option>
+            </select>
+            <button class="btn" id="undo-all-active" title="Откатить все активные операции из журнала">Отменить весь сеанс</button>
+          </div>
+          <p class="caption" id="journal-status"></p>
           <ul id="journal-list" class="plain-list small"></ul>
         </div>
       </section>
@@ -125,6 +187,10 @@
           <div class="row">
             <input id="clip-search" class="text-input" placeholder="Поиск по истории…" autocomplete="off" spellcheck="false" />
             <button class="btn btn-primary" id="clip-add-snippet">Добавить сниппет</button>
+          </div>
+          <div class="row">
+            <select id="clip-folder-filter" class="text-input small-input" title="Фильтр по папке"><option value="">Все папки</option></select>
+            <select id="clip-tag-filter" class="text-input small-input" title="Фильтр по тегу"><option value="">Все теги</option></select>
           </div>
           <p class="caption">История копирования хранится локально. Ctrl+Shift+V — быстрый вызов в палитре: Enter — скопировать, Alt+Enter — вставить в активное окно.</p>
           <div class="row">
@@ -143,9 +209,58 @@
         </div>
       </section>
 
+      <!-- ===== РАБОЧИЙ СТОЛ (в стиле iTop Easy Desktop) ===== -->
+      <section id="view-desktop" class="view">
+        <div class="card">
+          <div class="card-head"><h2>Рабочий стол</h2><span class="chip chip-teal" id="desk-info"></span></div>
+          <p class="caption">Режим рабочего стола в стиле iTop Easy Desktop: боксы для иконок, автоматическая сортировка по типам, приватные боксы с паролем, порталы папок, виджеты (часы, календарь, заметки, погода, Pomodoro) и несколько страниц. При включении стандартные иконки Windows скрываются, вместо них показывается слой DeskPilot.</p>
+          <label class="switch-row">
+            <span>Рабочий стол DeskPilot (заменить иконки Windows)</span>
+            <input type="checkbox" id="desk-enabled-toggle" class="switch" />
+          </label>
+          <div class="row">
+            <button class="btn btn-primary" id="desk-open-btn" type="button">Открыть рабочий стол</button>
+            <button class="btn btn-mini" id="desk-scan-btn" type="button">Синхронизировать иконки</button>
+            <button class="btn btn-mini" id="desk-sort-btn" type="button">Сортировать по типам</button>
+          </div>
+          <p class="caption" id="desk-msg"></p>
+        </div>
+
+        <div class="card" style="margin-top:14px">
+          <div class="card-head"><h3>Правила классификации</h3></div>
+          <p class="caption">Файлы с указанными расширениями попадают в соответствующий бокс при сортировке. Папки всегда относятся к группе «Папки», остальные файлы — к «Документам».</p>
+          <div class="row"><span class="color-name" style="width:auto">Документы</span><input id="desk-rules-docs" class="text-input" placeholder=".pdf, .docx, .txt" /></div>
+          <div class="row"><span class="color-name" style="width:auto">Изображения</span><input id="desk-rules-images" class="text-input" placeholder=".png, .jpg" /></div>
+          <div class="row"><span class="color-name" style="width:auto">Приложения</span><input id="desk-rules-apps" class="text-input" placeholder=".exe, .lnk" /></div>
+          <div class="row"><button class="btn btn-primary btn-mini" id="desk-rules-save" type="button">Сохранить правила</button><span class="caption" id="desk-rules-msg"></span></div>
+        </div>
+
+        <div class="card" style="margin-top:14px">
+          <div class="card-head"><h3>Скриншоты рабочего стола</h3></div>
+          <div class="row">
+            <button class="btn btn-mini" id="shot-full" type="button">Весь экран</button>
+            <button class="btn btn-mini" id="shot-window" type="button">Активное окно</button>
+            <button class="btn btn-mini" id="shot-region" type="button">Выделенная область</button>
+            <button class="btn btn-mini" id="shot-scroll" type="button">Скролл-снимок</button>
+            <label class="opt-check"><input type="checkbox" id="shot-clip" checked /> копировать в буфер</label>
+          </div>
+          <p class="caption" id="shot-result"></p>
+          <p class="caption">Скриншоты сохраняются в «Изображения\DeskPilot». Скролл-снимок прокручивает содержимое активного окна колёсиком мыши и склеивает кадры (лучше работает на страницах без закреплённых шапок).</p>
+        </div>
+      </section>
+
       <!-- ===== СИСТЕМА ===== -->
       <section id="view-system" class="view">
         <div class="card">
+          <div class="card-head"><h2>Здоровье ПК</h2><span class="chip chip-green" id="health-chip">—</span></div>
+          <div id="health-grid" class="health-grid"></div>
+          <p class="caption" id="health-summary"></p>
+          <div class="row">
+            <button class="btn btn-mini" id="health-refresh">Обновить</button>
+            <span class="caption" id="health-status"></span>
+          </div>
+        </div>
+        <div class="card" style="margin-top:14px">
           <div class="card-head"><h2>Система</h2><span class="chip chip-green" id="system-status"></span></div>
           <h3>О Windows</h3>
           <dl id="system-info" class="dl"></dl>
@@ -191,13 +306,22 @@
               <option value="lock">Экран блокировки</option>
               <option value="shutdown">Выключение компьютера</option>
             </select>
-            <span class="color-name" style="width:auto">Когда</span>
-            <select id="power-mode" class="text-input small-input">
-              <option value="after">Через время</option>
-              <option value="at">В заданное время</option>
+            <span class="color-name" style="width:auto">Условие</span>
+            <select id="power-trigger" class="text-input small-input">
+              <option value="time">По времени</option>
+              <option value="idle">При простое</option>
+              <option value="battery_low">При низком заряде батареи</option>
             </select>
-            <span id="power-after-wrap">через <input id="power-minutes" class="text-input small-input" type="number" min="1" max="10080" value="30" /> мин.</span>
-            <span id="power-at-wrap" hidden><input id="power-time" class="text-input small-input" type="time" value="23:00" /> <label class="opt-check"><input type="checkbox" id="power-daily" /> ежедневно</label></span>
+            <span id="power-time-group">
+              <select id="power-mode" class="text-input small-input">
+                <option value="after">Через время</option>
+                <option value="at">В заданное время</option>
+              </select>
+              <span id="power-after-wrap">через <input id="power-minutes" class="text-input small-input" type="number" min="1" max="10080" value="30" /> мин.</span>
+              <span id="power-at-wrap" hidden><input id="power-time" class="text-input small-input" type="time" value="23:00" /> <label class="opt-check"><input type="checkbox" id="power-daily" /> ежедневно</label></span>
+            </span>
+            <span id="power-idle-wrap" hidden>после <input id="power-idle-minutes" class="text-input small-input" type="number" min="1" max="1440" value="15" /> мин. бездействия</span>
+            <span id="power-battery-wrap" hidden>заряд ниже <input id="power-battery-pct" class="text-input small-input" type="number" min="5" max="50" value="20" /> %</span>
             <button class="btn btn-primary btn-mini" id="power-add">Запланировать</button>
             <button class="btn btn-mini" id="power-now">Выполнить сейчас</button>
           </div>
@@ -276,6 +400,18 @@
           <p class="caption">Безопасные инструменты без «чистки реестра» и слепого отключения служб. Удаление файлов — после подтверждения; автозагрузку можно вернуть обратно.</p>
         </div>
         <div class="opt-grid">
+          <div class="card opt-card">
+            <div class="card-head"><h3>Профили оптимизации</h3><span class="chip" id="opt-profile-chip">Не выбран</span></div>
+            <p class="caption">Один клик меняет схему питания и эффекты Windows. Перед первым применением сохраняется исходное состояние — его можно вернуть кнопкой «Откатить».</p>
+            <div class="row">
+              <button class="btn btn-mini" id="opt-profile-game">Игровой</button>
+              <button class="btn btn-mini" id="opt-profile-eco">Энергосбережение</button>
+              <button class="btn btn-mini" id="opt-profile-balanced">Сбалансированный</button>
+              <button class="btn btn-mini" id="opt-profile-rollback" disabled>Откатить</button>
+            </div>
+            <p class="caption" id="opt-profile-msg"></p>
+          </div>
+
           <div class="card opt-card">
             <div class="card-head"><h3>Автозагрузка</h3><button class="btn btn-mini" id="opt-startup-refresh">Обновить</button></div>
             <p class="caption">Отключайте лишние программы при старте Windows и добавляйте свои приложения. Для HKCU и папки пользователя доступно включение обратно.</p>
@@ -416,6 +552,10 @@
             <button class="btn btn-mini" id="macro-refresh">Обновить</button>
           </div>
           <div class="row">
+            <select id="macro-folder-filter" class="text-input small-input" title="Фильтр по папке"><option value="">Все папки</option></select>
+            <select id="macro-tag-filter" class="text-input small-input" title="Фильтр по тегу"><option value="">Все теги</option></select>
+          </div>
+          <div class="row">
             <span class="color-name" style="width:auto">Шаблоны:</span>
             <button class="btn btn-mini" id="macro-tpl-site">Открыть сайт</button>
             <button class="btn btn-mini" id="macro-tpl-login">Вход на сайт</button>
@@ -462,6 +602,7 @@
               <button class="btn btn-mini" id="macro-add-pause">Вставить паузу 500 мс</button>
               <button class="btn btn-mini" id="macro-preview">Предпросмотр</button>
               <button class="btn btn-mini" id="macro-preview-play">▶ Запустить макрос</button>
+              <button class="btn btn-mini" id="macro-save-library" title="Сохранить шаги этого макроса как свой шаблон в библиотеку">В библиотеку</button>
               <button class="btn btn-primary btn-mini" id="macro-edit-save">Сохранить макрос</button>
               <button class="btn btn-mini" id="macro-edit-close">Закрыть</button>
             </div>
@@ -493,6 +634,16 @@
             <span class="caption" id="macro-import-msg"></span>
           </div>
           <div id="macro-library" hidden>
+            <div class="row">
+              <select id="macro-library-cat" class="text-input small-input" title="Категория шаблонов">
+                <option value="">Все категории</option>
+                <option value="system">Система и окна</option>
+                <option value="programs">Программы и файлы</option>
+                <option value="web">Интернет</option>
+                <option value="work">Работа</option>
+                <option value="custom">Мои шаблоны</option>
+              </select>
+            </div>
             <ul id="macro-library-list" class="plain-list small"></ul>
           </div>
         </div>
@@ -576,6 +727,12 @@
           <p class="caption">Темы оформления и наборы макросов сообщества для DeskPilot. Установка применяет тему или добавляет макросы в вашу библиотеку. Публикация проходит модерацию на сайте.</p>
           <div class="row ws-toolbar">
             <input id="ws-search" class="text-input" type="search" autocomplete="off" placeholder="Поиск по названию, автору или тегу" style="flex:1;min-width:180px" />
+            <select id="ws-kind" class="text-input" style="width:auto" title="Категория работ">
+              <option value="">Все категории</option>
+              <option value="theme">Темы оформления</option>
+              <option value="macros">Макросы</option>
+              <option value="wallpaper">Обои</option>
+            </select>
             <select id="ws-sort" class="text-input" style="width:auto">
               <option value="new">Сначала новые</option>
               <option value="popular">Популярные</option>
@@ -612,6 +769,15 @@
           </div>
           <div class="row" style="margin-top:10px">
             <input id="ws-pub-tags" class="text-input" maxlength="160" placeholder="Теги через запятую: тёмная, неон" style="flex:1" />
+            <label class="caption" for="ws-pub-category">Категория:</label>
+            <select id="ws-pub-category" class="text-input" style="width:auto">
+              <option value="other">Другое</option>
+              <option value="work">Работа</option>
+              <option value="study">Учёба</option>
+              <option value="games">Игры</option>
+              <option value="creative">Творчество</option>
+              <option value="utilities">Утилиты</option>
+            </select>
           </div>
           <textarea id="ws-pub-desc" class="text-input" rows="3" maxlength="4000" placeholder="Описание темы" style="width:100%;margin-top:10px;resize:vertical"></textarea>
           <label class="caption ws-check"><input id="ws-pub-license" type="checkbox" /> <span id="ws-pub-license-label">Подтверждаю, что это моя тема (или у меня есть право её публиковать), и согласен с правилами мастерской.</span></label>
@@ -622,20 +788,105 @@
         </div>
       </section>
 
+      <!-- ===== УТИЛИТЫ ===== -->
+      <section id="view-tools" class="view">
+        <div class="card">
+          <div class="card-head"><h2>Утилиты</h2><span class="chip" id="tools-status"></span></div>
+
+          <h3>Цветовой пипет</h3>
+          <p class="caption">Нажмите «Определить цвет», затем наведите курсор на нужную точку экрана и подождите окончания отсчёта — пипет возьмёт цвет пикселя под курсором.</p>
+          <div class="row">
+            <button class="btn btn-primary" id="pick-color-btn" type="button">Определить цвет (3 с)</button>
+            <span class="color-swatch" id="pick-color-swatch" style="display:inline-block;width:28px;height:28px;border-radius:6px;border:1px solid rgba(255,255,255,.25);background:#000"></span>
+            <code id="pick-color-hex">—</code>
+            <span class="caption" id="pick-color-rgb"></span>
+            <button class="btn btn-mini" id="pick-color-copy" type="button" hidden>Скопировать HEX</button>
+          </div>
+          <p class="caption" id="pick-color-status"></p>
+
+          <h3>Конвертер единиц</h3>
+          <div class="row">
+            <select id="conv-cat" class="text-input">
+              <option value="data">Данные (байты)</option>
+              <option value="temp">Температура</option>
+              <option value="len">Длина</option>
+              <option value="mass">Масса</option>
+            </select>
+            <input id="conv-value" class="text-input" type="number" step="any" value="1" style="max-width:140px" />
+            <select id="conv-from" class="text-input"></select>
+            <span class="caption">→</span>
+            <select id="conv-to" class="text-input"></select>
+            <button class="btn" id="conv-swap" type="button" title="Поменять местами">⇄</button>
+          </div>
+          <p class="caption"><b id="conv-result">—</b></p>
+
+          <h3>Заметки</h3>
+          <p class="caption">Хранятся локально в данных приложения (notes.json) и не покидают компьютер.</p>
+          <div class="row">
+            <input id="note-title" class="text-input" placeholder="Заголовок" maxlength="200" />
+            <button class="btn btn-primary" id="note-save" type="button">Сохранить</button>
+            <button class="btn" id="note-new" type="button">Новая</button>
+            <button class="btn btn-danger" id="note-delete" type="button">Удалить</button>
+          </div>
+          <textarea id="note-text" class="text-input" rows="6" placeholder="Текст заметки…" style="width:100%;resize:vertical"></textarea>
+          <p class="caption" id="note-status"></p>
+          <ul id="notes-list" class="plain-list small"></ul>
+
+          <h3>Скриншот с задержкой</h3>
+          <p class="caption">Снимок всего экрана сохраняется в «Изображения\DeskPilot», а текст с него распознаётся в .txt рядом (если доступен OCR).</p>
+          <div class="row">
+            <select id="shot-delay" class="text-input">
+              <option value="0">Сразу</option>
+              <option value="3">Через 3 секунды</option>
+              <option value="5">Через 5 секунд</option>
+            </select>
+            <button class="btn btn-primary" id="shot-delayed" type="button">Сделать скриншот</button>
+            <span class="caption" id="shot-status"></span>
+          </div>
+        </div>
+      </section>
+
       <section id="view-settings" class="view">
         <div class="card">
           <div class="card-head"><h2>Настройки</h2><span class="chip chip-teal" id="settings-status"></span></div>
 
-          <nav class="settings-tabs" id="settings-tabs">
-            <button class="settings-tab active" data-page="look">Оформление</button>
-            <button class="settings-tab" data-page="ui">Интерфейс</button>
-            <button class="settings-tab" data-page="clip">Буфер</button>
-            <button class="settings-tab" data-page="search">Поиск</button>
-            <button class="settings-tab" data-page="keys">Клавиши</button>
-        <button class="settings-tab" data-page="passwords">Пароли</button>
-        <button class="settings-tab" data-page="safe">Сейф</button>
-        <button class="settings-tab" data-page="license">Лицензия</button>
-            <button class="settings-tab" data-page="system">Система</button>
+          <nav class="settings-tabs settings-tabs-grouped" id="settings-tabs">
+            <div class="settings-group">
+              <span class="settings-group-title">Внешний вид</span>
+              <div class="settings-group-tabs">
+                <button class="settings-tab active" data-page="look">Оформление</button>
+                <button class="settings-tab" data-page="ui">Интерфейс</button>
+                <button class="settings-tab" data-page="pet">Питомцы</button>
+              </div>
+            </div>
+            <div class="settings-group">
+              <span class="settings-group-title">Работа</span>
+              <div class="settings-group-tabs">
+                <button class="settings-tab" data-page="clip">Буфер</button>
+                <button class="settings-tab" data-page="search">Поиск</button>
+                <button class="settings-tab" data-page="keys">Клавиши</button>
+              </div>
+            </div>
+            <div class="settings-group">
+              <span class="settings-group-title">Безопасность</span>
+              <div class="settings-group-tabs">
+                <button class="settings-tab" data-page="passwords">Пароли</button>
+                <button class="settings-tab" data-page="safe">Сейф</button>
+              </div>
+            </div>
+            <div class="settings-group">
+              <span class="settings-group-title">Система</span>
+              <div class="settings-group-tabs">
+                <button class="settings-tab" data-page="system">Система</button>
+                <button class="settings-tab" data-page="battery">Батареи</button>
+              </div>
+            </div>
+            <div class="settings-group">
+              <span class="settings-group-title">Приложение</span>
+              <div class="settings-group-tabs">
+                <button class="settings-tab" data-page="license">Лицензия</button>
+              </div>
+            </div>
           </nav>
 
           <div class="settings-page active" data-page="look">
@@ -666,6 +917,16 @@
                 <button class="seg2" data-zoom="110">110%</button>
                 <button class="seg2" data-zoom="125">125%</button>
               </div>
+            </div>
+          </div>
+
+          <div class="opt" style="margin-top:12px">
+            <div class="opt-label">Шрифт интерфейса</div>
+            <div class="segmented" id="font-seg">
+              <button class="seg2 active" data-font="system">Системный</button>
+              <button class="seg2" data-font="segoe">Segoe UI</button>
+              <button class="seg2" data-font="georgia">Georgia</button>
+              <button class="seg2" data-font="consolas">Consolas</button>
             </div>
           </div>
 
@@ -802,7 +1063,7 @@
             <button class="btn btn-primary" id="save-auto-theme">Сохранить</button>
           </div>
 
-          <h3>Интеграция с Windows</h3>
+          <h3>Цвета Windows</h3>
           <label class="switch-row">
             <span>Использовать акцентный цвет Windows</span>
             <input type="checkbox" id="win-accent-toggle" class="switch" />
@@ -835,12 +1096,6 @@
             <span>Строка поиска скрывается вниз</span>
             <input type="checkbox" id="search-autohide-toggle" class="switch" checked />
           </label>
-          <h3>Автозапуск</h3>
-          <label class="switch-row">
-            <span>Запускать вместе с Windows</span>
-            <input type="checkbox" id="autostart-toggle" class="switch" />
-          </label>
-
           </div>
           <div class="settings-page" data-page="keys" id="keys-page">
           <h3>Горячие клавиши</h3>
@@ -893,6 +1148,45 @@
             <h3>Сохранённые записи</h3>
             <ul id="pm-list" class="plain-list small"></ul>
           </div>
+          <h3>Генератор паролей</h3>
+          <p class="caption">Создаёт случайный пароль локально в браузере (криптостойкий генератор) и не сохраняет его, пока вы сами не нажмёте «Сохранить запись».</p>
+          <div class="row">
+            <span class="color-name">Длина: <b id="pm-gen-len-val">20</b></span>
+            <input id="pm-gen-len" type="range" class="range" min="8" max="64" step="1" value="20" />
+          </div>
+          <div class="row">
+            <label class="check-row"><input type="checkbox" id="pm-gen-upper" checked /> A–Z</label>
+            <label class="check-row"><input type="checkbox" id="pm-gen-digits" checked /> 0–9</label>
+            <label class="check-row"><input type="checkbox" id="pm-gen-symbols" checked /> !@#$…</label>
+            <label class="check-row"><input type="checkbox" id="pm-gen-ambig" /> без похожих (0/O, 1/l)</label>
+          </div>
+          <div class="row">
+            <input id="pm-gen-out" class="text-input" readonly placeholder="Нажмите «Сгенерировать»" spellcheck="false" autocomplete="off" />
+            <button class="btn btn-primary" id="pm-gen-btn" type="button">Сгенерировать</button>
+            <button class="btn" id="pm-gen-copy" type="button">Скопировать</button>
+            <button class="btn" id="pm-gen-use" type="button" title="Подставить в поле пароля выше">В поле пароля</button>
+          </div>
+          <div class="row">
+            <span class="color-name">Надёжность</span>
+            <div class="battery-bar" style="flex:1;max-width:240px"><div class="battery-fill" id="pm-gen-meter" style="width:0%"></div></div>
+            <span class="opt-label" id="pm-gen-strength">—</span>
+          </div>
+          <h3>Очистка буфера</h3>
+          <p class="caption">Через сколько секунд очищать системный буфер обмена после копирования пароля (только если там всё ещё этот пароль).</p>
+          <div class="segmented" id="pm-clip-clear-seg">
+            <button class="seg2" data-secs="0" type="button">Не очищать</button>
+            <button class="seg2" data-secs="15" type="button">15 сек</button>
+            <button class="seg2 active" data-secs="30" type="button">30 сек</button>
+            <button class="seg2" data-secs="60" type="button">60 сек</button>
+          </div>
+          <h3>Журнал безопасности</h3>
+          <p class="caption">Открытия менеджера паролей и сейфа, неудачные попытки, копирование паролей, карантин загрузок. Хранится локально.</p>
+          <div class="row">
+            <button class="btn btn-mini" id="seclog-refresh" type="button">Обновить</button>
+            <button class="btn btn-mini" id="seclog-clear" type="button">Очистить журнал</button>
+            <span class="caption" id="seclog-status"></span>
+          </div>
+          <ul id="seclog-list" class="plain-list small"></ul>
           </div>
           <div class="settings-page" data-page="safe" id="safe-settings-page">
           <h3>Сейф</h3>
@@ -921,6 +1215,16 @@
             <div class="license-line"><span>Статус:</span><b id="license-state">…</b></div>
             <p class="caption" id="license-message"></p>
             <div class="license-line"><span>ID компьютера:</span><code id="license-machine">…</code></div>
+            <div class="license-line" id="license-trial-line" hidden><span>Пробный период:</span><b id="license-trial-left">…</b></div>
+            <div class="license-line" id="license-exp-line" hidden><span>Действует до:</span><b id="license-expires">…</b></div>
+          </div>
+          <h3>Тарифы</h3>
+          <div class="license-card">
+            <div class="license-line"><span>Бесплатно:</span><b>поиск, палитра, правила вручную, буфер до 100 записей</b></div>
+            <div class="license-line"><span>Pro на год:</span><b>650 ₽ — все функции на 1 устройство</b></div>
+            <div class="license-line"><span>Pro навсегда:</span><b>999 ₽ — бессрочная лицензия на 1 устройство (акция первых 100 покупок)</b></div>
+            <div class="license-line"><span>Семейная Pro:</span><b>1300 ₽ — на 3 устройства</b></div>
+            <p class="caption">Пробный период — 7 дней. Цены акции могут измениться после первых 100 покупок.</p>
           </div>
           <h3>Активация ключа</h3>
           <div class="row">
@@ -930,6 +1234,9 @@
           </div>
           <p class="caption" id="license-activate-status"></p>
           <p class="caption">После установки 7 дней действует пробный период со всеми Pro-функциями: OCR, автозапуск правил по расписанию, история буфера до 2000 записей. После него бесплатно остаются поиск, палитра, правила вручную и буфер до 100 записей. Ключ проверяется офлайн и не требует подключения к интернету.</p>
+          <h3>Что нового</h3>
+          <div class="row"><button class="btn" id="changelog-toggle" type="button">Показать список изменений</button></div>
+          <pre id="changelog-box" class="update-notes" hidden></pre>
           </div>
           <div class="settings-page" data-page="system">
           <h3>Интеграция с Windows</h3>
@@ -938,6 +1245,12 @@
             <input type="checkbox" id="integration-toggle" class="switch" />
           </label>
           <p class="caption">Добавляет «Скопировать путь с DeskPilot» в меню файлов и папок, протокол deskpilot:// и ярлык в «Отправить». Без прав администратора.</p>
+
+          <h3>Автозапуск</h3>
+          <label class="switch-row">
+            <span>Запускать вместе с Windows</span>
+            <input type="checkbox" id="autostart-toggle" class="switch" />
+          </label>
 
           <h3>Умная сортировка рабочего стола</h3>
           <p class="caption">Раскладывает файлы с рабочего стола по папкам: Документы, Изображения, Видео, Музыка, Архивы, Установщики, Ярлыки, Прочее. Сначала показывает список, затем переносит; последнюю сортировку можно отменить.</p>
@@ -959,7 +1272,19 @@
             <span>Предлагать проверку новых файлов в «Загрузках»</span>
             <input type="checkbox" id="vt-prompt-toggle" class="switch" checked />
           </label>
+          <div class="row">
+            <input id="vt-exclude-exts" class="text-input" placeholder="Не проверять расширения: .txt, .jpg, .png" autocomplete="off" spellcheck="false" />
+            <button class="btn" id="vt-save-exclude" type="button">Сохранить исключения</button>
+          </div>
           <p class="caption" id="vt-status"></p>
+
+          <h3>Карантин загрузок</h3>
+          <p class="caption">Подозрительный файл из «Загрузок» можно переместить в карантин — отдельная папка в данных приложения. Оттуда его можно вернуть на место или удалить окончательно.</p>
+          <div class="row">
+            <button class="btn btn-mini" id="quarantine-refresh" type="button">Обновить список</button>
+            <span class="caption" id="quarantine-status"></span>
+          </div>
+          <ul id="quarantine-list" class="plain-list small"></ul>
 
           <h3>Обновления</h3>
           <p class="caption">Текущая версия: <b id="update-current-version">2.0.0</b>. Приложение проверяет JSON-манифест <code>latest.json</code> или GitHub API последнего релиза и предлагает обновить файл без переустановки — после установки приложение перезапустится само. Для приватного репозитория укажите токен GitHub с доступом на чтение.</p>
@@ -1006,6 +1331,193 @@
 
           <h3>Хранилище</h3>
           <p class="caption" id="storage-info">—</p>
+
+          <h3>Диагностика</h3>
+          <p class="caption">Отчёт о версии, окружении и последних ошибках интерфейса. Пароли, ключи и токены в него не попадают.</p>
+          <div class="row">
+            <button class="btn" id="diag-refresh" type="button">Обновить отчёт</button>
+            <button class="btn" id="diag-export" type="button">Сохранить отчёт</button>
+            <button class="btn" id="diag-copy" type="button">Скопировать отчёт</button>
+          </div>
+          <p class="caption" id="diag-status"></p>
+          <pre id="diag-output" class="update-notes" hidden></pre>
+          </div>
+
+          <div class="settings-page" data-page="battery">
+          <h3>Заряд устройств</h3>
+          <p class="caption">DeskPilot показывает заряд беспроводных устройств: Bluetooth-мыши, наушники, клавиатуры и геймпады (Bluetooth LE Battery Service), системная батарея, а также устройства Logitech через USB-донгл — клавиатуры и мыши по протоколу HID++ и гарнитура G435 LIGHTSPEED. Обычные 2.4-ГГц донглы других производителей заряд не сообщают. При низком заряде приходит уведомление.</p>
+          <label class="switch-row">
+            <span>Мониторинг заряда устройств</span>
+            <input type="checkbox" id="battery-monitor-toggle" class="switch" checked />
+          </label>
+          <label class="switch-row">
+            <span>Показывать панель заряда у панели задач</span>
+            <input type="checkbox" id="battery-bar-toggle" class="switch" checked />
+          </label>
+          <div class="row">
+            <div class="opt">
+              <div class="opt-label">Ширина панели заряда</div>
+              <div class="segmented" id="battery-width-seg">
+                <button class="seg2" data-w="260">Компактная</button>
+                <button class="seg2 active" data-w="320">Стандартная</button>
+                <button class="seg2" data-w="420">Широкая</button>
+                <button class="seg2" data-w="520">Очень широкая</button>
+              </div>
+            </div>
+            <div class="opt">
+              <div class="opt-label">Высота панели заряда</div>
+              <div class="segmented" id="battery-height-seg">
+                <button class="seg2" data-h="44">44 px</button>
+                <button class="seg2 active" data-h="54">54 px</button>
+                <button class="seg2" data-h="72">72 px</button>
+                <button class="seg2" data-h="96">96 px</button>
+              </div>
+            </div>
+          </div>
+          <div class="row" style="margin-top:10px">
+            <button class="btn btn-mini" id="battery-bar-reset">Вернуть панель на место</button>
+            <span class="caption">Панель заряда можно перетаскивать мышью за заголовок, а размер менять за уголок в правом нижнем углу или здесь.</span>
+          </div>
+          <div class="row">
+            <div class="opt">
+              <div class="opt-label">Порог низкого заряда</div>
+              <div class="segmented" id="battery-threshold-seg">
+                <button class="seg2" data-threshold="10">10%</button>
+                <button class="seg2 active" data-threshold="20">20%</button>
+                <button class="seg2" data-threshold="30">30%</button>
+                <button class="seg2" data-threshold="40">40%</button>
+              </div>
+            </div>
+            <div class="opt">
+              <div class="opt-label">Обновление</div>
+              <div class="segmented" id="battery-poll-seg">
+                <button class="seg2 active" data-poll="30">30 сек</button>
+                <button class="seg2" data-poll="60">1 мин</button>
+                <button class="seg2" data-poll="120">2 мин</button>
+              </div>
+            </div>
+          </div>
+          <div class="row">
+            <div class="opt">
+              <div class="opt-label">Критический заряд</div>
+              <div class="segmented" id="battery-critical-seg">
+                <button class="seg2" data-critical="5">5%</button>
+                <button class="seg2 active" data-critical="10">10%</button>
+                <button class="seg2" data-critical="15">15%</button>
+                <button class="seg2" data-critical="20">20%</button>
+              </div>
+            </div>
+          </div>
+          <div class="row" style="margin-top:12px">
+            <button class="btn btn-mini" id="battery-refresh">Обновить сейчас</button>
+            <span class="chip chip-teal" id="battery-status"></span>
+          </div>
+          <h3>История заряда</h3>
+          <p class="caption">Замеры заряда сохраняются за последние 7 дней, чтобы было видно, как разряжаются устройства.</p>
+          <div class="row">
+            <button class="btn btn-mini" id="battery-history-refresh">Обновить историю</button>
+            <button class="btn btn-mini" id="battery-history-clear">Очистить историю</button>
+            <span class="caption" id="battery-history-status"></span>
+          </div>
+          <ul id="battery-history-list" class="plain-list small"></ul>
+          <h3>Найденные устройства</h3>
+          <div id="battery-settings-list" class="battery-list"><p class="caption">Пока нет данных — первое сканирование уже идёт.</p></div>
+          </div>
+
+          <div class="settings-page" data-page="pet">
+          <h3>Питомец на рабочем столе</h3>
+          <p class="caption">Маленький питомец живёт поверх окон, реагирует на клики и может гулять по экрану. Перетаскивайте его мышью, чтобы посадить в удобное место; двойной клик открывает DeskPilot.</p>
+          <label class="switch-row">
+            <span>Включить питомца</span>
+            <input type="checkbox" id="pet-enabled-toggle" class="switch" />
+          </label>
+          <label class="switch-row">
+            <span>Гуляет по рабочему столу</span>
+            <input type="checkbox" id="pet-wander-toggle" class="switch" checked />
+          </label>
+          <h3>Кто живёт с вами</h3>
+          <div class="pet-picker" id="pet-kind-seg">
+            <button class="pet-card active" data-pet="cat"><span class="pet-emoji">🐱</span><span>Котик</span><small>Мурчит и машет хвостом</small></button>
+            <button class="pet-card" data-pet="fox"><span class="pet-emoji">🦊</span><span>Лисёнок</span><small>Хитрый и пушистый</small></button>
+            <button class="pet-card" data-pet="dragon"><span class="pet-emoji">🐉</span><span>Дракончик</span><small>Пыхтит искрами</small></button>
+            <button class="pet-card" data-pet="robot"><span class="pet-emoji">🤖</span><span>Робот</span><small>Мигает экраном</small></button>
+          </div>
+          <h3>Кастомизация питомца</h3>
+          <div class="row">
+            <div class="opt">
+              <div class="opt-label">Имя питомца</div>
+              <input id="pet-name-input" class="input pet-name-input" maxlength="32" placeholder="Например, Барсик" />
+            </div>
+          </div>
+          <div class="row">
+            <div class="opt">
+              <div class="opt-label">Основной цвет</div>
+              <div class="pet-color-row">
+                <input type="color" id="pet-body-color" class="pet-color" value="#fbbf24" />
+                <button class="btn btn-mini" id="pet-color-reset" title="Вернуть цвета по умолчанию">Цвета по умолчанию</button>
+              </div>
+            </div>
+            <div class="opt">
+              <div class="opt-label">Акцент (хвост, уши, детали)</div>
+              <input type="color" id="pet-accent-color" class="pet-color" value="#f59e0b" />
+            </div>
+          </div>
+          <div class="opt">
+            <div class="opt-label">Аксессуар</div>
+            <div class="segmented pet-acc-seg" id="pet-accessory-seg">
+              <button class="seg2 active" data-acc="none">Нет</button>
+              <button class="seg2" data-acc="hat">Шляпа</button>
+              <button class="seg2" data-acc="glasses">Очки</button>
+              <button class="seg2" data-acc="crown">Корона</button>
+              <button class="seg2" data-acc="bow">Бантик</button>
+              <button class="seg2" data-acc="headphones">Наушники</button>
+            </div>
+          </div>
+          <div class="pet-customizer">
+            <div class="pet-preview" id="pet-preview" aria-label="Предпросмотр питомца"></div>
+            <div class="pet-customizer-side">
+              <div class="opt-label">Своё изображение</div>
+              <div class="row">
+                <button class="btn btn-mini" id="pet-upload-btn">Загрузить картинку…</button>
+                <button class="btn btn-mini" id="pet-image-clear" hidden>Убрать</button>
+                <input type="file" id="pet-image-input" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" hidden />
+              </div>
+              <p class="caption" id="pet-image-hint">PNG, JPG, WebP, GIF или SVG до 6 МБ — ваш питомец будет выглядеть как эта картинка.</p>
+              <button class="btn btn-mini btn-primary" id="pet-save-preset">Сохранить как своего питомца</button>
+            </div>
+          </div>
+          <h3>Мои питомцы</h3>
+          <div class="pet-presets" id="pet-presets"><p class="caption">Пока пусто. Настройте внешность или загрузите картинку и сохраните — питомец появится здесь.</p></div>
+          <h3>Размер и поведение</h3>
+          <div class="row">
+            <div class="opt">
+              <div class="opt-label">Размер</div>
+              <div class="segmented" id="pet-scale-seg">
+                <button class="seg2" data-scale="80">80%</button>
+                <button class="seg2 active" data-scale="100">100%</button>
+                <button class="seg2" data-scale="120">120%</button>
+              </div>
+            </div>
+          </div>
+          <div class="row">
+            <div class="opt">
+              <div class="opt-label">Скорость анимации</div>
+              <div class="segmented" id="pet-speed-seg">
+                <button class="seg2" data-speed="slow">Медленно</button>
+                <button class="seg2 active" data-speed="normal">Обычно</button>
+                <button class="seg2" data-speed="fast">Быстро</button>
+              </div>
+            </div>
+          </div>
+          <label class="switch-row">
+            <span>Звуковые реакции при клике</span>
+            <input type="checkbox" id="pet-sound-toggle" class="switch" />
+          </label>
+          <div class="row" style="margin-top:12px">
+            <button class="btn btn-mini btn-primary" id="pet-toggle-btn">Показать питомца</button>
+            <button class="btn btn-mini" id="pet-center-btn">Вернуть на место</button>
+            <span class="chip chip-teal" id="pet-status"></span>
+          </div>
           </div>
         </div>
       </section>
@@ -1050,6 +1562,8 @@
     </div>
     <ul id="mini-results" class="mini-results"></ul>
 
+    <div class="mini-battery" id="mini-battery" hidden></div>
+
     <div class="mini-quick" id="mini-quick">
       <button class="mini-q" data-tab="rules"><span>≣</span>Правила</button>
       <button class="mini-q" data-tab="journal"><span>◷</span>Журнал</button>
@@ -1057,6 +1571,19 @@
       <button class="mini-q" data-tab="system"><span>◈</span>Система</button>
       <button class="mini-q" data-tab="settings"><span>⚙</span>Настройки</button>
     </div>
+  </div>
+
+  <!-- Окно питомца на рабочем столе -->
+  <div class="pet-stage" id="pet-stage" hidden>
+    <div class="pet-bubble" id="pet-bubble"></div>
+    <div class="pet-character" id="pet-character" data-pet="cat"></div>
+  </div>
+
+  <!-- Компактная панель заряда у панели задач -->
+  <div class="batterybar" id="batterybar" hidden>
+    <div class="batterybar-head"><span class="batterybar-dot"></span><span>Заряд устройств</span></div>
+    <div class="batterybar-items" id="batterybar-items"></div>
+    <div class="batterybar-grip" id="batterybar-grip" title="Потяните, чтобы изменить размер"></div>
   </div>
 
   <!-- Палитра-оверлей (второе окно) -->
@@ -1115,6 +1642,7 @@
       <p class="caption">Проверить на VirusTotal? Файл отправляется только после вашего согласия.</p>
       <div class="row">
         <button class="btn btn-primary" id="downloadcheck-check">Проверить</button>
+        <button class="btn" id="downloadcheck-quarantine">В карантин</button>
         <button class="btn" id="downloadcheck-skip">Пропустить</button>
       </div>
       <p class="caption" id="downloadcheck-status"></p>

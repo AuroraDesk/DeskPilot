@@ -6,7 +6,9 @@ pub mod plugins;
 pub mod undo;
 pub mod wasm_plugins;
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use deskpilot_wasm_plugins::PluginEvent;
 use serde::Serialize;
@@ -217,6 +219,122 @@ pub fn run_rules(state: &AppState, executor: &RuleExecutor, dry_run: bool) -> Jo
         } else {
             "Очередь закрыта, задание не принято.".into()
         },
+    }
+}
+
+/// Недавно обработанные пути (в нижнем регистре): защита от цикла, когда
+/// результат правила (переименование/перемещение) снова вызывает событие ФС.
+static RECENT_AUTO: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+
+/// Автоприменение включённых правил к файлам, появившимся или изменённым в
+/// наблюдаемых папках. Обрабатываются только переданные пути (а не все файлы
+/// корней), чтобы правило не срабатывало повторно на старые файлы.
+pub fn run_rules_for_paths(
+    state: &AppState,
+    executor: &RuleExecutor,
+    changed: &[String],
+    dry_run: bool,
+) -> JobsResult {
+    let rules = repos::rules_load(state)
+        .into_iter()
+        .filter(|r| r.enabled)
+        .collect::<Vec<_>>();
+    if rules.is_empty() {
+        return JobsResult {
+            preview: vec![],
+            executable: 0,
+            skipped: 0,
+            enqueued: false,
+            message: "Нет включённых правил.".into(),
+        };
+    }
+    let roots = state.settings.lock().unwrap_or_else(|e| e.into_inner()).roots.clone();
+    if roots.is_empty() {
+        return JobsResult {
+            preview: vec![],
+            executable: 0,
+            skipped: 0,
+            enqueued: false,
+            message: "Не задано ни одной папки — добавьте их в настройках.".into(),
+        };
+    }
+
+    let ttl = Duration::from_secs(120);
+    let mut recent = RECENT_AUTO.lock().unwrap_or_else(|e| e.into_inner());
+    let map = recent.get_or_insert_with(HashMap::new);
+    map.retain(|_, ts| ts.elapsed() < ttl);
+
+    let mut seen = std::collections::HashSet::new();
+    let mut candidates: Vec<FileFacts> = Vec::new();
+    for p in changed {
+        let key = p.to_lowercase();
+        if map.contains_key(&key) || !seen.insert(key) {
+            continue;
+        }
+        if let Some(f) = FileFacts::try_create(p) {
+            candidates.push(f);
+        }
+    }
+    if candidates.is_empty() {
+        return JobsResult {
+            preview: vec![],
+            executable: 0,
+            skipped: 0,
+            enqueued: false,
+            message: String::new(),
+        };
+    }
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let engine = plugins::engine_with_plugins();
+    let mut operations: Vec<PlannedOperation> = Vec::new();
+    for rule in &rules {
+        operations.extend(engine.plan_rule(rule, &candidates, &roots, now));
+    }
+    let executable = operations.iter().filter(|o| o.is_executable()).count();
+    let skipped = operations.len() - executable;
+    let preview = operations
+        .iter()
+        .map(|o| PreviewRowDto {
+            rule_name: o.rule.name.clone(),
+            source: o.source_path.clone(),
+            destination: o.destination_path.clone(),
+            reason: o.skip_reason.clone(),
+            blocked: !o.is_executable(),
+        })
+        .collect();
+
+    if dry_run || executable == 0 {
+        return JobsResult {
+            preview,
+            executable,
+            skipped,
+            enqueued: false,
+            message: if executable > 0 {
+                format!("Проверка без применения: {executable} к изменению, {skipped} пропущено.")
+            } else {
+                String::new()
+            },
+        };
+    }
+
+    // Помечаем исходные и целевые пути, чтобы не запускать цикл повторно.
+    for op in operations.iter().filter(|o| o.is_executable()) {
+        map.insert(op.source_path.to_lowercase(), Instant::now());
+        map.insert(op.destination_path.to_lowercase(), Instant::now());
+    }
+    drop(recent);
+
+    let enqueued = executor.enqueue(operations, false);
+    JobsResult {
+        preview,
+        executable,
+        skipped,
+        enqueued,
+        message: format!("Автоприменение: {executable} операций."),
     }
 }
 

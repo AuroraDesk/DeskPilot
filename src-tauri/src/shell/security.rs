@@ -4,7 +4,7 @@
 //! API и открывает отчёт в браузере. Без ключа открывает страницу загрузки
 //! VirusTotal и копирует путь к файлу в буфер.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -19,6 +19,173 @@ use crate::data::AppState;
 pub struct PendingDownload {
     pub path: String,
     pub name: String,
+}
+
+/// Файл, перемещённый в карантин.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct QuarantineEntry {
+    pub id: String,
+    pub name: String,
+    pub original_path: String,
+    pub size: u64,
+    pub added_at: i64,
+}
+
+fn quarantine_dir(state: &AppState) -> PathBuf {
+    Path::new(&state.paths.data_directory).join("quarantine")
+}
+
+fn quarantine_index_path(state: &AppState) -> PathBuf {
+    quarantine_dir(state).join("index.json")
+}
+
+fn load_quarantine(state: &AppState) -> Vec<QuarantineEntry> {
+    std::fs::read_to_string(quarantine_index_path(state))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<QuarantineEntry>>(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_quarantine(state: &AppState, items: &[QuarantineEntry]) -> Result<(), String> {
+    let dir = quarantine_dir(state);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Не удалось создать папку карантина: {e}"))?;
+    let json = serde_json::to_string_pretty(items).map_err(|e| e.to_string())?;
+    std::fs::write(quarantine_index_path(state), json).map_err(|e| format!("Не удалось сохранить список карантина: {e}"))
+}
+
+fn copy_then_remove(src: &Path, dst: &Path) -> Result<(), String> {
+    if std::fs::rename(src, dst).is_ok() {
+        return Ok(());
+    }
+    std::fs::copy(src, dst).map_err(|e| format!("Не удалось скопировать файл: {e}"))?;
+    std::fs::remove_file(src).map_err(|e| format!("Не удалось удалить исходный файл: {e}"))
+}
+
+fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Перемещает файл в карантин (только файлы из папки «Загрузки»).
+#[tauri::command]
+pub fn cmd_security_quarantine_file(
+    state: State<'_, Arc<AppState>>,
+    path: String,
+) -> Result<QuarantineEntry, String> {
+    let p = Path::new(&path);
+    if !p.is_file() {
+        return Err("Файл не найден".into());
+    }
+    // Ограничение: карантин только для файлов из «Загрузок» (или их подпапок).
+    let dl = downloads_dir().ok_or_else(|| "Не удалось определить папку «Загрузки»".to_string())?;
+    let canon_ok = std::fs::canonicalize(p)
+        .ok()
+        .zip(dl.canonicalize().ok())
+        .map(|(a, b)| a.starts_with(&b))
+        .unwrap_or(false);
+    if !canon_ok {
+        return Err("В карантин можно поместить только файлы из папки «Загрузки»".into());
+    }
+    let dir = quarantine_dir(&state);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Не удалось создать папку карантина: {e}"))?;
+    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+    let ts = now_unix();
+    let mut id = format!("{ts}");
+    let mut idx = 1;
+    while dir.join(format!("{id}__{name}")).exists() {
+        id = format!("{ts}_{idx}");
+        idx += 1;
+    }
+    let stored = dir.join(format!("{id}__{name}"));
+    let size = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+    copy_then_remove(p, &stored)?;
+    let entry = QuarantineEntry {
+        id: id.clone(),
+        name: name.clone(),
+        original_path: path.clone(),
+        size,
+        added_at: ts,
+    };
+    let mut items = load_quarantine(&state);
+    items.insert(0, entry.clone());
+    save_quarantine(&state, &items)?;
+    {
+        let mut pend = PENDING_DOWNLOAD.lock().unwrap_or_else(|e| e.into_inner());
+        if pend.as_ref().map(|d| d.path.eq_ignore_ascii_case(&path)).unwrap_or(false) {
+            *pend = None;
+        }
+    }
+    crate::shell::seclog::log("quarantine", &format!("Файл «{name}» помещён в карантин"));
+    Ok(entry)
+}
+
+/// Список файлов в карантине.
+#[tauri::command]
+pub fn cmd_security_quarantine_list(state: State<'_, Arc<AppState>>) -> Vec<QuarantineEntry> {
+    load_quarantine(&state)
+}
+
+/// Возвращает файл из карантина на прежнее место (не перезаписывая существующий).
+#[tauri::command]
+pub fn cmd_security_quarantine_restore(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> Result<String, String> {
+    let mut items = load_quarantine(&state);
+    let Some(pos) = items.iter().position(|i| i.id == id) else {
+        return Err("Файл не найден в карантине".into());
+    };
+    let entry = items.remove(pos);
+    let dir = quarantine_dir(&state);
+    let stored = dir.join(format!("{}__{}", entry.id, entry.name));
+    if !stored.is_file() {
+        let _ = save_quarantine(&state, &items);
+        return Err("Файл карантина отсутствует на диске".into());
+    }
+    let mut target = PathBuf::from(&entry.original_path);
+    if target.exists() {
+        let stem = target.file_stem().and_then(|s| s.to_str()).unwrap_or("file").to_string();
+        let ext = target.extension().and_then(|s| s.to_str()).map(|e| format!(".{e}")).unwrap_or_default();
+        let parent = target.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+        let mut n = 1;
+        loop {
+            let cand = parent.join(format!("{stem} (восстановлен {n}){ext}"));
+            if !cand.exists() {
+                target = cand;
+                break;
+            }
+            n += 1;
+        }
+    }
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Не удалось создать папку: {e}"))?;
+    }
+    copy_then_remove(&stored, &target)?;
+    save_quarantine(&state, &items)?;
+    crate::shell::seclog::log("quarantine", &format!("Файл «{}» возвращён из карантина", entry.name));
+    Ok(target.to_string_lossy().to_string())
+}
+
+/// Удаляет файл из карантина безвозвратно.
+#[tauri::command]
+pub fn cmd_security_quarantine_delete(
+    state: State<'_, Arc<AppState>>,
+    id: String,
+) -> Result<(), String> {
+    let mut items = load_quarantine(&state);
+    let Some(pos) = items.iter().position(|i| i.id == id) else {
+        return Err("Файл не найден в карантине".into());
+    };
+    let entry = items.remove(pos);
+    let stored = quarantine_dir(&state).join(format!("{}__{}", entry.id, entry.name));
+    if stored.exists() {
+        std::fs::remove_file(&stored).map_err(|e| format!("Не удалось удалить файл: {e}"))?;
+    }
+    save_quarantine(&state, &items)?;
+    crate::shell::seclog::log("quarantine", &format!("Файл «{}» удалён из карантина", entry.name));
+    Ok(())
 }
 
 static PENDING_DOWNLOAD: Mutex<Option<PendingDownload>> = Mutex::new(None);
@@ -84,6 +251,7 @@ fn show_download_prompt<R: Runtime>(app: &AppHandle<R>, payload: PendingDownload
 /// Фоновое наблюдение за «Загрузками»: при появлении нового готового файла
 /// показывает поверх всех окон окно с предложением проверить его.
 pub fn start_download_watcher<R: Runtime>(app: AppHandle<R>) {
+    let state = app.state::<Arc<AppState>>().inner().clone();
     std::thread::spawn(move || {
         let mut seen: HashSet<String> = HashSet::new();
         if let Some(dir) = downloads_dir() {
@@ -117,13 +285,22 @@ pub fn start_download_watcher<R: Runtime>(app: AppHandle<R>) {
                     let len_after = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
                     if len_after == len_before && is_complete_download(&path) {
                         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
-                        show_download_prompt(
-                            &app,
-                            PendingDownload {
-                                path: path.to_string_lossy().to_string(),
-                                name,
-                            },
-                        );
+                        // Учитываем настройки: предложение выключено или расширение в исключениях.
+                        let (prompt_on, excluded) = {
+                            let s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
+                            let low = name.to_lowercase();
+                            let ex = s.vt_exclude_exts.iter().any(|e| low.ends_with(e.as_str()));
+                            (s.vt_prompt_downloads, ex)
+                        };
+                        if prompt_on && !excluded {
+                            show_download_prompt(
+                                &app,
+                                PendingDownload {
+                                    path: path.to_string_lossy().to_string(),
+                                    name,
+                                },
+                            );
+                        }
                     }
                 }
             }
@@ -238,15 +415,17 @@ fn security_check_file_blocking(path: &str, key: &str, should_open: bool) -> Res
     }
 
     // 1) Ищем существующий отчёт по SHA-256 (файл не отправляется).
-    let out = std::process::Command::new(curl_bin())
-        .args([
-            "-s",
-            "--max-time",
-            "25",
-            "-H",
-            &format!("x-apikey: {key}"),
-            &format!("https://www.virustotal.com/api/v3/files/{hash}"),
-        ])
+    let mut vt_cmd = std::process::Command::new(curl_bin());
+    vt_cmd.args([
+        "-s",
+        "--max-time",
+        "25",
+        "-H",
+        &format!("x-apikey: {key}"),
+        &format!("https://www.virustotal.com/api/v3/files/{hash}"),
+    ]);
+    crate::shell::hide_console(&mut vt_cmd);
+    let out = vt_cmd
         .output()
         .map_err(|e| format!("Не удалось запустить curl: {e}"))?;
     let body = String::from_utf8_lossy(&out.stdout).to_string();
@@ -278,19 +457,21 @@ fn security_check_file_blocking(path: &str, key: &str, should_open: bool) -> Res
 
     // 2) Файла ещё нет в VirusTotal — загружаем через официальный API.
     let form = format!("file=@{}", path);
-    let up = std::process::Command::new(curl_bin())
-        .args([
-            "-s",
-            "--max-time",
-            "180",
-            "-X",
-            "POST",
-            "-H",
-            &format!("x-apikey: {key}"),
-            "-F",
-            &form,
-            "https://www.virustotal.com/api/v3/files",
-        ])
+    let mut vt_upload = std::process::Command::new(curl_bin());
+    vt_upload.args([
+        "-s",
+        "--max-time",
+        "180",
+        "-X",
+        "POST",
+        "-H",
+        &format!("x-apikey: {key}"),
+        "-F",
+        &form,
+        "https://www.virustotal.com/api/v3/files",
+    ]);
+    crate::shell::hide_console(&mut vt_upload);
+    let up = vt_upload
         .output()
         .map_err(|e| format!("Не удалось запустить curl: {e}"))?;
     let up_body = String::from_utf8_lossy(&up.stdout).to_string();

@@ -1028,3 +1028,162 @@ body.mini-window #macro-steps li { flex-wrap: wrap; }
 .ws-liked { color: #fda4af !important; border-color: rgba(251,113,133,.5) !important; }
 .ws-check { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; line-height: 1.45; }
 .ws-check input { margin-top: 2px; }
+
+/* ===== Батареи и питомцы ===== */
+html.pet-mode, html.batterybar-mode, html.pet-mode body, html.batterybar-mode body { background: transparent !important; overflow: hidden; }
+html.pet-mode .app-shell, html.pet-mode .ambient-glow, html.batterybar-mode .app-shell, html.batterybar-mode .ambient-glow { display: none !important; }
+
+/* Компактная панель заряда у панели задач */
+.batterybar { position: fixed; inset: 0; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-radius: 14px; background: rgba(10, 15, 32, 0.94); border: 1px solid rgba(116, 139, 255, 0.28); box-shadow: 0 10px 26px rgba(0, 0, 0, 0.4); color: #eef2ff; font: 12px/1.2 "Segoe UI", system-ui, sans-serif; cursor: pointer; }
+.batterybar[hidden] { display: none; }
+.batterybar-head { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 11px; letter-spacing: 0.2px; color: #94a1c0; white-space: nowrap; }
+.batterybar-dot { width: 7px; height: 7px; border-radius: 50%; background: #2dd4bf; box-shadow: 0 0 8px rgba(45, 212, 191, 0.8); flex: none; }
+.batterybar-items { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; overflow: hidden; }
+.batterybar-empty { color: #94a1c0; font-size: 11px; white-space: nowrap; }
+.battery-chip { display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px; border-radius: 9px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(116, 139, 255, 0.18); font-weight: 700; white-space: nowrap; }
+.battery-chip svg { width: 14px; height: 14px; flex: none; color: #38bdf8; }
+.battery-chip.low { border-color: rgba(248, 113, 113, 0.5); background: rgba(239, 68, 68, 0.14); color: #fecaca; }
+.battery-chip.low svg { color: #f87171; }
+.battery-chip.charging svg { color: #4ade80; }
+
+/* Мини-панель */
+.mini-battery { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 14px 0; }
+.mini-battery[hidden] { display: none; }
+.mini-battery .battery-chip { font-size: 11px; padding: 4px 7px; }
+
+/* Список устройств в настройках */
+.battery-list { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.battery-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--border, rgba(116, 139, 255, 0.16)); }
+.battery-row .battery-ico { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: rgba(56, 189, 248, 0.12); color: #38bdf8; flex: none; }
+.battery-row .battery-ico svg { width: 18px; height: 18px; }
+.battery-row .battery-meta { flex: 1; min-width: 0; }
+.battery-row .battery-name { font-weight: 600; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.battery-row .battery-kind { font-size: 11.5px; color: var(--text-dim, #94a1c0); }
+.battery-row .battery-pct { font-weight: 700; font-size: 14px; min-width: 42px; text-align: right; }
+.battery-row.low .battery-pct { color: #f87171; }
+.battery-row .battery-bar { width: 100%; height: 4px; border-radius: 99px; background: rgba(255, 255, 255, 0.08); margin-top: 5px; overflow: hidden; }
+.battery-row .battery-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, #2dd4bf, #38bdf8); }
+.battery-row.low .battery-fill { background: linear-gradient(90deg, #f87171, #fb923c); }
+
+/* Выбор питомца */
+.pet-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 8px 0 12px; }
+.pet-card { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px; border-radius: 14px; border: 1px solid var(--border, rgba(116, 139, 255, 0.22)); background: rgba(255, 255, 255, 0.03); color: var(--text, #eef2ff); font: inherit; text-align: left; cursor: pointer; transition: 0.15s; }
+.pet-card:hover { border-color: var(--border-hover, rgba(116, 139, 255, 0.55)); }
+.pet-card.active { border-color: #2dd4bf; background: rgba(45, 212, 191, 0.10); box-shadow: inset 0 0 0 1px rgba(45, 212, 191, 0.35); }
+.pet-card .pet-emoji { font-size: 22px; line-height: 1.1; }
+.pet-card span:nth-child(2) { font-weight: 700; font-size: 14px; }
+.pet-card small { color: var(--text-dim, #94a1c0); font-size: 11.5px; }
+
+/* Окно питомца на рабочем столе */
+.pet-stage { position: fixed; inset: 0; overflow: visible; user-select: none; -webkit-user-select: none; }
+.pet-stage[hidden] { display: none; }
+.pet-character { width: 100%; height: 100%; position: relative; cursor: grab; filter: drop-shadow(0 10px 14px rgba(0, 0, 0, 0.35)); animation: pet-breathe calc(3.2s * var(--pet-k, 1)) ease-in-out infinite; transform-origin: 50% 92%; }
+.pet-character:active { cursor: grabbing; }
+.pet-character svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.pet-character.flip svg { transform: scaleX(-1); }
+.pet-character .pet-eye { transform-box: fill-box; transform-origin: 50% 50%; animation: pet-blink calc(4.4s * var(--pet-k, 1)) infinite; }
+.pet-character .pet-tail { transform-box: fill-box; transform-origin: 0% 100%; animation: pet-tail calc(2.6s * var(--pet-k, 1)) ease-in-out infinite; }
+.pet-character .pet-wing { transform-box: fill-box; transform-origin: 50% 100%; animation: pet-wing calc(2.2s * var(--pet-k, 1)) ease-in-out infinite; }
+.pet-character.happy { animation: pet-jump 0.6s cubic-bezier(0.34, 1.56, 0.64, 1); }
+.pet-bubble { position: absolute; top: 2px; left: 50%; transform: translateX(-50%) translateY(6px); background: rgba(15, 23, 42, 0.94); color: #eef2ff; padding: 5px 10px; border-radius: 10px; font: 600 12px/1.2 "Segoe UI", system-ui, sans-serif; white-space: nowrap; opacity: 0; transition: opacity 0.18s, transform 0.18s; pointer-events: none; border: 1px solid rgba(116, 139, 255, 0.35); box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35); z-index: 3; }
+.pet-bubble.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+.pet-spark { position: absolute; bottom: 42%; font-size: 15px; pointer-events: none; animation: pet-spark 1s ease-out forwards; z-index: 2; }
+@keyframes pet-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.025, 0.98); } }
+@keyframes pet-blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.12); } }
+@keyframes pet-tail { 0%, 100% { transform: rotate(-7deg); } 50% { transform: rotate(8deg); } }
+@keyframes pet-wing { 0%, 100% { transform: rotate(-7deg); } 50% { transform: rotate(9deg); } }
+@keyframes pet-jump { 0% { transform: translateY(0); } 35% { transform: translateY(-16px) scale(1.04); } 70% { transform: translateY(2px); } 100% { transform: translateY(0); } }
+@keyframes pet-spark { 0% { opacity: 0; transform: translateY(0) scale(0.6); } 25% { opacity: 1; } 100% { opacity: 0; transform: translateY(-46px) scale(1.15); } }
+
+/* ==== Кастомизация питомцев ==== */
+.pet-name-input { width: 100%; max-width: 340px; }
+.pet-color-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pet-color { width: 46px; height: 30px; padding: 0; border: 1px solid var(--border, rgba(116, 139, 255, 0.25)); border-radius: 8px; background: transparent; cursor: pointer; }
+.pet-acc-seg { flex-wrap: wrap; }
+.pet-customizer { display: flex; gap: 16px; align-items: flex-start; margin: 12px 0 6px; flex-wrap: wrap; }
+.pet-preview { width: 150px; height: 150px; flex: none; display: flex; align-items: center; justify-content: center; padding: 8px; border-radius: 18px; border: 1px solid var(--border, rgba(116, 139, 255, 0.22)); background: radial-gradient(circle at 50% 35%, rgba(45, 212, 191, 0.14), rgba(255, 255, 255, 0.02) 70%); }
+.pet-preview svg, .pet-preview .pet-custom-img { width: 100%; height: 100%; display: block; object-fit: contain; }
+.pet-customizer-side { display: flex; flex-direction: column; gap: 8px; min-width: 240px; flex: 1; }
+.pet-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin: 8px 0 12px; }
+.pet-preset-card { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 14px; border: 1px solid var(--border, rgba(116, 139, 255, 0.22)); background: rgba(255, 255, 255, 0.03); }
+.pet-preset-thumb { width: 46px; height: 46px; flex: none; display: flex; align-items: center; justify-content: center; border-radius: 10px; background: rgba(255, 255, 255, 0.04); overflow: hidden; }
+.pet-preset-thumb svg, .pet-preset-thumb .pet-custom-img { width: 100%; height: 100%; display: block; object-fit: contain; }
+.pet-preset-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.pet-preset-name { font-weight: 700; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pet-preset-meta small { color: var(--text-dim, #94a1c0); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pet-preview .pet-accessory, .pet-character .pet-accessory { pointer-events: none; }
+.pet-character .pet-custom-img { width: 100%; height: 100%; display: block; object-fit: contain; pointer-events: none; filter: drop-shadow(0 8px 12px rgba(0, 0, 0, 0.35)); }
+.pet-character[data-pet="custom"] { animation: pet-breathe calc(3.2s * var(--pet-k, 1)) ease-in-out infinite; }
+
+/* ==== Перетаскиваемая и масштабируемая панель заряда ==== */
+.batterybar { cursor: default; }
+.batterybar-head { cursor: grab; user-select: none; -webkit-user-select: none; }
+.batterybar-head:active { cursor: grabbing; }
+.batterybar-grip { position: absolute; right: 4px; bottom: 4px; width: 16px; height: 16px; cursor: nwse-resize; opacity: 0.55; background: linear-gradient(135deg, transparent 0 42%, #94a1c0 42% 52%, transparent 52% 62%, #94a1c0 62% 72%, transparent 72%); border-radius: 4px; }
+.batterybar-grip:hover { opacity: 0.95; }
+
+/* ==== Компактная группировка разделов и вкладок ==== */
+.nav { overflow-y: auto; overflow-x: hidden; gap: 1px; padding-right: 2px; scrollbar-width: thin; }
+.nav-group { display: flex; flex-direction: column; gap: 1px; margin-bottom: 5px; }
+.nav-group:last-child { margin-bottom: 0; }
+.nav-group-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 10px 3px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--text);
+  opacity: 1;
+  user-select: none;
+  white-space: nowrap;
+}
+.nav-group-title::before {
+  content: "";
+  width: 3px;
+  height: 11px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--accent, #8b5cf6), var(--accent2, var(--accent-2, #22d3ee)));
+  box-shadow: 0 0 8px rgba(139, 92, 246, 0.65);
+  flex: none;
+}
+.nav .nav-item { padding: 6px 10px; font-size: 13px; gap: 9px; border-radius: 9px; }
+.nav .nav-item .nav-ico { width: 18px; font-size: 14px; }
+
+.settings-tabs.settings-tabs-grouped {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding-bottom: 10px;
+  margin: -4px 0 14px;
+  border-bottom: 1px solid var(--border);
+}
+.settings-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 12px;
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+}
+.settings-group:last-child { border-right: 0; padding-right: 0; }
+.settings-group-title {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  opacity: 0.6;
+  white-space: nowrap;
+}
+.settings-group-tabs { display: inline-flex; flex-wrap: wrap; gap: 5px; }
+.settings-tabs-grouped .settings-tab { padding: 5px 10px; font-size: 12px; }
+
+/* ==== Здоровье ПК ==== */
+.health-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 10px 0; }
+.health-tile { padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border, rgba(116, 139, 255, 0.22)); background: rgba(255, 255, 255, 0.03); }
+.health-tile-label { font-size: 11px; color: var(--text-dim, #94a1c0); text-transform: uppercase; letter-spacing: 0.04em; }
+.health-tile-value { font-size: 20px; font-weight: 700; margin-top: 3px; }
+.health-tile-sub { font-size: 11px; color: var(--text-dim, #94a1c0); margin-top: 2px; }

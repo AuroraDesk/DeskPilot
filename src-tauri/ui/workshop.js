@@ -33,11 +33,13 @@
     "animations", "backdrop", "zoom", "use_windows_accent", "search_autohide",
   ];
   const KIND_LABEL = { theme: "Тема", macros: "Макросы", wallpaper: "Обои" };
+  const CAT_LABEL = { other: "Другое", work: "Работа", study: "Учёба", games: "Игры", creative: "Творчество", utilities: "Утилиты" };
 
-  const state = { loaded: false, loading: false, pending: false, items: [], q: "", sort: "new" };
+  const state = { loaded: false, loading: false, pending: false, items: [], q: "", sort: "new", kind: "" };
   const els = {
     status: $("#ws-status"),
     search: $("#ws-search"),
+    kind: $("#ws-kind"),
     sort: $("#ws-sort"),
     refresh: $("#ws-refresh"),
     openSite: $("#ws-open-site"),
@@ -51,6 +53,7 @@
     pubTitle: $("#ws-pub-title"),
     pubAuthor: $("#ws-pub-author"),
     pubTags: $("#ws-pub-tags"),
+    pubCategory: $("#ws-pub-category"),
     pubDesc: $("#ws-pub-desc"),
     pubLicense: $("#ws-pub-license"),
     pubLicenseLabel: $("#ws-pub-license-label"),
@@ -98,7 +101,9 @@
     els.list.innerHTML = items.map((item) => {
       const kind = KIND_LABEL[item.kind] || item.kind_label || item.kind || "";
       const desc = item.description ? esc(String(item.description).slice(0, 300)) : "Без описания";
-      const tags = (Array.isArray(item.tags) ? item.tags : []).slice(0, 4).map((t) => `<span class="ws-tag">#${esc(t)}</span>`).join("");
+      const catRaw = item.category ? String(item.category) : "";
+      const cat = catRaw ? `<span class="ws-tag">${esc(CAT_LABEL[catRaw] || catRaw)}</span>` : "";
+      const tags = cat + (Array.isArray(item.tags) ? item.tags : []).slice(0, 4).map((t) => `<span class="ws-tag">#${esc(t)}</span>`).join("");
       const ratingAvg = Number(item.rating_avg) || 0;
       const ratingCount = Number(item.rating_count) || 0;
       const ratingText = ratingCount ? `${ratingAvg.toFixed(1)} (${ratingCount})` : "—";
@@ -127,7 +132,7 @@
     try {
       const res = await invoke("cmd_workshop_list", {
         app: "deskpilot",
-        kind: null,
+        kind: state.kind || null,
         sort: state.sort,
         q: state.q || null,
         limit: 30,
@@ -251,6 +256,7 @@
       const res = await invoke("cmd_workshop_publish", {
         payload: {
           app: "deskpilot", kind, title, description: desc, author, version: "1.0.0", tags,
+          category: els.pubCategory ? (els.pubCategory.value || "other") : "other",
           license_accepted: true, package_name: safe + ".json", package_base64: b64,
         },
       });
@@ -278,6 +284,7 @@
     if (tab) tab.addEventListener("click", ensureLoaded);
     if (document.getElementById("view-workshop") && document.getElementById("view-workshop").classList.contains("active")) ensureLoaded();
     if (els.refresh) els.refresh.addEventListener("click", () => { state.loaded = false; load(); });
+    if (els.kind) els.kind.addEventListener("change", () => { state.kind = els.kind.value || ""; state.loaded = false; load(); });
     if (els.sort) els.sort.addEventListener("change", () => { state.sort = els.sort.value || "new"; state.loaded = false; load(); });
     if (els.search) els.search.addEventListener("input", () => {
       clearTimeout(searchTimer);

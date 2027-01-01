@@ -1,6 +1,6 @@
 [package]
 name = "deskpilot"
-version = "2.0.0"
+version = "2.0.1"
 description = "Локальный помощник рабочего стола для Windows: командная палитра и умный органайзер файлов."
 authors = ["Aurora Desk"]
 edition = "2021"
@@ -46,6 +46,7 @@ anyhow = "1"
 regex = "1"
 winreg = "0.52"
 tracing = "0.1"
+windows-future = "0.3"
 windows = { version = "0.62", features = [
   "Win32_System_Search",
   "Win32_System_Com",
@@ -59,6 +60,8 @@ windows = { version = "0.62", features = [
   "Win32_NetworkManagement_IpHelper",
   "Win32_NetworkManagement_Ndis",
   "Win32_System_LibraryLoader",
+  "Win32_Devices_HumanInterfaceDevice",
+  "Win32_Devices_DeviceAndDriverInstallation",
   "Win32_System_DataExchange",
   "Win32_System_Memory",
   "Win32_System_Power",
@@ -66,6 +69,10 @@ windows = { version = "0.62", features = [
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
+  "Win32_Media_Audio",
+  "Win32_Media_Audio_Endpoints",
+  "Media",
+  "Media_Control",
   "Win32_UI_WindowsAndMessaging",
   "Win32_UI_HiDpi",
   "Win32_System_TaskScheduler",
@@ -80,6 +87,9 @@ windows = { version = "0.62", features = [
   "Media_Ocr",
   "Storage",
   "Storage_Streams",
+  "Devices_Bluetooth",
+  "Devices_Bluetooth_GenericAttributeProfile",
+  "Devices_Enumeration",
 ] }
 deskpilot-wasm-plugins = { path = "../crates/deskpilot-wasm-plugins" }
 

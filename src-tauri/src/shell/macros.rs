@@ -680,6 +680,7 @@ pub fn start_hooks() {}
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 pub fn set_app_handle(app: AppHandle) { let _ = APP_HANDLE.set(app); }
 fn notify_finished(title: &str, body: &str) {
+    crate::shell::widgets::feed_push("Макрос", &format!("{title} — {body}"));
     if let Some(app) = APP_HANDLE.get() {
         use tauri_plugin_notification::NotificationExt;
         let _ = app.notification().builder().title(title).body(body).show();
@@ -934,11 +935,17 @@ fn playback_loop(db_path: Option<PathBuf>, macro_id: i64, macro_name: String, ev
                     }
                     MacroEvent::OpenUrl { url, .. } => {
                         let u = expand_vars(url, &vars);
-                        let _ = Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", &u]).spawn();
+                        let mut cmd = Command::new("rundll32.exe");
+                        cmd.args(["url.dll,FileProtocolHandler", &u]);
+                        crate::shell::hide_console(&mut cmd);
+                        let _ = cmd.spawn();
                     }
                     MacroEvent::Launch { path, .. } => {
                         let p = expand_vars(path, &vars);
-                        let _ = Command::new("cmd").args(["/C", "start", "", &p]).spawn();
+                        let mut cmd = Command::new("cmd");
+                        cmd.args(["/C", "start", "", &p]);
+                        crate::shell::hide_console(&mut cmd);
+                        let _ = cmd.spawn();
                     }
                     MacroEvent::FocusWindow { title, .. } => { win::focus_window(&expand_vars(title, &vars)); }
                     MacroEvent::SetVar { name, value, .. } => { vars.insert(name.clone(), expand_vars(value, &vars)); }
@@ -1294,7 +1301,10 @@ pub fn cmd_macro_open_folder(state: State<'_, Arc<AppState>>, path: Option<Strin
     });
     #[cfg(windows)]
     {
-        let _ = Command::new("explorer.exe").arg(&target).spawn();
+        let mut cmd = Command::new("explorer.exe");
+        cmd.arg(&target);
+        crate::shell::hide_console(&mut cmd);
+        let _ = cmd.spawn();
         true
     }
     #[cfg(not(windows))]

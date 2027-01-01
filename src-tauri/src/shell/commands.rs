@@ -12,6 +12,8 @@ use crate::data::AppState;
 use crate::shell::panel;
 
 fn toast<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str) {
+    let source = if body.contains("ндекс") || body.contains("айдено") || body.contains("айлы") { "Индекс" } else { "DeskPilot" };
+    crate::shell::widgets::feed_push(source, &format!("{title} — {body}"));
     let _ = app.notification().builder().title(title).body(body).show();
 }
 
@@ -169,31 +171,31 @@ fn ocr_screenshot_in_background<R: Runtime>(app: &AppHandle<R>, image_path: &str
 pub fn run<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<(), String> {
     match id {
         "sleep" => {
-            std::process::Command::new("rundll32.exe")
-                .args(["powrprof.dll,SetSuspendState", "0,1,0"])
-                .spawn()
-                .map_err(|e| e.to_string())?;
+            let mut cmd = std::process::Command::new("rundll32.exe");
+            cmd.args(["powrprof.dll,SetSuspendState", "0,1,0"]);
+            crate::shell::hide_console(&mut cmd);
+            cmd.spawn().map_err(|e| e.to_string())?;
             Ok(())
         }
         "lock" => {
-            std::process::Command::new("rundll32.exe")
-                .args(["user32.dll,LockWorkStation"])
-                .spawn()
-                .map_err(|e| e.to_string())?;
+            let mut cmd = std::process::Command::new("rundll32.exe");
+            cmd.args(["user32.dll,LockWorkStation"]);
+            crate::shell::hide_console(&mut cmd);
+            cmd.spawn().map_err(|e| e.to_string())?;
             Ok(())
         }
         "reboot" => {
-            std::process::Command::new("shutdown")
-                .args(["/r", "/t", "0"])
-                .spawn()
-                .map_err(|e| e.to_string())?;
+            let mut cmd = std::process::Command::new("shutdown");
+            cmd.args(["/r", "/t", "0"]);
+            crate::shell::hide_console(&mut cmd);
+            cmd.spawn().map_err(|e| e.to_string())?;
             Ok(())
         }
         "shutdown" => {
-            std::process::Command::new("shutdown")
-                .args(["/s", "/t", "0"])
-                .spawn()
-                .map_err(|e| e.to_string())?;
+            let mut cmd = std::process::Command::new("shutdown");
+            cmd.args(["/s", "/t", "0"]);
+            crate::shell::hide_console(&mut cmd);
+            cmd.spawn().map_err(|e| e.to_string())?;
             Ok(())
         }
         "clean_temp" => {

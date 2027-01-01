@@ -11,10 +11,15 @@ const TRAY_ICON: &[u8] = include_bytes!("../../icons/deskpilot.png");
 pub fn init_tray<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
     let show_window = MenuItem::with_id(app, "show_window", "Открыть DeskPilot", true, None::<&str>)?;
     let open_palette = MenuItem::with_id(app, "open_palette", "Палитра поиска", true, None::<&str>)?;
+    let battery_item = MenuItem::with_id(app, "battery_bar", "Заряд устройств", true, None::<&str>)?;
+    let pet_item = MenuItem::with_id(app, "pet_toggle", "Питомец на рабочем столе", true, None::<&str>)?;
     let separator = MenuItem::with_id(app, "sep1", "", false, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
 
-    let menu = Menu::with_items(app, &[&show_window, &open_palette, &separator, &quit])?;
+    let menu = Menu::with_items(
+        app,
+        &[&show_window, &open_palette, &battery_item, &pet_item, &separator, &quit],
+    )?;
 
     let image = tauri::image::Image::from_bytes(TRAY_ICON)
         .map_err(|e| tauri::Error::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
@@ -38,6 +43,8 @@ pub fn init_tray<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open_palette" => hotkey::show_palette(app),
             "show_window" => show_main(app),
+            "battery_bar" => super::battery::toggle_bar(app),
+            "pet_toggle" => super::pet::toggle(app),
             "quit" => {
                 app.exit(0);
             }

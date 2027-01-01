@@ -239,9 +239,10 @@ fn clipboard_write(text: &str) -> std::io::Result<()> {
     let ps = format!(
         "$bytes=[Convert]::FromBase64String('{encoded}');[System.Text.Encoding]::UTF8.GetString($bytes)|Set-Clipboard"
     );
-    Command::new("powershell")
-        .args(["-NoProfile", "-Command", &ps])
-        .output()?;
+    let mut cmd = Command::new("powershell");
+    cmd.args(["-NoProfile", "-Command", &ps]);
+    crate::shell::hide_console(&mut cmd);
+    cmd.output()?;
     Ok(())
 }
 

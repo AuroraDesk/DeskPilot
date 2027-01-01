@@ -17,6 +17,18 @@ pub enum AppTheme {
     System,
 }
 
+/// Сохранённый «свой» питомец (кастомизация или своя картинка).
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PetPreset {
+    pub name: String,
+    pub kind: String,
+    pub body_color: String,
+    pub accent_color: String,
+    pub accessory: String,
+    pub image: String,
+}
+
 /// Пользовательские настройки.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -27,6 +39,8 @@ pub struct AppSettings {
     pub file_extensions: Vec<String>,
     pub rule_interval_hours: u32,
     pub backup_interval_days: u32,
+    /// Автоматически применять правила при появлении новых файлов в папках.
+    pub rules_watch_enabled: bool,
 
     // --- Кастомизация интерфейса ---
     /// Акцентный цвет (пресет): teal | blue | violet | green | amber | rose.
@@ -64,6 +78,8 @@ pub struct AppSettings {
     // --- Плотность, панель, интеграции ---
     /// Плотность интерфейса: normal | compact.
     pub density: String,
+    /// Шрифт интерфейса: system | segoe | georgia | consolas.
+    pub font_family: String,
     /// Прозрачность мини-панели, % (60..100).
     pub panel_opacity: u32,
     /// Позиция мини-панели относительно иконки трея: auto | above | below.
@@ -108,6 +124,12 @@ pub struct AppSettings {
     pub vt_api_key: String,
     /// Предлагать проверку нового файла в «Загрузках» на VirusTotal.
     pub vt_prompt_downloads: bool,
+    /// Расширения файлов, которые не предлагается проверять (например, ".txt").
+    pub vt_exclude_exts: Vec<String>,
+
+    // --- Менеджер паролей ---
+    /// Через сколько секунд очищать буфер после копирования пароля (0 — не очищать).
+    pub pm_clip_clear_secs: u32,
 
     // --- Автообновление ---
     /// URL JSON-манифеста обновлений или GitHub API последнего релиза.
@@ -129,6 +151,55 @@ pub struct AppSettings {
     pub maintenance_enabled: bool,
     pub maintenance_interval_days: u32,
     pub maintenance_last_run: i64,
+
+    // --- Рабочий стол DeskPilot (в стиле iTop Easy Desktop) ---
+    /// Заменить стандартный рабочий стол: скрыть иконки Windows и показать боксы DeskPilot.
+    pub desk_enabled: bool,
+
+    // --- Заряд устройств (BatteryHub) ---
+    /// Мониторинг заряда беспроводных устройств.
+    pub battery_monitor_enabled: bool,
+    /// Показывать компактную панель заряда у панели задач.
+    pub battery_bar_enabled: bool,
+    /// Порог низкого заряда, % (5..50).
+    pub battery_low_threshold: u32,
+    /// Критический порог заряда, % (5..battery_low_threshold).
+    pub battery_critical_threshold: u32,
+    /// Интервал опроса устройств, секунд (30..600).
+    pub battery_poll_secs: u32,
+    /// Размер и позиция компактной панели заряда (логические px; -1 — авто).
+    pub battery_bar_width: u32,
+    pub battery_bar_height: u32,
+    pub battery_bar_x: i32,
+    pub battery_bar_y: i32,
+
+    // --- Питомцы рабочего стола ---
+    /// Питомец виден на рабочем столе.
+    pub pet_enabled: bool,
+    /// Вид питомца: cat | fox | dragon | robot | custom.
+    pub pet_kind: String,
+    /// Масштаб питомца, % (60..140).
+    pub pet_scale: u32,
+    /// Питомец сам гуляет по рабочему столу.
+    pub pet_wander: bool,
+    /// Последняя позиция окна питомца (экранные пиксели; -1 — авто).
+    pub pet_x: i32,
+    pub pet_y: i32,
+    /// Имя питомца.
+    pub pet_name: String,
+    /// Основной цвет и акцент (HEX; пустая строка — из палитры вида).
+    pub pet_body_color: String,
+    pub pet_accent_color: String,
+    /// Аксессуар: none | hat | glasses | crown | bow | headphones.
+    pub pet_accessory: String,
+    /// Путь к своему изображению питомца (для pet_kind = custom).
+    pub pet_image: String,
+    /// Сохранённые «свои» питомцы.
+    pub pet_presets: Vec<PetPreset>,
+    /// Скорость анимации питомца: slow | normal | fast.
+    pub pet_speed: String,
+    /// Звуковые реакции питомца при клике.
+    pub pet_sound: bool,
 }
 
 impl Default for AppSettings {
@@ -149,6 +220,7 @@ impl Default for AppSettings {
             .collect(),
             rule_interval_hours: 1,
             backup_interval_days: 1,
+            rules_watch_enabled: false,
             accent: "teal".into(),
             backdrop: "off".into(),
             animations: true,
@@ -169,6 +241,7 @@ impl Default for AppSettings {
             cursor_color: String::new(),
             cursor_size: 18,
             density: "normal".into(),
+            font_family: "system".into(),
             panel_opacity: 94,
             panel_position: "auto".into(),
             auto_theme: false,
@@ -190,6 +263,8 @@ impl Default for AppSettings {
             hotkey_macro_stop: "Ctrl+Alt+S".into(),
             vt_api_key: String::new(),
             vt_prompt_downloads: true,
+            vt_exclude_exts: Vec::new(),
+            pm_clip_clear_secs: 30,
             update_feed_url: DEFAULT_UPDATE_FEED_URL.into(),
             update_token: String::new(),
             update_auto_check: true,
@@ -199,6 +274,30 @@ impl Default for AppSettings {
             maintenance_enabled: false,
             maintenance_interval_days: 7,
             maintenance_last_run: 0,
+            desk_enabled: false,
+            battery_monitor_enabled: true,
+            battery_bar_enabled: true,
+            battery_low_threshold: 20,
+            battery_critical_threshold: 10,
+            battery_poll_secs: 60,
+            battery_bar_width: 320,
+            battery_bar_height: 54,
+            battery_bar_x: -1,
+            battery_bar_y: -1,
+            pet_enabled: false,
+            pet_kind: "cat".into(),
+            pet_scale: 100,
+            pet_wander: true,
+            pet_x: -1,
+            pet_y: -1,
+            pet_name: String::new(),
+            pet_body_color: String::new(),
+            pet_accent_color: String::new(),
+            pet_accessory: "none".into(),
+            pet_image: String::new(),
+            pet_presets: Vec::new(),
+            pet_speed: "normal".into(),
+            pet_sound: false,
         }
     }
 }
@@ -257,6 +356,9 @@ impl AppSettings {
         if !matches!(self.density.as_str(), "normal" | "compact") {
             self.density = "normal".into();
         }
+        if !matches!(self.font_family.as_str(), "system" | "segoe" | "georgia" | "consolas") {
+            self.font_family = "system".into();
+        }
         if !matches!(self.panel_position.as_str(), "auto" | "above" | "below") {
             self.panel_position = "auto".into();
         }
@@ -274,6 +376,28 @@ impl AppSettings {
         self.hotkey_macro_play = self.hotkey_macro_play.trim().to_string();
         self.hotkey_macro_stop = self.hotkey_macro_stop.trim().to_string();
         self.vt_api_key = self.vt_api_key.trim().to_string();
+        let exts: Vec<String> = self
+            .vt_exclude_exts
+            .iter()
+            .map(|s| {
+                let t = s.trim().to_lowercase();
+                if t.is_empty() || t.starts_with('.') {
+                    t
+                } else {
+                    format!(".{t}")
+                }
+            })
+            .filter(|s| s.len() > 1 && s.len() <= 16)
+            .collect();
+        let mut uniq: Vec<String> = Vec::new();
+        for e in exts {
+            if !uniq.contains(&e) {
+                uniq.push(e);
+            }
+        }
+        uniq.truncate(50);
+        self.vt_exclude_exts = uniq;
+        self.pm_clip_clear_secs = self.pm_clip_clear_secs.min(600);
         self.update_feed_url = self.update_feed_url.trim().chars().take(500).collect();
         if self.update_feed_url == LEGACY_UPDATE_FEED_URL {
             self.update_feed_url = DEFAULT_UPDATE_FEED_URL.into();
@@ -282,6 +406,53 @@ impl AppSettings {
         self.safe_auto_lock_minutes = self.safe_auto_lock_minutes.clamp(1, 240);
         self.safe_pin_hash = self.safe_pin_hash.trim().chars().take(300).collect();
         self.maintenance_interval_days = self.maintenance_interval_days.clamp(1, 90);
+        self.battery_low_threshold = self.battery_low_threshold.clamp(5, 50);
+        self.battery_critical_threshold = self.battery_critical_threshold.clamp(5, self.battery_low_threshold);
+        self.battery_poll_secs = self.battery_poll_secs.clamp(30, 600);
+        self.battery_bar_width = self.battery_bar_width.clamp(220, 720);
+        self.battery_bar_height = self.battery_bar_height.clamp(36, 140);
+        if !matches!(self.pet_kind.as_str(), "cat" | "fox" | "dragon" | "robot" | "custom") {
+            self.pet_kind = "cat".into();
+        }
+        self.pet_scale = self.pet_scale.clamp(60, 140);
+        self.pet_name = self.pet_name.trim().chars().take(32).collect();
+        self.pet_body_color = normalize_hex(&self.pet_body_color);
+        self.pet_accent_color = normalize_hex(&self.pet_accent_color);
+        if !matches!(
+            self.pet_accessory.as_str(),
+            "none" | "hat" | "glasses" | "crown" | "bow" | "headphones"
+        ) {
+            self.pet_accessory = "none".into();
+        }
+        self.pet_image = self.pet_image.trim().chars().take(500).collect();
+        if self.pet_kind == "custom" && self.pet_image.is_empty() {
+            self.pet_kind = "cat".into();
+        }
+        if !matches!(self.pet_speed.as_str(), "slow" | "normal" | "fast") {
+            self.pet_speed = "normal".into();
+        }
+        self.pet_presets.truncate(24);
+        for p in &mut self.pet_presets {
+            p.name = p.name.trim().chars().take(32).collect();
+            if p.name.is_empty() {
+                p.name = "Мой питомец".into();
+            }
+            if !matches!(p.kind.as_str(), "cat" | "fox" | "dragon" | "robot" | "custom") {
+                p.kind = "cat".into();
+            }
+            p.body_color = normalize_hex(&p.body_color);
+            p.accent_color = normalize_hex(&p.accent_color);
+            if !matches!(
+                p.accessory.as_str(),
+                "none" | "hat" | "glasses" | "crown" | "bow" | "headphones"
+            ) {
+                p.accessory = "none".into();
+            }
+            p.image = p.image.trim().chars().take(500).collect();
+            if p.kind == "custom" && p.image.is_empty() {
+                p.kind = "cat".into();
+            }
+        }
         self
     }
 }

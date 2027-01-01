@@ -117,6 +117,7 @@ fn fetch_bytes(
         cmd.arg("-H").arg(format!("Accept: {acc}"));
     }
     cmd.arg(url);
+    crate::shell::hide_console(&mut cmd);
     let out = cmd
         .output()
         .map_err(|e| format!("Не удалось запустить curl: {e}"))?;
@@ -402,6 +403,7 @@ fn download_to_file(
         cmd.arg("-H").arg("Accept: application/octet-stream");
     }
     cmd.arg("-o").arg(dest).arg(url);
+    crate::shell::hide_console(&mut cmd);
     let out = cmd
         .output()
         .map_err(|e| format!("Не удалось запустить curl: {e}"))?;
