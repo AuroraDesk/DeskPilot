@@ -74,7 +74,7 @@ $dist = Join-Path $root "dist"
 & $git add -A
 $st = & $git status --porcelain
 if ($st) {
-  & $git commit -m "release: v$Version - desktop boxes: drag and drop between boxes, tabs, docking, performance"
+  & $git commit -m "release: v$Version"
   if ($LASTEXITCODE -ne 0) { throw "git commit failed" }
 } else {
   Write-Host "No source changes to commit."

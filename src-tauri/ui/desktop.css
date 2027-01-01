@@ -102,8 +102,23 @@ body.item-dragging, body.item-dragging * { cursor: grabbing !important; }
 .desk-box-foot { flex: none; display: flex; align-items: center; gap: 5px; padding: 6px 8px; border-top: 1px solid var(--dp-border-soft); background: rgba(255, 255, 255, 0.03); flex-wrap: wrap; }
 .desk-box-btn { background: var(--dp-chip); border: 1px solid var(--dp-border-soft); color: var(--dp-text); border-radius: 9px; padding: 4px 8px; font-size: 11px; font-weight: 600; cursor: pointer; }
 .desk-box-btn:hover { background: var(--dp-chip-hover); border-color: rgba(116, 139, 255, 0.36); }
-.desk-box-sort { margin-left: auto; font-size: 11px; color: var(--dp-head); display: inline-flex; align-items: center; gap: 4px; }
-.desk-box-sort select { background: var(--dp-panel-solid); color: var(--dp-text); border: 1px solid var(--dp-border-soft); border-radius: 8px; font-size: 11px; padding: 2px 5px; }
+.desk-box-sort { margin-left: auto; font-size: 11px; color: var(--dp-head); display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+
+/* ===== Свои выпадающие списки (не обрезаются окном и боксами) ===== */
+.desk-dd { position: relative; min-width: 0; display: inline-block; vertical-align: middle; }
+.desk-dd-btn { display: inline-flex; align-items: center; justify-content: space-between; gap: 7px; max-width: 100%; background: var(--dp-panel-solid); color: var(--dp-text); border: 1px solid var(--dp-border-soft); border-radius: 8px; font: inherit; font-size: 11px; line-height: 1.4; padding: 2px 6px; cursor: pointer; }
+.desk-dd-btn:hover, .desk-dd-btn.open { border-color: var(--dp-accent-border); }
+.desk-dd-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desk-dd-arrow { flex: none; opacity: 0.75; font-size: 10px; }
+.dm-row .desk-dd { display: block; width: 100%; }
+.dm-row .desk-dd-btn, .dm-inline .desk-dd-btn { width: 100%; padding: 6px 8px; font-size: 12px; border-radius: 9px; background: var(--dp-chip); }
+.dm-inline .desk-dd { flex: 1; min-width: 0; }
+.desk-dd-menu { position: fixed; z-index: 85; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 5px; background: var(--dp-panel-solid); border: 1px solid var(--dp-border); border-radius: 10px; box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55); overflow-y: auto; }
+.desk-dd-menu::-webkit-scrollbar { width: 6px; }
+.desk-dd-menu::-webkit-scrollbar-thumb { background: rgba(116, 139, 255, 0.35); border-radius: 99px; }
+.desk-dd-opt { background: transparent; border: none; color: var(--dp-text); text-align: left; padding: 6px 9px; border-radius: 7px; cursor: pointer; font: 12px/1.25 "Segoe UI", system-ui, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.desk-dd-opt:hover { background: var(--dp-accent-bg); }
+.desk-dd-opt.active { background: rgba(116, 139, 255, 0.22); color: #fff; font-weight: 600; }
 .desk-box-resize { position: absolute; right: 2px; bottom: 2px; width: 14px; height: 14px; cursor: nwse-resize; color: var(--dp-head); opacity: 0.7; }
 .desk-box-resize::after { content: ""; position: absolute; right: 3px; bottom: 3px; width: 7px; height: 7px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; }
 .desk-box.collapsed .desk-box-resize { display: none; }
@@ -351,7 +366,7 @@ body.item-dragging, body.item-dragging * { cursor: grabbing !important; }
 .desk-dlg .dm-actions { margin-top: 6px; }
 
 /* ===== Меню добавления виджетов и всплывающие сообщения ===== */
-.desk-widget-menu { position: fixed; z-index: 30; display: flex; flex-direction: column; gap: 3px; padding: 6px; background: var(--dp-panel-solid); border: 1px solid var(--dp-border); border-radius: 12px; box-shadow: var(--dp-shadow); max-height: calc(100vh - 16px); overflow-y: auto; }
+.desk-widget-menu { position: fixed; z-index: 70; box-sizing: border-box; display: flex; flex-direction: column; gap: 3px; padding: 6px; background: var(--dp-panel-solid); border: 1px solid var(--dp-border); border-radius: 12px; box-shadow: var(--dp-shadow); max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto; }
 .desk-widget-menu button { background: transparent; border: none; color: var(--dp-text); text-align: left; padding: 6px 10px; border-radius: 8px; cursor: pointer; font-size: 12px; font-weight: 600; }
 .desk-widget-menu button:hover { background: var(--dp-accent-bg); }
 .desk-toast { position: fixed; left: 50%; top: 16px; transform: translateX(-50%); z-index: 50; max-width: 70vw; padding: 8px 14px; border-radius: 12px; background: rgba(10, 15, 32, 0.96); border: 1px solid var(--dp-accent-border); color: var(--dp-text); font-size: 12px; box-shadow: var(--dp-shadow); }

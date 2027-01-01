@@ -124,8 +124,129 @@
     return (typeof w.opacity === "number" && isFinite(w.opacity)) ? Math.max(0.35, Math.min(1, w.opacity)) : 0.92;
   }
 
-  function sortOptions(sel) {
-    return SORT_OPTS.map(([v, l]) => '<option value="' + v + '"' + (sel === v ? " selected" : "") + ">" + l + "</option>").join("");
+  const FONTS = [["system", "Системный"], ["segoe", "Segoe UI"], ["georgia", "Georgia"], ["consolas", "Consolas"]];
+
+  function sortLabel(v) {
+    const hit = SORT_OPTS.find(([val]) => val === (v || "name"));
+    return hit ? hit[1] : SORT_OPTS[0][1];
+  }
+  function fontLabel(v) {
+    const hit = FONTS.find(([val]) => val === (v || "system"));
+    return hit ? hit[1] : FONTS[0][1];
+  }
+
+  // ---- Выпадающие списки рабочего стола ----
+  // Системный <select> в окне WebView2 обрезается краем окна/бокса и перекрывает
+  // соседние элементы, поэтому списки рисуются в body (position: fixed) и
+  // позиционируются с замером реального размера и ограничением по краям окна.
+  let ddOpenBtn = null;
+
+  function ddHtml(kind, value, label, extra) {
+    return '<div class="desk-dd"><button type="button" class="desk-dd-btn" data-dd-toggle="' + esc(kind) + '" data-dd-value="' + esc(value) + '"' + (extra || "") + ' aria-haspopup="listbox" aria-expanded="false">' +
+      '<span class="desk-dd-label">' + esc(label) + '</span><span class="desk-dd-arrow">▾</span></button></div>';
+  }
+
+  function ddOptionsFor(btn) {
+    const kind = btn.dataset.ddToggle;
+    if (kind === "sort") return SORT_OPTS.slice();
+    if (kind === "font") return FONTS.slice();
+    if (kind === "merge") {
+      const boxId = btn.dataset.ddBox || "";
+      const cur = doc.boxes.find((x) => x.id === boxId);
+      const page = cur ? cur.page : activePage();
+      return doc.boxes.filter((o) => o.id !== boxId && o.page === page && !o.private).map((o) => [o.id, o.name]);
+    }
+    return [];
+  }
+
+  function ensureDdMenu() {
+    let m = $("#desk-dd-menu");
+    if (!m) {
+      m = document.createElement("div");
+      m.id = "desk-dd-menu";
+      m.className = "desk-dd-menu";
+      m.hidden = true;
+      document.body.appendChild(m);
+    }
+    return m;
+  }
+
+  function closeDeskDropdown() {
+    const m = $("#desk-dd-menu");
+    if (m) m.hidden = true;
+    if (ddOpenBtn) {
+      ddOpenBtn.classList.remove("open");
+      ddOpenBtn.setAttribute("aria-expanded", "false");
+      ddOpenBtn = null;
+    }
+  }
+
+  // Ставит всплывающий элемент рядом с якорем так, чтобы он целиком помещался в окне.
+  function positionFloating(el, anchorRect, opts) {
+    opts = opts || {};
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const gap = opts.gap == null ? 6 : opts.gap;
+    const margin = opts.margin == null ? 8 : opts.margin;
+    const minH = opts.minH || 80;
+    const maxW = Math.max(120, vw - margin * 2);
+    let w = el.offsetWidth;
+    if (opts.matchWidth) w = Math.max(w, anchorRect.width);
+    w = Math.min(Math.max(w, 120), maxW);
+    el.style.width = Math.round(w) + "px";
+    el.style.maxHeight = "none";
+    const natural = el.scrollHeight + 2; // + рамка 1px сверху и снизу (border-box)
+    const spaceBelow = Math.max(0, vh - anchorRect.bottom - gap - margin);
+    const spaceAbove = Math.max(0, anchorRect.top - gap - margin);
+    let above = opts.preferAbove != null ? opts.preferAbove : (spaceAbove >= spaceBelow);
+    if (above && spaceAbove < Math.min(natural, minH) && spaceBelow > spaceAbove) above = false;
+    if (!above && spaceBelow < Math.min(natural, minH) && spaceAbove > spaceBelow) above = true;
+    const space = above ? spaceAbove : spaceBelow;
+    const maxH = Math.max(40, Math.min(natural, Math.max(40, Math.min(space, vh - margin * 2))));
+    el.style.maxHeight = Math.round(maxH) + "px";
+    const h = Math.min(natural, maxH);
+    const left = Math.max(margin, Math.min(vw - w - margin, anchorRect.left));
+    let top = above ? (anchorRect.top - gap - h) : (anchorRect.bottom + gap);
+    top = Math.max(margin, Math.min(vh - h - margin, top));
+    el.style.left = Math.round(left) + "px";
+    el.style.top = Math.round(top) + "px";
+    return { width: w, height: h, above: above };
+  }
+
+  function openDeskDropdown(btn) {
+    const menu = ensureDdMenu();
+    if (ddOpenBtn === btn && !menu.hidden) { closeDeskDropdown(); return; }
+    closeDeskDropdown();
+    const options = ddOptionsFor(btn);
+    if (!options.length) return;
+    const cur = btn.dataset.ddValue || options[0][0];
+    menu.innerHTML = options.map(([v, label]) =>
+      '<button type="button" class="desk-dd-opt' + (v === cur ? " active" : "") + '" data-dd-opt="' + esc(v) + '" role="option" aria-selected="' + (v === cur ? "true" : "false") + '">' + esc(label) + "</button>"
+    ).join("");
+    menu.style.left = "0px";
+    menu.style.top = "0px";
+    menu.hidden = false;
+    btn.classList.add("open");
+    btn.setAttribute("aria-expanded", "true");
+    ddOpenBtn = btn;
+    positionFloating(menu, btn.getBoundingClientRect(), { gap: 4, margin: 8, matchWidth: true, minH: 96 });
+    const act = menu.querySelector(".desk-dd-opt.active");
+    if (act && act.scrollIntoView) act.scrollIntoView({ block: "nearest" });
+  }
+
+  async function pickDeskDropdown(optEl) {
+    const btn = ddOpenBtn;
+    if (!btn || !optEl) return;
+    const v = optEl.dataset.ddOpt || "";
+    const kind = btn.dataset.ddToggle;
+    const inModal = !!btn.closest("#desk-modal");
+    btn.dataset.ddValue = v;
+    const lbl = btn.querySelector(".desk-dd-label");
+    if (lbl) lbl.textContent = optEl.textContent || "";
+    closeDeskDropdown();
+    if (kind === "sort" && !inModal && btn.dataset.ddBox) {
+      const b = doc.boxes.find((x) => x.id === btn.dataset.ddBox);
+      if (b) { b.sort = v || "name"; await saveAndRender(); }
+    }
   }
 
   function kindFromExt(ext) {
@@ -590,7 +711,8 @@
     return '<div class="desk-item" data-id="' + esc(it.id) + '">' +
       '<span class="desk-item-ico">' + iconContent(it.path, it.kind) + "</span>" +
       '<span class="desk-item-name' + (it.missing ? " missing" : "") + '" data-open="' + esc(it.id) + '" title="' + esc(it.path) + '">' + esc(it.name) + "</span>" +
-      '<button class="desk-box-ico danger" data-item-remove="' + esc(it.id) + '" title="Убрать из бокса" type="button">✕</button>' +
+      (it.missing ? "" : '<button class="desk-box-ico danger" data-item-delete="' + esc(it.id) + '" title="Удалить файл с рабочего стола (в корзину)" type="button">🗑</button>') +
+      '<button class="desk-box-ico danger" data-item-remove="' + esc(it.id) + '" title="Убрать из бокса (вернуть на рабочий стол)" type="button">✕</button>' +
     "</div>";
   }
 
@@ -621,7 +743,7 @@
           '<div class="desk-box-foot">' +
             '<button class="desk-box-btn" data-box-addfile="' + esc(b.id) + '" type="button" title="Добавить файл с диска">＋ Файл</button>' +
             '<button class="desk-box-btn" data-box-addportal="' + esc(b.id) + '" type="button" title="Преобразовать папку в портал">＋ Портал</button>' +
-            '<label class="desk-box-sort">Сорт. <select data-box-sort="' + esc(b.id) + '">' + sortOptions(b.sort) + "</select></label>" +
+            '<div class="desk-box-sort">Сорт. ' + ddHtml("sort", b.sort || "name", sortLabel(b.sort), ' data-dd-box="' + esc(b.id) + '"') + "</div>" +
           "</div>";
       }
       const tabsHtml = (!locked && b.tabs.length > 1) ? '<div class="desk-box-tabs">' +
@@ -908,6 +1030,20 @@
         } catch (err) { toast(errText(err)); }
         return;
       }
+      const delItem = t.closest("[data-item-delete]");
+      if (delItem) {
+        const it = doc.items.find((i) => i.id === delItem.dataset.itemDelete);
+        if (!it || it.portal) return;
+        if (!(await askConfirm("Удалить «" + it.name + "» с рабочего стола? Файл или папка будет перемещён в корзину."))) return;
+        try {
+          await invoke("cmd_desk_fs_delete", { path: it.path });
+          expandedPortals.delete(it.id);
+          const st = await invoke("cmd_desk_state");
+          if (st) applyState(st); else await loadState();
+          toast("Удалено в корзину: " + it.name);
+        } catch (err) { toast(errText(err)); }
+        return;
+      }
       const addFile = t.closest("[data-box-addfile]");
       if (addFile) {
         try { const st = await invoke("cmd_desk_add_file", { boxId: addFile.dataset.boxAddfile }); if (st) applyState(st); }
@@ -962,12 +1098,6 @@
       if (name === null) return;
       b.name = String(name).trim().slice(0, 60) || b.name;
       await saveAndRender();
-    });
-    wrap.addEventListener("change", async (e) => {
-      const sel = e.target.closest("[data-box-sort]");
-      if (!sel) return;
-      const b = doc.boxes.find((x) => x.id === sel.dataset.boxSort);
-      if (b) { b.sort = sel.value || "name"; await saveAndRender(); }
     });
   }
 
@@ -1128,7 +1258,7 @@
     modalBoxId = boxId;
     const modal = $("#desk-modal");
     $("#desk-modal-title").textContent = "Настройки бокса: " + b.name;
-    const fonts = [["system", "Системный"], ["segoe", "Segoe UI"], ["georgia", "Georgia"], ["consolas", "Consolas"]];
+    closeDeskDropdown();
     const body = $("#desk-modal-body");
     body.innerHTML =
       '<div class="dm-row"><label>Название</label><input id="dm-name" class="dm-input" maxlength="60" value="' + esc(b.name) + '" /></div>' +
@@ -1139,9 +1269,9 @@
       '<div class="dm-row"><label>Прозрачность: <span id="dm-op-val">' + Math.round((b.opacity == null ? 0.88 : b.opacity) * 100) + '%</span></label>' +
         '<input id="dm-opacity" type="range" min="35" max="100" value="' + Math.round((b.opacity == null ? 0.88 : b.opacity) * 100) + '" /></div>' +
       '<div class="dm-row"><label>Цвет акцента</label><input id="dm-color" type="color" value="' + esc(b.color || "#1e293b") + '" /></div>' +
-      '<div class="dm-row"><label>Шрифт</label><select id="dm-font" class="dm-input">' + fonts.map((f) => '<option value="' + f[0] + '"' + (b.font === f[0] ? " selected" : "") + ">" + f[1] + "</option>").join("") + "</select></div>" +
+      '<div class="dm-row"><label>Шрифт</label>' + ddHtml("font", b.font || "system", fontLabel(b.font), ' data-dd-modal="1"') + "</div>" +
       '<div class="dm-row"><label>Размер шрифта, px</label><input id="dm-fsize" class="dm-input" type="number" min="10" max="28" value="' + (b.font_size || 13) + '" /></div>' +
-      '<div class="dm-row"><label>Сортировка</label><select id="dm-sort" class="dm-input">' + sortOptions(b.sort) + "</select></div>" +
+      '<div class="dm-row"><label>Сортировка</label>' + ddHtml("sort", b.sort || "name", sortLabel(b.sort), ' data-dd-modal="1"') + "</div>" +
       '<div class="dm-row"><label>Вкладки бокса</label>' +
         '<div class="dm-tabs-list" id="dm-tabs-list">' + ensureBoxTabs(b).tabs.map((t) =>
           '<div class="dm-tab-row"><input class="dm-input" data-dm-tab-id="' + esc(t.id) + '" maxlength="40" value="' + esc(t.name) + '" />' +
@@ -1153,9 +1283,8 @@
         const others = doc.boxes.filter((o) => o.id !== b.id && o.page === b.page && !o.private);
         if (!others.length || (b.private && !unlocked.has(b.id))) return "";
         return '<div class="dm-row"><label>Объединить с боксом</label>' +
-          '<div class="dm-inline"><select id="dm-merge-sel" class="dm-input">' +
-          others.map((o) => '<option value="' + esc(o.id) + '">' + esc(o.name) + "</option>").join("") +
-          '</select><button class="btn btn-mini" id="dm-merge-btn" type="button">Объединить</button></div>' +
+          '<div class="dm-inline">' + ddHtml("merge", others[0].id, others[0].name, ' data-dd-box="' + esc(b.id) + '" data-dd-modal="1"') +
+          '<button class="btn btn-mini" id="dm-merge-btn" type="button">Объединить</button></div>' +
           '<div class="dm-note">Выбранный бокс станет вкладкой этого бокса, а его файлы переедут сюда.</div></div>';
       })() +
       '<div class="dm-row dm-private">' + (b.private
@@ -1222,9 +1351,10 @@
     });
     const mergeBtn = $("#dm-merge-btn");
     if (mergeBtn) mergeBtn.addEventListener("click", async () => {
-      const sel = $("#dm-merge-sel");
-      const otherId = sel && sel.value;
+      const sel = $("#desk-modal-body [data-dd-toggle='merge']");
+      const otherId = sel && sel.dataset.ddValue;
       if (!otherId) return;
+      closeDeskDropdown();
       syncModalTabNames(boxId);
       await mergeBoxesInto(boxId, otherId);
     });
@@ -1239,9 +1369,11 @@
       b.h = Math.max(120, Math.min(2000, parseInt(($("#dm-h") || {}).value, 10) || b.h || 300));
       b.opacity = Math.max(0.35, Math.min(1, (parseInt(($("#dm-opacity") || {}).value, 10) || 88) / 100));
       b.color = ($("#dm-color") || {}).value || b.color;
-      b.font = ($("#dm-font") || {}).value || "system";
+      const fontBtn = $("#desk-modal-body [data-dd-toggle='font']");
+      const sortBtn = $("#desk-modal-body [data-dd-toggle='sort']");
+      b.font = (fontBtn && fontBtn.dataset.ddValue) || "system";
       b.font_size = Math.max(10, Math.min(28, parseInt(($("#dm-fsize") || {}).value, 10) || 13));
-      b.sort = ($("#dm-sort") || {}).value || "name";
+      b.sort = (sortBtn && sortBtn.dataset.ddValue) || "name";
     }
     await closeModal();
     await saveAndRender();
@@ -1884,12 +2016,14 @@
     const menu = $("#desk-widget-menu");
     if (!menu) return;
     if (!menu.hidden) { menu.hidden = true; return; }
+    closeDeskDropdown();
     const kinds = Object.keys(WIDGET_NAMES);
     menu.innerHTML = kinds.map((k) => '<button type="button" data-w-add="' + k + '">' + WIDGET_NAMES[k] + "</button>").join("");
-    const r = anchor.getBoundingClientRect();
-    menu.style.left = Math.max(8, Math.min(window.innerWidth - 200, r.left)) + "px";
-    menu.style.top = Math.max(8, r.top - kinds.length * 32 - 24) + "px";
+    menu.style.left = "0px";
+    menu.style.top = "0px";
+    menu.style.maxHeight = "none";
     menu.hidden = false;
+    positionFloating(menu, anchor.getBoundingClientRect(), { gap: 6, margin: 8, preferAbove: true, minH: 140 });
     menu.querySelectorAll("[data-w-add]").forEach((btn) => btn.addEventListener("click", async (e) => {
       e.stopPropagation();
       menu.hidden = true;
@@ -1997,6 +2131,7 @@
   function render() {
     if (!doc) return;
     if (dragHolds > 0) { pendingRender = true; return; }
+    closeDeskDropdown();
     document.body.classList.toggle("desk-hidden-mode", hiddenAll);
     renderBar();
     renderFree();
@@ -2018,15 +2153,38 @@
     if (modal) modal.addEventListener("mousedown", (e) => { if (e.target === modal) closeModal(); });
     document.addEventListener("keydown", async (e) => {
       if (e.key === "Escape") {
-        if (modal && !modal.hidden) { closeModal(); return; }
+        if (ddOpenBtn) { closeDeskDropdown(); return; }
         const menu = $("#desk-widget-menu");
-        if (menu && !menu.hidden) menu.hidden = true;
+        if (menu && !menu.hidden) { menu.hidden = true; return; }
+        if (modal && !modal.hidden) { closeModal(); return; }
       }
     });
     document.addEventListener("mousedown", (e) => {
       const menu = $("#desk-widget-menu");
       if (menu && !menu.hidden && !e.target.closest("#desk-widget-menu") && !e.target.closest("#desk-widget-add")) menu.hidden = true;
     });
+    // Выпадающие списки: открытие по клику на кнопку, выбор пункта, закрытие по клику вне меню.
+    document.addEventListener("click", (e) => {
+      const t = e.target;
+      if (!t || !t.closest) return;
+      if (t.closest("#desk-dd-menu")) {
+        const opt = t.closest("[data-dd-opt]");
+        if (opt) { e.preventDefault(); pickDeskDropdown(opt); }
+        return;
+      }
+      const toggle = t.closest("[data-dd-toggle]");
+      if (toggle) { e.preventDefault(); openDeskDropdown(toggle); return; }
+      if (ddOpenBtn) closeDeskDropdown();
+    });
+    window.addEventListener("resize", () => {
+      closeDeskDropdown();
+      const wm = $("#desk-widget-menu");
+      if (wm) wm.hidden = true;
+    });
+    document.addEventListener("scroll", (e) => {
+      if (e.target && e.target.id === "desk-dd-menu") return;
+      if (ddOpenBtn) closeDeskDropdown();
+    }, true);
     // Окно рабочего стола неактивно (лежит под окнами), поэтому при фокусе в поле ввода
     // временно активируем его, а после выхода из поля возвращаем вниз. Счётчик удержаний
     // не даёт фокусу поля «уронить» окно посреди перетаскивания.
