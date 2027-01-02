@@ -29,6 +29,18 @@ pub struct PetPreset {
     pub image: String,
 }
 
+/// Пользовательский AI-агент (OpenAI-совместимый API по ключу).
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct AiAgent {
+    pub id: String,
+    pub name: String,
+    pub base_url: String,
+    pub model: String,
+    pub api_key: String,
+    pub system_prompt: String,
+}
+
 /// Пользовательские настройки.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -234,6 +246,22 @@ pub struct AppSettings {
     pub tts_provider: String,
     /// Голос SpeechKit (alena, ermil, filipp, jane…).
     pub tts_voice: String,
+    /// Движок распознавания речи: yandex (SpeechKit) | whisper (локальный whisper.cpp).
+    pub stt_engine: String,
+    /// Язык распознавания whisper.cpp (ru, en, auto…).
+    pub stt_lang: String,
+    /// Путь к whisper-cli.exe (whisper.cpp).
+    pub whisper_exe: String,
+    /// Путь к модели whisper.cpp (ggml-*.bin).
+    pub whisper_model: String,
+    /// Путь к piper.exe (локальный синтез речи Piper).
+    pub piper_exe: String,
+    /// Путь к голосу Piper (*.onnx).
+    pub piper_model: String,
+    /// Свои AI-агенты по API-ключу (OpenAI-совместимые).
+    pub ai_agents: Vec<AiAgent>,
+    /// Активный AI-агент голосового режима (id; пусто — встроенный провайдер).
+    pub ai_agent: String,
 }
 
 impl Default for AppSettings {
@@ -347,6 +375,14 @@ impl Default for AppSettings {
             stt_api_key: String::new(),
             tts_provider: "auto".into(),
             tts_voice: String::new(),
+            stt_engine: "yandex".into(),
+            stt_lang: "ru".into(),
+            whisper_exe: String::new(),
+            whisper_model: String::new(),
+            piper_exe: String::new(),
+            piper_model: String::new(),
+            ai_agents: Vec::new(),
+            ai_agent: String::new(),
         }
     }
 }
@@ -439,10 +475,52 @@ impl AppSettings {
         self.ai_folder_id = self.ai_folder_id.trim().to_string();
         self.ai_system_prompt = self.ai_system_prompt.trim().chars().take(2000).collect();
         self.stt_api_key = self.stt_api_key.trim().to_string();
-        if !matches!(self.tts_provider.as_str(), "auto" | "windows" | "yandex") {
+        if !matches!(self.tts_provider.as_str(), "auto" | "windows" | "yandex" | "piper") {
             self.tts_provider = "auto".into();
         }
         self.tts_voice = self.tts_voice.trim().chars().take(40).collect();
+        if !matches!(self.stt_engine.as_str(), "yandex" | "whisper") {
+            self.stt_engine = "yandex".into();
+        }
+        self.stt_lang = self.stt_lang.trim().chars().take(10).collect();
+        if self.stt_lang.is_empty() {
+            self.stt_lang = "ru".into();
+        }
+        self.whisper_exe = self.whisper_exe.trim().chars().take(500).collect();
+        self.whisper_model = self.whisper_model.trim().chars().take(500).collect();
+        self.piper_exe = self.piper_exe.trim().chars().take(500).collect();
+        self.piper_model = self.piper_model.trim().chars().take(500).collect();
+        self.ai_agent = self.ai_agent.trim().chars().take(80).collect();
+        let mut agents: Vec<AiAgent> = Vec::new();
+        let mut seen_ids: Vec<String> = Vec::new();
+        for a in self.ai_agents.into_iter().take(30) {
+            let mut a = a;
+            a.id = a.id.trim().chars().take(80).collect();
+            a.name = a.name.trim().chars().take(80).collect();
+            a.base_url = a.base_url.trim().trim_end_matches('/').chars().take(400).collect();
+            a.model = a.model.trim().chars().take(100).collect();
+            a.api_key = a.api_key.trim().chars().take(600).collect();
+            a.system_prompt = a.system_prompt.trim().chars().take(2000).collect();
+            if a.name.is_empty() && a.base_url.is_empty() {
+                continue;
+            }
+            if a.name.is_empty() {
+                a.name = if a.model.is_empty() { "AI-агент".into() } else { a.model.clone() };
+            }
+            if a.id.is_empty() || seen_ids.contains(&a.id) {
+                let base = if a.id.is_empty() { format!("agent-{}", agents.len() + 1) } else { a.id.clone() };
+                let mut id = base.clone();
+                let mut n = 1;
+                while seen_ids.contains(&id) {
+                    n += 1;
+                    id = format!("{base}-{n}");
+                }
+                a.id = id;
+            }
+            seen_ids.push(a.id.clone());
+            agents.push(a);
+        }
+        self.ai_agents = agents;
         self.vt_api_key = self.vt_api_key.trim().to_string();
         let exts: Vec<String> = self
             .vt_exclude_exts
@@ -577,5 +655,66 @@ mod tests {
         assert_eq!(s2.music_source, "loopback");
         assert_eq!(s2.ai_provider, "openai");
         assert_eq!(s2.tts_provider, "auto");
+    }
+
+    #[test]
+    fn local_voice_engines_and_agents_are_sanitized() {
+        let s = AppSettings::default();
+        assert_eq!(s.stt_engine, "yandex");
+        assert_eq!(s.stt_lang, "ru");
+        assert!(s.ai_agents.is_empty());
+        assert!(s.ai_agent.is_empty());
+        // Старые настройки без новых полей получают значения по умолчанию.
+        let old = r#"{"hotkey":"Ctrl+Space","theme":"Dark"}"#;
+        let parsed: AppSettings = serde_json::from_str(old).unwrap();
+        assert_eq!(parsed.stt_engine, "yandex");
+        assert_eq!(parsed.stt_lang, "ru");
+        assert!(parsed.ai_agents.is_empty());
+
+        let mut s2 = AppSettings::default();
+        s2.stt_engine = "whisper".into();
+        s2.tts_provider = "piper".into();
+        s2.stt_lang = "".into();
+        s2.whisper_exe = "  C:\\whisper\\whisper-cli.exe  ".into();
+        s2.ai_agent = " a1 ".into();
+        s2.ai_agents = vec![
+            AiAgent {
+                id: "".into(),
+                name: " Мой агент ".into(),
+                base_url: " https://api.example.com/v1/ ".into(),
+                model: " gpt-4o-mini ".into(),
+                api_key: " sk-test ".into(),
+                system_prompt: " Будь краток ".into(),
+            },
+            AiAgent {
+                id: "".into(),
+                name: "Второй".into(),
+                base_url: "https://api2.example.com/v1".into(),
+                model: "m2".into(),
+                api_key: "".into(),
+                system_prompt: "".into(),
+            },
+            AiAgent { id: "".into(), name: "".into(), base_url: "".into(), model: "".into(), api_key: "".into(), system_prompt: "".into() },
+        ];
+        let s2 = s2.sanitized();
+        assert_eq!(s2.stt_engine, "whisper");
+        assert_eq!(s2.tts_provider, "piper");
+        assert_eq!(s2.stt_lang, "ru");
+        assert_eq!(s2.whisper_exe, "C:\\whisper\\whisper-cli.exe");
+        assert_eq!(s2.ai_agent, "a1");
+        assert_eq!(s2.ai_agents.len(), 2);
+        assert_eq!(s2.ai_agents[0].name, "Мой агент");
+        assert_eq!(s2.ai_agents[0].base_url, "https://api.example.com/v1");
+        assert_eq!(s2.ai_agents[0].api_key, "sk-test");
+        assert_eq!(s2.ai_agents[0].system_prompt, "Будь краток");
+        assert!(!s2.ai_agents[0].id.is_empty());
+        assert_ne!(s2.ai_agents[0].id, s2.ai_agents[1].id);
+
+        let mut bad = AppSettings::default();
+        bad.stt_engine = "bad".into();
+        bad.tts_provider = "bad".into();
+        let bad = bad.sanitized();
+        assert_eq!(bad.stt_engine, "yandex");
+        assert_eq!(bad.tts_provider, "auto");
     }
 }

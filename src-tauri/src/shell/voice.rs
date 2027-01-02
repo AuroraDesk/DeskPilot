@@ -39,6 +39,7 @@ fn pcm16_bytes(samples: &[i16]) -> Vec<u8> {
 }
 
 /// Записать голос с микрофона (до 8 с, остановка по паузе) и распознать речь.
+/// Движок: Yandex SpeechKit (stt_api_key) или локальный whisper.cpp (stt_engine = "whisper").
 #[tauri::command]
 pub async fn cmd_voice_listen(state: State<'_, Arc<AppState>>) -> Result<String, String> {
     let settings = state
@@ -46,17 +47,32 @@ pub async fn cmd_voice_listen(state: State<'_, Arc<AppState>>) -> Result<String,
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    let key = settings.stt_api_key.trim().to_string();
-    if key.is_empty() {
+    let engine = settings.stt_engine.trim().to_lowercase();
+    if engine == "whisper" {
+        if settings.whisper_exe.trim().is_empty() || settings.whisper_model.trim().is_empty() {
+            return Err(
+                "Для локального распознавания укажите путь к whisper-cli.exe и модели ggml-*.bin в настройках голосового режима (⚙ в окне голоса)".into(),
+            );
+        }
+    } else if settings.stt_api_key.trim().is_empty() {
         return Err(
-            "Укажите API-ключ Yandex SpeechKit в настройках голосового режима (⚙ в окне голоса)".into(),
+            "Укажите API-ключ Yandex SpeechKit в настройках голосового режима (⚙ в окне голоса) или выберите локальный whisper.cpp".into(),
         );
     }
     let samples = audio::record("mic", 8.0, true)?;
     if samples.len() < 1600 {
         return Err("Микрофон не записал звук — проверьте доступ к микрофону".into());
     }
-    let pcm = pcm16_bytes(&samples);
+    if engine == "whisper" {
+        transcribe_whisper(&settings, &samples)
+    } else {
+        transcribe_yandex(&settings, &samples)
+    }
+}
+
+fn transcribe_yandex(settings: &AppSettings, samples: &[i16]) -> Result<String, String> {
+    let key = settings.stt_api_key.trim().to_string();
+    let pcm = pcm16_bytes(samples);
     let url = "https://stt.api.cloud.yandex.net/speech/v1/stt:recognize?lang=ru-RU&format=lpcm&sampleRateHertz=16000";
     let out = net::post_raw(
         url,
@@ -80,6 +96,64 @@ pub async fn cmd_voice_listen(state: State<'_, Arc<AppState>>) -> Result<String,
         return Err("Речь не распознана — попробуйте ещё раз".into());
     }
     Ok(text)
+}
+
+/// Локальное распознавание через whisper.cpp: WAV 16 кГц → whisper-cli -otxt.
+fn transcribe_whisper(settings: &AppSettings, samples: &[i16]) -> Result<String, String> {
+    let exe = settings.whisper_exe.trim();
+    let model = settings.whisper_model.trim();
+    let lang = {
+        let l = settings.stt_lang.trim();
+        if l.is_empty() {
+            "ru"
+        } else {
+            l
+        }
+    };
+    let stamp = net::now_stamp();
+    let dir = std::env::temp_dir();
+    let wav_path = dir.join(format!("deskpilot-whisper-{stamp}.wav"));
+    let prefix = dir.join(format!("deskpilot-whisper-{stamp}"));
+    let out_txt = dir.join(format!("deskpilot-whisper-{stamp}.txt"));
+    let wav = audio::wav_pcm16(samples, audio::TARGET_RATE);
+    std::fs::write(&wav_path, &wav)
+        .map_err(|e| format!("Не удалось сохранить запись для whisper: {e}"))?;
+    let wav_s = wav_path.to_string_lossy().to_string();
+    let pref_s = prefix.to_string_lossy().to_string();
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["-m", model, "-f", wav_s.as_str(), "-l", lang, "-nt", "-otxt", "-of", pref_s.as_str()]);
+    cmd.stdin(std::process::Stdio::null());
+    cmd.stdout(std::process::Stdio::null());
+    cmd.stderr(std::process::Stdio::piped());
+    crate::shell::hide_console(&mut cmd);
+    let out = match cmd.output() {
+        Ok(o) => o,
+        Err(e) => {
+            let _ = std::fs::remove_file(&wav_path);
+            return Err(format!("Не удалось запустить whisper.cpp ({exe}): {e}"));
+        }
+    };
+    let _ = std::fs::remove_file(&wav_path);
+    let text = std::fs::read_to_string(&out_txt).unwrap_or_default();
+    let _ = std::fs::remove_file(&out_txt);
+    if !out.status.success() && text.trim().is_empty() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let tail: Vec<&str> = err.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+        let mut last: Vec<&str> = tail.iter().rev().take(3).cloned().collect();
+        last.reverse();
+        return Err(format!("whisper.cpp завершился с ошибкой: {}", last.join(" ")));
+    }
+    let joined = text
+        .lines()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let result = joined.trim().to_string();
+    if result.is_empty() {
+        return Err("Речь не распознана — попробуйте ещё раз".into());
+    }
+    Ok(result)
 }
 
 /// Задать вопрос AI-провайдеру из голосового режима.
@@ -121,27 +195,31 @@ pub async fn cmd_voice_speak(
 fn speak(settings: &AppSettings, text: &str) -> Result<(), String> {
     let provider = settings.tts_provider.trim().to_lowercase();
     let key = settings.stt_api_key.trim();
-    let use_yandex = match provider.as_str() {
-        "yandex" => true,
-        "windows" => false,
-        _ => !key.is_empty(), // auto: Яндекс, если есть ключ SpeechKit
-    };
-    if use_yandex {
-        if key.is_empty() {
-            return Err("Для озвучки Яндекс SpeechKit укажите API-ключ SpeechKit".into());
-        }
-        match speak_yandex(settings, text, key) {
-            Ok(()) => return Ok(()),
-            Err(e) => {
-                if provider == "yandex" {
-                    return Err(e);
-                }
-                // auto: если облако не сработало, пробуем локальные голоса Windows
-                return speak_windows(text);
+    let piper_ready = !settings.piper_exe.trim().is_empty() && !settings.piper_model.trim().is_empty();
+    match provider.as_str() {
+        "yandex" => {
+            if key.is_empty() {
+                return Err("Для озвучки Яндекс SpeechKit укажите API-ключ SpeechKit".into());
             }
+            speak_yandex(settings, text, key)
+        }
+        "windows" => speak_windows(text),
+        "piper" => speak_piper(settings, text),
+        _ => {
+            // auto: сначала Яндекс (если есть ключ), затем Piper (если указан), затем голоса Windows
+            if !key.is_empty() {
+                if speak_yandex(settings, text, key).is_ok() {
+                    return Ok(());
+                }
+            }
+            if piper_ready {
+                if speak_piper(settings, text).is_ok() {
+                    return Ok(());
+                }
+            }
+            speak_windows(text)
         }
     }
-    speak_windows(text)
 }
 
 fn form_encode(s: &str) -> String {
@@ -194,6 +272,52 @@ fn speak_yandex(settings: &AppSettings, text: &str, key: &str) -> Result<(), Str
         samples.push(i16::from_le_bytes([chunk[0], chunk[1]]));
     }
     let wav = audio::wav_pcm16(&samples, 48000);
+    play_wav_bytes(&wav)
+}
+
+/// Локальная озвучка через Piper: текст в stdin → WAV → PlaySound.
+fn speak_piper(settings: &AppSettings, text: &str) -> Result<(), String> {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    let exe = settings.piper_exe.trim();
+    let model = settings.piper_model.trim();
+    if exe.is_empty() || model.is_empty() {
+        return Err(
+            "Для озвучки Piper укажите путь к piper.exe и файл голоса .onnx в настройках голосового режима (⚙ в окне голоса)".into(),
+        );
+    }
+    let out_path = std::env::temp_dir().join(format!("deskpilot-piper-{}.wav", net::now_stamp()));
+    let out_s = out_path.to_string_lossy().to_string();
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["-m", model, "-f", out_s.as_str()]);
+    cmd.stdin(Stdio::piped());
+    cmd.stdout(Stdio::null());
+    cmd.stderr(Stdio::piped());
+    crate::shell::hide_console(&mut cmd);
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Не удалось запустить Piper ({exe}): {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // Закрываем stdin после текста — Piper получает конец ввода.
+        let _ = stdin.write_all(text.as_bytes());
+    }
+    let res = child.wait_with_output().map_err(|e| format!("Piper: {e}"))?;
+    if !res.status.success() {
+        let _ = std::fs::remove_file(&out_path);
+        let err = String::from_utf8_lossy(&res.stderr);
+        let tail: Vec<&str> = err.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+        let mut last: Vec<&str> = tail.iter().rev().take(3).cloned().collect();
+        last.reverse();
+        return Err(format!("Piper завершился с ошибкой: {}", last.join(" ")));
+    }
+    let wav = std::fs::read(&out_path).map_err(|e| {
+        let _ = std::fs::remove_file(&out_path);
+        format!("Piper не создал файл озвучки: {e}")
+    })?;
+    let _ = std::fs::remove_file(&out_path);
+    if wav.is_empty() {
+        return Err("Piper вернул пустой файл озвучки".into());
+    }
     play_wav_bytes(&wav)
 }
 
@@ -264,5 +388,14 @@ mod tests {
     fn pcm_bytes_are_little_endian() {
         let b = pcm16_bytes(&[1i16, -1i16, 255i16]);
         assert_eq!(b, vec![1, 0, 255, 255, 255, 0]);
+    }
+
+    #[test]
+    fn piper_without_paths_gives_clear_error() {
+        let mut s = AppSettings::default();
+        s.tts_provider = "piper".into();
+        let e = speak(&s, "привет").unwrap_err();
+        assert!(e.contains("Piper"), "err: {e}");
+        assert_eq!(AppSettings::default().stt_engine, "yandex");
     }
 }

@@ -873,6 +873,51 @@
             <span class="caption" id="music-token-status"></span>
           </div>
         </div>
+
+        <div class="card" style="margin-top:14px">
+          <div class="card-head"><h2>AI-ассистент</h2><span class="chip" id="ai-chat-status"></span></div>
+          <p class="caption">Чат с встроенным AI-провайдером (настройки голосового режима) или со своим агентом по API-ключу.</p>
+          <div class="row">
+            <label class="caption" for="ai-chat-agent">Ассистент:</label>
+            <select id="ai-chat-agent" class="text-input" style="flex:1;min-width:200px"></select>
+            <button class="btn btn-mini" id="ai-chat-clear" type="button">Очистить</button>
+          </div>
+          <div id="ai-chat-log" class="ai-chat-log"></div>
+          <div class="row" style="margin-top:8px;align-items:flex-end">
+            <textarea id="ai-chat-input" class="text-input" rows="2" placeholder="Сообщение для AI… (Enter — отправить, Shift+Enter — новая строка)" style="flex:1;min-width:220px"></textarea>
+            <button class="btn btn-primary" id="ai-chat-send" type="button">Отправить</button>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:14px" id="ai-help">
+          <div class="card-head"><h2>Инструкция: голос, AI и свои агенты</h2></div>
+          <details class="help-details">
+            <summary>Бесплатно и локально: whisper.cpp + Piper + Ollama</summary>
+            <p><b>1. Распознавание речи — whisper.cpp.</b> Скачайте Windows-сборку <code>whisper-bin-x64.zip</code> со страницы <code>https://github.com/ggerganov/whisper.cpp/releases</code> (внутри <code>whisper-cli.exe</code>). Скачайте модель, например <code>ggml-base.bin</code> (~142 МБ) или <code>ggml-small.bin</code> (~466 МБ): <code>https://huggingface.co/ggerganov/whisper.cpp/tree/main</code>. В окне голосового режима (Ctrl+Alt+V → ⚙) выберите «Распознавание речи → Локально: whisper.cpp» и укажите пути к <code>whisper-cli.exe</code> и файлу <code>ggml-*.bin</code>; язык — <code>ru</code>.</p>
+            <p><b>2. Озвучка — Piper.</b> Скачайте <code>piper_windows_amd64.zip</code> со страницы <code>https://github.com/rhasspy/piper/releases</code>. Скачайте русский голос, например <code>ru_RU-irina-medium.onnx</code> и <code>ru_RU-irina-medium.onnx.json</code> (файлы кладите рядом): <code>https://huggingface.co/rhasspy/piper-voices/tree/main/ru/ru_RU/irina/medium</code>. В настройках голоса выберите «Озвучка → Локально: Piper» и укажите пути к <code>piper.exe</code> и <code>.onnx</code>.</p>
+            <p><b>3. AI без ключа — Ollama.</b> Установите <code>https://ollama.com/download</code>, затем выполните в терминале <code>ollama pull qwen2.5:3b</code>. В настройках голоса: «AI-провайдер → OpenAI-совместимый», «Базовый URL» — <code>http://localhost:11434/v1</code>, «Модель» — <code>qwen2.5:3b</code>; API-ключ не нужен.</p>
+          </details>
+          <details class="help-details">
+            <summary>Yandex SpeechKit и YandexGPT по API-ключу</summary>
+            <p>В консоли Yandex Cloud / AI Studio создайте сервисный аккаунт с ролями <code>ai.speechkit-stt.user</code>, <code>ai.speechkit-tts.user</code> (и <code>ai.languageModels.user</code> для YandexGPT) и выпустите для него API-ключ.</p>
+            <p>Вставьте ключ в поле «API-ключ Yandex SpeechKit (STT/TTS)» и оставьте «Распознавание речи → Yandex SpeechKit (по API-ключу)», «Озвучка → Авто» или «Яндекс SpeechKit».</p>
+            <p>Для YandexGPT: «AI-провайдер → YandexGPT», «API-ключ» — тот же ключ, «Folder ID» — идентификатор каталога, «Модель» можно оставить пустой. Новым личным аккаунтам Yandex Cloud при создании платёжного аккаунта с картой даётся стартовый грант 4 000 ₽ на 60 дней.</p>
+          </details>
+          <details class="help-details">
+            <summary>GigaChat и другие встроенные провайдеры</summary>
+            <p><b>GigaChat:</b> «AI-провайдер → GigaChat», в «API-ключ» вставьте ключ авторизации из кабинета developers.sber.ru в формате <code>client_id:client_secret</code>.</p>
+            <p><b>OpenAI-совместимый API:</b> укажите «Базовый URL», «Модель» и «API-ключ» любого провайдера с OpenAI-совместимым <code>/chat/completions</code>. Для локального сервера (Ollama, LM Studio) ключ не нужен, адрес — <code>http://localhost:…</code>.</p>
+          </details>
+          <details class="help-details">
+            <summary>Свои AI-агенты по API-ключу</summary>
+            <p>В окне голосового режима (Ctrl+Alt+V → ⚙) в блоке «Свои AI-агенты по API-ключу» нажмите «Добавить агента» и заполните: название, базовый URL (например, <code>https://api.example.com/v1</code>), модель, API-ключ и системную подсказку. Нажмите «Сохранить».</p>
+            <p>Выберите агента в поле «AI для голосового режима» — голос будет спрашивать его; в карточке «AI-ассистент» агент выбирается в списке «Ассистент». Подойдёт любой OpenAI-совместимый API с заголовком <code>Authorization: Bearer &lt;ключ&gt;</code>.</p>
+          </details>
+          <details class="help-details">
+            <summary>Распознавание музыки по тексту и по звуку</summary>
+            <p>Поиск по тексту работает без ключей (каталог Яндекс Музыки). Для распознавания по звуку нужен токен сервиса AudD: получите его в кабинете <code>https://dashboard.audd.io</code> и вставьте в карточке «Распознавание музыки» → «Токен AudD» → «Сохранить токен».</p>
+          </details>
+        </div>
       </section>
 
       <section id="view-settings" class="view">
@@ -1684,6 +1729,11 @@
     </div>
     <div class="voice-settings" id="voice-settings" hidden>
       <div class="voice-grid">
+        <label>AI для голосового режима
+          <select id="vs-agent" class="text-input">
+            <option value="">Встроенный провайдер (поля ниже)</option>
+          </select>
+        </label>
         <label>AI-провайдер
           <select id="vs-provider" class="text-input">
             <option value="openai">OpenAI-совместимый (вкл. Ollama)</option>
@@ -1703,19 +1753,47 @@
         <label>Folder ID (для YandexGPT)
           <input id="vs-folder" class="text-input" />
         </label>
-        <label>API-ключ SpeechKit (речь)
+        <label>Распознавание речи
+          <select id="vs-stt-engine" class="text-input">
+            <option value="yandex">Yandex SpeechKit (по API-ключу)</option>
+            <option value="whisper">Локально: whisper.cpp (бесплатно)</option>
+          </select>
+        </label>
+        <label>API-ключ Yandex SpeechKit (STT/TTS)
           <input id="vs-stt" class="text-input" type="password" autocomplete="off" />
+        </label>
+        <label>Путь к whisper-cli.exe
+          <input id="vs-whisper-exe" class="text-input" placeholder="C:\whisper\whisper-cli.exe" />
+        </label>
+        <label>Модель whisper (ggml-*.bin)
+          <input id="vs-whisper-model" class="text-input" placeholder="C:\whisper\ggml-base.bin" />
+        </label>
+        <label>Язык whisper (ru, en…)
+          <input id="vs-stt-lang" class="text-input" placeholder="ru" />
         </label>
         <label>Озвучка
           <select id="vs-tts" class="text-input">
-            <option value="auto">Авто (Яндекс, если есть ключ)</option>
+            <option value="auto">Авто: Яндекс → Piper → Windows</option>
             <option value="windows">Голоса Windows</option>
             <option value="yandex">Яндекс SpeechKit</option>
+            <option value="piper">Локально: Piper (бесплатно)</option>
           </select>
+        </label>
+        <label>Путь к piper.exe
+          <input id="vs-piper-exe" class="text-input" placeholder="C:\piper\piper.exe" />
+        </label>
+        <label>Голос Piper (*.onnx)
+          <input id="vs-piper-model" class="text-input" placeholder="C:\piper\ru_RU-irina-medium.onnx" />
         </label>
         <label>Голос SpeechKit
           <input id="vs-tts-voice" class="text-input" placeholder="alena / ermil / filipp…" />
         </label>
+      </div>
+      <h3 class="voice-sub">Свои AI-агенты по API-ключу</h3>
+      <p class="voice-hint">Любой OpenAI-совместимый API: название, базовый URL, модель, ключ и системная подсказка. Агента можно выбрать для голосового режима и в «AI-ассистенте».</p>
+      <div class="agents-list" id="vs-agents"></div>
+      <div class="voice-row">
+        <button class="btn btn-mini" id="vs-agent-add" type="button">＋ Добавить агента</button>
       </div>
       <div class="voice-row">
         <button class="btn btn-mini btn-primary" id="vs-save" type="button">Сохранить</button>

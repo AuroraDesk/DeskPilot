@@ -887,6 +887,7 @@ async function initMain() {
   initDiagnostics();
   initTools();
   initMusicUi();
+  initAiChat();
   initDesktop();
 }
 
@@ -6526,6 +6527,54 @@ function initVoiceWindow() {
   const closeBtn = $("#voice-close");
   if (closeBtn) closeBtn.addEventListener("click", () => raw("cmd_voice_close").catch(() => {}));
 
+  function agentRowHtml(a) {
+    const v = (x) => escapeHtml(x == null ? "" : String(x));
+    return '<div class="agent-row" data-id="' + v(a.id || "") + '">' +
+      '<div class="agent-top">' +
+      '<input class="text-input" data-af="name" placeholder="Название (например, Мой агент)" value="' + v(a.name) + '" />' +
+      '<button class="btn btn-mini agent-del" type="button" title="Удалить агента" aria-label="Удалить агента">✕</button>' +
+      "</div>" +
+      '<div class="agent-grid">' +
+      '<input class="text-input" data-af="base_url" placeholder="Базовый URL: https://api.example.com/v1" value="' + v(a.base_url) + '" />' +
+      '<input class="text-input" data-af="model" placeholder="Модель" value="' + v(a.model) + '" />' +
+      '<input class="text-input" data-af="api_key" type="password" autocomplete="off" placeholder="API-ключ" value="' + v(a.api_key) + '" />' +
+      '<input class="text-input" data-af="system_prompt" placeholder="Системная подсказка (необязательно)" value="' + v(a.system_prompt) + '" />' +
+      "</div>" +
+      "</div>";
+  }
+
+  function renderAgents(list) {
+    const box = $("#vs-agents");
+    if (!box) return;
+    box.innerHTML = (list || []).map(agentRowHtml).join("");
+  }
+
+  function collectAgents() {
+    const box = $("#vs-agents");
+    if (!box) return [];
+    return Array.from(box.querySelectorAll(".agent-row")).map((row) => {
+      const g = (f) => { const el = row.querySelector('[data-af="' + f + '"]'); return el ? String(el.value || "").trim() : ""; };
+      return { id: row.dataset.id || "", name: g("name"), base_url: g("base_url"), model: g("model"), api_key: g("api_key"), system_prompt: g("system_prompt") };
+    }).filter((a) => a.name || a.base_url);
+  }
+
+  function fillAgentSelect(sel, agents, builtinLabel) {
+    if (!sel) return;
+    const cur = sel.value;
+    sel.innerHTML = "";
+    const first = document.createElement("option");
+    first.value = "";
+    first.textContent = builtinLabel;
+    sel.appendChild(first);
+    (agents || []).forEach((a) => {
+      const o = document.createElement("option");
+      o.value = a.id || "";
+      o.textContent = a.name || a.id || "Агент";
+      sel.appendChild(o);
+    });
+    if (cur && Array.from(sel.options).some((o) => o.value === cur)) sel.value = cur;
+  }
+
   async function loadVoiceSettings() {
     try {
       const r = await raw("cmd_get_settings");
@@ -6539,8 +6588,34 @@ function initVoiceWindow() {
       set("#vs-stt", s.stt_api_key || "");
       set("#vs-tts", s.tts_provider || "auto");
       set("#vs-tts-voice", s.tts_voice || "");
+      set("#vs-stt-engine", s.stt_engine || "yandex");
+      set("#vs-whisper-exe", s.whisper_exe || "");
+      set("#vs-whisper-model", s.whisper_model || "");
+      set("#vs-stt-lang", s.stt_lang || "ru");
+      set("#vs-piper-exe", s.piper_exe || "");
+      set("#vs-piper-model", s.piper_model || "");
+      renderAgents(s.ai_agents || []);
+      fillAgentSelect($("#vs-agent"), s.ai_agents || [], "Встроенный провайдер (поля ниже)");
+      set("#vs-agent", s.ai_agent || "");
     } catch (_) {}
   }
+  const agentsBox = $("#vs-agents");
+  if (agentsBox) agentsBox.addEventListener("click", (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest(".agent-del") : null;
+    if (!btn) return;
+    const row = btn.closest(".agent-row");
+    if (row) row.remove();
+  });
+  const agentAdd = $("#vs-agent-add");
+  if (agentAdd) agentAdd.addEventListener("click", () => {
+    const box = $("#vs-agents");
+    if (!box) return;
+    box.insertAdjacentHTML("beforeend", agentRowHtml({ id: "", name: "", base_url: "", model: "", api_key: "", system_prompt: "" }));
+    const rows = box.querySelectorAll(".agent-row");
+    const row = rows[rows.length - 1];
+    const nameInput = row && row.querySelector('[data-af="name"]');
+    if (nameInput) nameInput.focus();
+  });
   const stToggle = $("#voice-settings-toggle");
   if (stToggle) stToggle.addEventListener("click", () => {
     if (!settingsBox) return;
@@ -6564,8 +6639,22 @@ function initVoiceWindow() {
       s.stt_api_key = val("#vs-stt");
       s.tts_provider = val("#vs-tts") || "auto";
       s.tts_voice = val("#vs-tts-voice");
+      s.stt_engine = val("#vs-stt-engine") || "yandex";
+      s.whisper_exe = val("#vs-whisper-exe");
+      s.whisper_model = val("#vs-whisper-model");
+      s.stt_lang = val("#vs-stt-lang") || "ru";
+      s.piper_exe = val("#vs-piper-exe");
+      s.piper_model = val("#vs-piper-model");
+      s.ai_agents = collectAgents();
+      s.ai_agent = val("#vs-agent");
       const res = await raw("cmd_save_settings", { settings: s });
-      if (vs) vs.textContent = res && res.ok ? "Сохранено" : "Не удалось сохранить";
+      if (res && res.ok) {
+        if (vs) vs.textContent = "Сохранено";
+        await loadVoiceSettings();
+        try { document.dispatchEvent(new Event("dp-settings-saved")); } catch (_) {}
+      } else if (vs) {
+        vs.textContent = "Не удалось сохранить";
+      }
     } catch (e) {
       if (vs) vs.textContent = "Ошибка: " + e.message;
     }
@@ -6577,4 +6666,98 @@ function initVoiceWindow() {
   const ev = window.__TAURI__ && window.__TAURI__.event;
   if (ev && ev.listen) ev.listen("voice-start", () => { listenCycle(); });
   loadVoiceSettings();
+}
+
+// ======== AI-АССИСТЕНТ (чат) ========
+function initAiChat() {
+  const logEl = $("#ai-chat-log");
+  if (!logEl) return;
+  const inputEl = $("#ai-chat-input");
+  const sendBtn = $("#ai-chat-send");
+  const clearBtn = $("#ai-chat-clear");
+  const agentSel = $("#ai-chat-agent");
+  const statusEl = $("#ai-chat-status");
+  let history = [];
+  let busy = false;
+
+  async function raw(cmd, args) {
+    try { return await tauri.core.invoke(cmd, args || {}); }
+    catch (e) { throw new Error(typeof e === "string" ? e : (e && e.message) || String(e)); }
+  }
+  function setStatus(t) { if (statusEl) statusEl.textContent = t || ""; }
+
+  async function refreshAgents() {
+    try {
+      const r = await raw("cmd_get_settings");
+      const s = (r && r.settings) || {};
+      if (agentSel) {
+        const cur = agentSel.value;
+        agentSel.innerHTML = "";
+        const first = document.createElement("option");
+        first.value = "";
+        first.textContent = "Встроенный AI-провайдер";
+        agentSel.appendChild(first);
+        (s.ai_agents || []).forEach((a) => {
+          const o = document.createElement("option");
+          o.value = a.id || "";
+          o.textContent = a.name || a.id || "Агент";
+          agentSel.appendChild(o);
+        });
+        if (cur && Array.from(agentSel.options).some((o) => o.value === cur)) agentSel.value = cur;
+        else if (s.ai_agent) agentSel.value = s.ai_agent;
+      }
+    } catch (_) {}
+  }
+
+  function addMsg(cls, text) {
+    const div = document.createElement("div");
+    div.className = "ai-chat-msg " + cls;
+    div.textContent = text;
+    logEl.appendChild(div);
+    logEl.scrollTop = logEl.scrollHeight;
+    return div;
+  }
+
+  async function send() {
+    const text = (inputEl && inputEl.value || "").trim();
+    if (busy || !text) return;
+    busy = true;
+    if (sendBtn) sendBtn.disabled = true;
+    if (inputEl) inputEl.value = "";
+    addMsg("user", text);
+    setStatus("Думаю…");
+    const pending = addMsg("bot", "…");
+    try {
+      const ans = await raw("cmd_ai_chat", {
+        text: text,
+        history: history.slice(-16),
+        agent: agentSel ? (agentSel.value || "") : ""
+      });
+      pending.textContent = ans;
+      pending.className = "ai-chat-msg bot";
+      history.push({ role: "user", content: text });
+      history.push({ role: "assistant", content: ans });
+      if (history.length > 32) history = history.slice(-32);
+      setStatus("");
+    } catch (e) {
+      pending.textContent = "Ошибка: " + e.message;
+      pending.className = "ai-chat-msg err";
+      setStatus("Ошибка");
+    } finally {
+      busy = false;
+      if (sendBtn) sendBtn.disabled = false;
+    }
+  }
+
+  if (sendBtn) sendBtn.addEventListener("click", send);
+  if (inputEl) inputEl.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+  });
+  if (clearBtn) clearBtn.addEventListener("click", () => {
+    history = [];
+    logEl.innerHTML = "";
+    setStatus("");
+  });
+  document.addEventListener("dp-settings-saved", refreshAgents);
+  refreshAgents();
 }
