@@ -1932,15 +1932,30 @@
       <span class="vfx-cable-msg" id="vfx-vbcable-msg"></span>
     </div>
     <div class="vfx-block">
-      <div class="vfx-label">Пресет <span class="hint-q" data-tip="Готовый набор эффектов: выберите пресет, а затем при желании подстройте ползунки ниже — изменения применяются сразу.">?</span></div>
+      <div class="vfx-label">Голос <span class="hint-q" data-tip="Готовый набор эффектов: выберите пресет, а затем при желании подстройте ползунки ниже — изменения применяются сразу. 🎲 — случайный голос. Свой голос можно сохранить под любым названием.">?</span></div>
       <div class="vfx-presets" id="vfx-presets"></div>
+      <div class="vfx-toolbar">
+        <button class="btn btn-mini" id="vfx-random" type="button" title="Случайный голос">🎲 Случайный</button>
+        <input class="text-input vfx-preset-name" id="vfx-preset-name" type="text" maxlength="30" placeholder="Название своего голоса" aria-label="Название своего голоса">
+        <button class="btn btn-mini" id="vfx-preset-save" type="button">💾 Сохранить</button>
+      </div>
     </div>
     <div class="vfx-block">
-      <div class="vfx-row"><span>Тон (полутоны) <span class="hint-q" data-tip="Сдвиг высоты голоса: отрицательные значения — ниже и «мужственнее», положительные — выше и «тоньше». 12 полутонов — это октава.">?</span></span><input id="vfx-pitch" type="range" min="-12" max="12" step="0.5" value="0" aria-label="Тон, полутоны"><output id="vfx-pitch-val">0.0 пт</output></div>
-      <div class="vfx-row"><span>Робот <span class="hint-q" data-tip="Кольцевая модуляция голоса (~55 Гц) — эффект механического, «роботизированного» тембра.">?</span></span><input id="vfx-robot" type="range" min="0" max="100" step="1" value="0" aria-label="Робот"><output id="vfx-robot-val">0%</output></div>
-      <div class="vfx-row"><span>Телефон <span class="hint-q" data-tip="Полосовой фильтр: срезает низкие и высокие частоты, оставляя «телефонную» полосу 350–3400 Гц.">?</span></span><input id="vfx-phone" type="range" min="0" max="100" step="1" value="0" aria-label="Телефон"><output id="vfx-phone-val">0%</output></div>
-      <div class="vfx-row"><span>Эхо <span class="hint-q" data-tip="Добавляет задержанную копию голоса (190 мс) — эффект пещеры или большого зала.">?</span></span><input id="vfx-echo" type="range" min="0" max="100" step="1" value="0" aria-label="Эхо"><output id="vfx-echo-val">0%</output></div>
-      <div class="vfx-row"><span>Громкость вывода <span class="hint-q" data-tip="Уровень обработанного голоса в колонках/наушниках и в записи. 100% — без усиления; выше 100% — громче (может появиться перегруз).">?</span></span><input id="vfx-gain" type="range" min="0" max="160" step="5" value="100" aria-label="Громкость вывода"><output id="vfx-gain-val">100%</output></div>
+      <div class="vfx-label">Эффекты <span class="hint-q" data-tip="Тон — сдвиг высоты голоса. Форманты — тембр («мужственнее»/«тоньше»). Робот — кольцевая модуляция с частотой. Телефон — полоса 350–3400 Гц. Драйв — мягкая перегрузка. Хорус — дублирование голоса. Реверб — зал/комната. Эхо — задержка 190 мс. Шумодав — отсечение тихих звуков. Сила эффекта — баланс сухого и обработанного голоса. Громкость — общий уровень.">?</span></div>
+      <div class="vfx-sliders">
+        <div class="vfx-row"><span>Тон <span class="hint-q" data-tip="Сдвиг высоты голоса в полутонах: отрицательные значения — ниже и «мужственнее», положительные — выше и «тоньше». 12 полутонов — октава.">?</span></span><input id="vfx-pitch" type="range" min="-12" max="12" step="0.5" value="0" aria-label="Тон, полутоны"><output id="vfx-pitch-val">0.0 пт</output></div>
+        <div class="vfx-row"><span>Форманты <span class="hint-q" data-tip="Тембр голоса без изменения высоты: положительные значения делают голос тоньше и «моложе», отрицательные — глубже и «мужственнее».">?</span></span><input id="vfx-formant" type="range" min="-100" max="100" step="1" value="0" aria-label="Форманты"><output id="vfx-formant-val">0%</output></div>
+        <div class="vfx-row"><span>Робот <span class="hint-q" data-tip="Кольцевая модуляция голоса — эффект механического, «роботизированного» тембра.">?</span></span><input id="vfx-robot" type="range" min="0" max="100" step="1" value="0" aria-label="Робот"><output id="vfx-robot-val">0%</output></div>
+        <div class="vfx-row"><span>Частота робота <span class="hint-q" data-tip="Частота кольцевой модуляции робота, Гц: 20–60 — «Дальек», 60–120 — металлический/электронный тембр.">?</span></span><input id="vfx-robot-hz" type="range" min="20" max="200" step="1" value="55" aria-label="Частота робота, Гц"><output id="vfx-robot-hz-val">55 Гц</output></div>
+        <div class="vfx-row"><span>Телефон <span class="hint-q" data-tip="Полосовой фильтр: срезает низкие и высокие частоты, оставляя «телефонную» полосу 350–3400 Гц.">?</span></span><input id="vfx-phone" type="range" min="0" max="100" step="1" value="0" aria-label="Телефон"><output id="vfx-phone-val">0%</output></div>
+        <div class="vfx-row"><span>Драйв <span class="hint-q" data-tip="Мягкая сатурация/перегруз: добавляет голосу «рычания», плотности и громкости, как в мегафоне или на рок-сцене.">?</span></span><input id="vfx-drive" type="range" min="0" max="100" step="1" value="0" aria-label="Драйв"><output id="vfx-drive-val">0%</output></div>
+        <div class="vfx-row"><span>Хорус <span class="hint-q" data-tip="Дублирует голос с небольшим сдвигом по времени и высоте — эффект двух-трёх голосов или хора.">?</span></span><input id="vfx-chorus" type="range" min="0" max="100" step="1" value="0" aria-label="Хорус"><output id="vfx-chorus-val">0%</output></div>
+        <div class="vfx-row"><span>Реверб <span class="hint-q" data-tip="Искусственная реверберация (эхо-камера/зал) с стерео-пространством.">?</span></span><input id="vfx-space" type="range" min="0" max="100" step="1" value="0" aria-label="Реверберация"><output id="vfx-space-val">0%</output></div>
+        <div class="vfx-row"><span>Эхо <span class="hint-q" data-tip="Добавляет задержанную копию голоса (190 мс) — эффект пещеры или большого зала.">?</span></span><input id="vfx-echo" type="range" min="0" max="100" step="1" value="0" aria-label="Эхо"><output id="vfx-echo-val">0%</output></div>
+        <div class="vfx-row"><span>Шумодав <span class="hint-q" data-tip="Гейт: отсекает тихие звуки и фоновый шум, когда вы молчите. 0% — выключен.">?</span></span><input id="vfx-gate" type="range" min="0" max="100" step="1" value="25" aria-label="Шумодав"><output id="vfx-gate-val">25%</output></div>
+        <div class="vfx-row"><span>Сила эффекта <span class="hint-q" data-tip="Баланс сухого (исходного) и обработанного голоса: 100% — только эффекты, 50% — пополам, 0% — без эффектов.">?</span></span><input id="vfx-mix" type="range" min="0" max="100" step="1" value="100" aria-label="Сила эффекта"><output id="vfx-mix-val">100%</output></div>
+        <div class="vfx-row"><span>Громкость <span class="hint-q" data-tip="Уровень обработанного голоса в колонках/наушниках и в записи. 100% — без усиления; выше 100% — громче (мягкий лимитер не даст перегрузить звук).">?</span></span><input id="vfx-gain" type="range" min="0" max="160" step="5" value="100" aria-label="Громкость вывода"><output id="vfx-gain-val">100%</output></div>
+      </div>
     </div>
     <div class="vfx-meter-wrap">
       <div class="vfx-meter"><div class="vfx-meter-bar" id="vfx-meter-bar"></div></div>
@@ -1952,7 +1967,20 @@
       <span class="caption" id="vfx-rec-status"></span>
     </div>
     <p class="vfx-result" id="vfx-result"></p>
-    <p class="vfx-note">Записи сохраняются в «Музыка\DeskPilot». Закрытие окна или Esc останавливает обработку. VB-CABLE — donationware от VB-Audio (vb-cable.com), все посильные пожертвования приветствуются.</p>
+    <div class="vfx-block vfx-file-card" id="vfx-drop">
+      <div class="vfx-label">Обработать MP3 или WAV <span class="hint-q" data-tip="Перетащите MP3/WAV-файл в окно или нажмите «Выбрать файл». Голос в записи будет обработан выбранным пресетом и ползунками, а готовый файл сохранится в WAV 24 бит (стерео) в «Музыка\DeskPilot».">?</span></div>
+      <p class="vfx-file-hint">Перетащите сюда MP3/WAV — приложение обработает голос в записи выбранными эффектами и сохранит готовый WAV 24 бит.</p>
+      <div class="voice-row vfx-file-row">
+        <button class="btn btn-mini" id="vfx-file-pick" type="button">📂 Выбрать файл</button>
+        <span class="vfx-file-status" id="vfx-file-status"></span>
+      </div>
+      <div class="voice-row vfx-file-result" id="vfx-file-result" hidden>
+        <span class="vfx-file-name" id="vfx-file-name"></span>
+        <button class="btn btn-mini" id="vfx-file-play" type="button">▶ Прослушать</button>
+        <button class="btn btn-mini" id="vfx-file-reveal" type="button">📁 В папке</button>
+      </div>
+    </div>
+    <p class="vfx-note">Записи и обработанные файлы сохраняются в «Музыка\DeskPilot». Закрытие окна или Esc останавливает обработку. VB-CABLE — donationware от VB-Audio (vb-cable.com), все посильные пожертвования приветствуются.</p>
   </div>
 
   <!-- Компактная панель заряда у панели задач -->

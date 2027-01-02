@@ -6923,7 +6923,10 @@ function initVoiceFxWindow() {
   const vbBtn = $("#vfx-vbcable-install");
   const vbMsg = $("#vfx-vbcable-msg");
 
-  const params = { preset: "none", pitch: 0, echo: 0, robot: 0, phone: 0, gain: 1 };
+  let params = {
+    preset: "none", pitch: 0, formant: 0, robot: 0, robot_hz: 55, phone: 0,
+    drive: 0, chorus: 0, space: 0, echo: 0, gate: 0.25, gain: 1, mix: 1,
+  };
   let running = false;
   let recording = false;
   let presets = [];
@@ -6934,28 +6937,50 @@ function initVoiceFxWindow() {
     try { return await tauri.core.invoke(cmd, args || {}); }
     catch (e) { throw new Error(typeof e === "string" ? e : (e && e.message) || String(e)); }
   }
-  const sliders = {
-    pitch: { el: $("#vfx-pitch"), out: $("#vfx-pitch-val"), fmt: (v) => (v > 0 ? "+" : "") + Number(v).toFixed(1) + " пт" },
-    robot: { el: $("#vfx-robot"), out: $("#vfx-robot-val"), fmt: (v) => Math.round(v * 100) + "%" },
-    phone: { el: $("#vfx-phone"), out: $("#vfx-phone-val"), fmt: (v) => Math.round(v * 100) + "%" },
-    echo: { el: $("#vfx-echo"), out: $("#vfx-echo-val"), fmt: (v) => Math.round(v * 100) + "%" },
-    gain: { el: $("#vfx-gain"), out: $("#vfx-gain-val"), fmt: (v) => Math.round(v * 100) + "%" },
-  };
-  function sliderValue(key) {
-    if (key === "pitch") return params.pitch;
-    if (key === "gain") return params.gain * 100;
-    return params[key] * 100;
+  const pct = (v) => Math.round(Number(v) * 100) + "%";
+  function readParams(pr, id) {
+    pr = pr || {};
+    const n = (v, def) => (v != null && Number.isFinite(Number(v)) ? Number(v) : def);
+    return {
+      preset: id || pr.preset || "none",
+      pitch: n(pr.pitch, 0),
+      formant: n(pr.formant, 0),
+      robot: n(pr.robot, 0),
+      robot_hz: n(pr.robot_hz, 55),
+      phone: n(pr.phone, 0),
+      drive: n(pr.drive, 0),
+      chorus: n(pr.chorus, 0),
+      space: n(pr.space, 0),
+      echo: n(pr.echo, 0),
+      gate: n(pr.gate, 0.25),
+      gain: n(pr.gain, 1),
+      mix: n(pr.mix, 1),
+    };
   }
+  const sliders = {
+    pitch: { el: $("#vfx-pitch"), out: $("#vfx-pitch-val"), val: (p) => p.pitch, apply: (p, v) => { p.pitch = v; }, fmt: (v) => (v > 0 ? "+" : "") + Number(v).toFixed(1) + " пт" },
+    formant: { el: $("#vfx-formant"), out: $("#vfx-formant-val"), val: (p) => p.formant * 100, apply: (p, v) => { p.formant = v / 100; }, fmt: (v) => (v > 0 ? "+" : "") + Math.round(v * 100) + "%" },
+    robot: { el: $("#vfx-robot"), out: $("#vfx-robot-val"), val: (p) => p.robot * 100, apply: (p, v) => { p.robot = v / 100; }, fmt: pct },
+    robot_hz: { el: $("#vfx-robot-hz"), out: $("#vfx-robot-hz-val"), val: (p) => p.robot_hz, apply: (p, v) => { p.robot_hz = v; }, fmt: (v) => Math.round(Number(v)) + " Гц" },
+    phone: { el: $("#vfx-phone"), out: $("#vfx-phone-val"), val: (p) => p.phone * 100, apply: (p, v) => { p.phone = v / 100; }, fmt: pct },
+    drive: { el: $("#vfx-drive"), out: $("#vfx-drive-val"), val: (p) => p.drive * 100, apply: (p, v) => { p.drive = v / 100; }, fmt: pct },
+    chorus: { el: $("#vfx-chorus"), out: $("#vfx-chorus-val"), val: (p) => p.chorus * 100, apply: (p, v) => { p.chorus = v / 100; }, fmt: pct },
+    space: { el: $("#vfx-space"), out: $("#vfx-space-val"), val: (p) => p.space * 100, apply: (p, v) => { p.space = v / 100; }, fmt: pct },
+    echo: { el: $("#vfx-echo"), out: $("#vfx-echo-val"), val: (p) => p.echo * 100, apply: (p, v) => { p.echo = v / 100; }, fmt: pct },
+    gate: { el: $("#vfx-gate"), out: $("#vfx-gate-val"), val: (p) => p.gate * 100, apply: (p, v) => { p.gate = v / 100; }, fmt: pct },
+    mix: { el: $("#vfx-mix"), out: $("#vfx-mix-val"), val: (p) => p.mix * 100, apply: (p, v) => { p.mix = v / 100; }, fmt: pct },
+    gain: { el: $("#vfx-gain"), out: $("#vfx-gain-val"), val: (p) => p.gain * 100, apply: (p, v) => { p.gain = v / 100; }, fmt: pct },
+  };
   function syncSliders() {
     Object.keys(sliders).forEach((key) => {
       const s = sliders[key];
-      if (s.el) s.el.value = String(sliderValue(key));
+      if (s.el) s.el.value = String(Math.round(s.val(params) * 100) / 100);
       if (s.out) s.out.textContent = s.fmt(params[key]);
     });
   }
   function syncPresets() {
     if (!presetsEl) return;
-    Array.from(presetsEl.children).forEach((b) => {
+    presetsEl.querySelectorAll("button[data-preset]").forEach((b) => {
       b.classList.toggle("active", b.dataset.preset === params.preset);
     });
   }
@@ -6968,7 +6993,7 @@ function initVoiceFxWindow() {
     if (resultEl) resultEl.textContent = text || "";
   }
   function currentParams() {
-    return { preset: params.preset, pitch: params.pitch, echo: params.echo, robot: params.robot, phone: params.phone, gain: params.gain };
+    return Object.assign({}, params);
   }
   let applyTimer = null;
   function pushParams() {
@@ -7010,40 +7035,76 @@ function initVoiceFxWindow() {
   async function refreshStatus() {
     try { applyStatus(await raw("cmd_voicefx_status")); } catch (_) {}
   }
-  async function loadPresets() {
-    try { presets = await raw("cmd_voicefx_presets"); } catch (_) { presets = []; }
+  function renderPresets() {
     if (!presetsEl) return;
     presetsEl.innerHTML = "";
+    const groups = [];
+    const byGroup = {};
     (presets || []).forEach((p) => {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "btn";
-      b.dataset.preset = p.id;
-      b.textContent = p.name;
-      b.addEventListener("click", () => {
-        const pr = p.params || {};
-        params.preset = p.id;
-        params.pitch = Number(pr.pitch) || 0;
-        params.echo = Number(pr.echo) || 0;
-        params.robot = Number(pr.robot) || 0;
-        params.phone = Number(pr.phone) || 0;
-        params.gain = pr.gain == null ? 1 : Number(pr.gain);
-        syncSliders();
-        syncPresets();
-        pushParams();
+      const g = p.group || "Пресеты";
+      if (!byGroup[g]) { byGroup[g] = []; groups.push(g); }
+      byGroup[g].push(p);
+    });
+    groups.forEach((g) => {
+      const wrap = document.createElement("div");
+      wrap.className = "vfx-presets-group";
+      const title = document.createElement("div");
+      title.className = "vfx-preset-title";
+      title.textContent = g;
+      wrap.appendChild(title);
+      const row = document.createElement("div");
+      row.className = "vfx-presets";
+      byGroup[g].forEach((p) => {
+        const chip = document.createElement("span");
+        chip.className = "vfx-preset-chip";
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn";
+        b.dataset.preset = p.id;
+        b.textContent = p.name;
+        b.addEventListener("click", () => {
+          params = readParams(p.params, p.id);
+          syncSliders();
+          syncPresets();
+          pushParams();
+          showResult("");
+        });
+        chip.appendChild(b);
+        if (String(p.id).startsWith("user-")) {
+          const del = document.createElement("button");
+          del.type = "button";
+          del.className = "btn vfx-preset-del";
+          del.title = "Удалить пресет";
+          del.textContent = "×";
+          del.addEventListener("click", async (e) => {
+            e.stopPropagation();
+            try {
+              presets = await raw("cmd_voicefx_delete_preset", { id: p.id });
+              if (params.preset === p.id) params.preset = "custom";
+              renderPresets();
+              syncPresets();
+              showResult("Голос «" + p.name + "» удалён");
+            } catch (err) { showResult(err.message); }
+          });
+          chip.appendChild(del);
+        }
+        row.appendChild(chip);
       });
-      presetsEl.appendChild(b);
+      wrap.appendChild(row);
+      presetsEl.appendChild(wrap);
     });
     syncPresets();
+  }
+  async function loadPresets() {
+    try { presets = await raw("cmd_voicefx_presets"); } catch (_) { presets = []; }
+    renderPresets();
   }
   Object.keys(sliders).forEach((key) => {
     const s = sliders[key];
     if (!s.el) return;
     s.el.addEventListener("input", () => {
       const v = Number(s.el.value) || 0;
-      if (key === "pitch") params.pitch = v;
-      else if (key === "gain") params.gain = v / 100;
-      else params[key] = v / 100;
+      s.apply(params, v);
       params.preset = "custom";
       if (s.out) s.out.textContent = s.fmt(params[key]);
       syncPresets();
@@ -7168,6 +7229,96 @@ function initVoiceFxWindow() {
       vbBtn.disabled = vbcableInstalled;
     }
   });
+  const randomBtn = $("#vfx-random");
+  const presetNameInput = $("#vfx-preset-name");
+  const savePresetBtn = $("#vfx-preset-save");
+  if (randomBtn) randomBtn.addEventListener("click", () => {
+    const pool = (presets || []).filter((p) => p.id !== "none" && p.id !== "custom");
+    const list = pool.length ? pool : (presets || []);
+    if (!list.length) return;
+    let idx = Math.floor(Math.random() * list.length);
+    if (list.length > 1 && list[idx].id === params.preset) idx = (idx + 1) % list.length;
+    const pick = list[idx];
+    params = readParams(pick.params, pick.id);
+    syncSliders();
+    syncPresets();
+    pushParams();
+    showResult("");
+  });
+  if (savePresetBtn) savePresetBtn.addEventListener("click", async () => {
+    const name = ((presetNameInput && presetNameInput.value) || "").trim();
+    if (!name) { showResult("Введите название своего голоса"); if (presetNameInput) presetNameInput.focus(); return; }
+    try {
+      presets = await raw("cmd_voicefx_save_preset", { name, params: currentParams() });
+      const saved = (presets || []).find((x) => String(x.id).startsWith("user-") && x.name === name);
+      if (saved) params.preset = saved.id;
+      if (presetNameInput) presetNameInput.value = "";
+      renderPresets();
+      syncPresets();
+      showResult("Голос «" + name + "» сохранён");
+    } catch (e) { showResult(e.message); }
+  });
+
+  // Обработка MP3/WAV-файла
+  const dropEl = $("#vfx-drop");
+  const filePickBtn = $("#vfx-file-pick");
+  const fileStatus = $("#vfx-file-status");
+  const fileResult = $("#vfx-file-result");
+  const fileNameEl = $("#vfx-file-name");
+  const filePlayBtn = $("#vfx-file-play");
+  const fileRevealBtn = $("#vfx-file-reveal");
+  let processedPath = "";
+  let processing = false;
+  async function processFile(path) {
+    if (!path || processing) return;
+    processing = true;
+    if (fileStatus) fileStatus.textContent = "Обрабатываю…";
+    if (fileResult) fileResult.hidden = true;
+    if (filePickBtn) filePickBtn.disabled = true;
+    try {
+      const res = await raw("cmd_voicefx_process_file", { path, params: currentParams() });
+      processedPath = (res && res.path) || "";
+      const base = processedPath.split(/[\\/]/).pop() || "";
+      if (fileNameEl) fileNameEl.textContent = (res && res.name ? res.name + " → " : "") + base + " · " + Number((res && res.seconds) || 0).toFixed(1) + " с";
+      if (fileResult) fileResult.hidden = false;
+      if (fileStatus) fileStatus.textContent = "Готово: WAV 24 бит, " + Math.round(Number((res && res.rate) || 0)) + " Гц";
+    } catch (e) {
+      if (fileStatus) fileStatus.textContent = "Ошибка: " + e.message;
+    } finally {
+      processing = false;
+      if (filePickBtn) filePickBtn.disabled = false;
+    }
+  }
+  if (filePickBtn) filePickBtn.addEventListener("click", async () => {
+    try {
+      const path = await raw("cmd_voicefx_pick_file");
+      if (path) await processFile(path);
+    } catch (e) {
+      if (fileStatus) fileStatus.textContent = e.message;
+    }
+  });
+  if (filePlayBtn) filePlayBtn.addEventListener("click", async () => {
+    if (!processedPath) return;
+    try { await raw("cmd_voicefx_play_file", { path: processedPath }); }
+    catch (e) { if (fileStatus) fileStatus.textContent = e.message; }
+  });
+  if (fileRevealBtn) fileRevealBtn.addEventListener("click", async () => {
+    if (!processedPath) return;
+    try { await raw("cmd_voicefx_reveal_file", { path: processedPath }); }
+    catch (e) { if (fileStatus) fileStatus.textContent = e.message; }
+  });
+  if (dropEl) {
+    ["dragenter", "dragover"].forEach((t) => dropEl.addEventListener(t, (e) => { e.preventDefault(); dropEl.classList.add("drag"); }));
+    ["dragleave", "drop"].forEach((t) => dropEl.addEventListener(t, (e) => { e.preventDefault(); dropEl.classList.remove("drag"); }));
+    dropEl.addEventListener("drop", (e) => {
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (!f) return;
+      const p = f.path || "";
+      if (/\.(mp3|wav)$/i.test(p)) processFile(p);
+      else if (fileStatus) fileStatus.textContent = "Поддерживаются MP3 и WAV";
+    });
+  }
+
   async function closeWindow() {
     if (recording) {
       try { await raw("cmd_voicefx_record_stop"); } catch (_) {}
@@ -7182,6 +7333,15 @@ function initVoiceFxWindow() {
   const ev = window.__TAURI__ && window.__TAURI__.event;
   if (ev && ev.listen) {
     ev.listen("voicefx-focus", () => { refreshStatus(); });
+    ev.listen("tauri://drag-enter", () => { if (dropEl) dropEl.classList.add("drag"); });
+    ev.listen("tauri://drag-leave", () => { if (dropEl) dropEl.classList.remove("drag"); });
+    ev.listen("tauri://drag-drop", (e) => {
+      if (dropEl) dropEl.classList.remove("drag");
+      const paths = (e && e.payload && e.payload.paths) || [];
+      const p = (paths || []).find((x) => /\.(mp3|wav)$/i.test(String(x)));
+      if (p) processFile(p);
+      else if (paths.length && fileStatus) fileStatus.textContent = "Поддерживаются MP3 и WAV";
+    });
   }
   setInterval(() => {
     if (!document.hidden && (running || recording)) refreshStatus();

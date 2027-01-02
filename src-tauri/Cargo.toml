@@ -1,6 +1,6 @@
 [package]
 name = "deskpilot"
-version = "2.5.0"
+version = "2.6.0"
 description = "Локальный помощник рабочего стола для Windows: командная палитра и умный органайзер файлов."
 authors = ["Aurora Desk"]
 edition = "2021"
@@ -44,6 +44,7 @@ sha2 = "0.10"
 rusqlite = { version = "0.32", features = ["bundled"] }
 anyhow = "1"
 regex = "1"
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "wav", "pcm"] }
 winreg = "0.52"
 tracing = "0.1"
 windows-future = "0.3"
