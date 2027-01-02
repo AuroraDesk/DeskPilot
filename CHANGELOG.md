@@ -4,6 +4,16 @@
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 версия — по [семантическому версионированию](https://semver.org/lang/ru/).
 
+## [2.5.0] — 2027-01-02
+
+Встроенная поддержка VB-CABLE (выбор устройства вывода и установка из приложения) и полный раздел зависимостей в README.
+
+### Добавлено
+
+- **Выбор устройства вывода в окне «Изменить голос»:** «Колонки / наушники по умолчанию» или любое активное устройство воспроизведения, включая «CABLE Input (VB-Audio Virtual Cable)». Схема для игр и звонков: DeskPilot выводит изменённый голос в CABLE Input, а игра/программа выбирает микрофон CABLE Output. Выбор запоминается; смена вывода на лету перезапускает обработку.
+- **Установка VB-CABLE прямо из приложения:** кнопка «Скачать и установить VB-CABLE» в окне «Изменить голос» скачивает официальный пакет `VBCABLE_Driver_Pack46.zip` с vb-audio.com в `%LOCALAPPDATA%\DeskPilot\vbcable`, проверяет цифровую подпись установщика (Vincent Burel / VB-Audio) и запускает `VBCABLE_Setup_x64.exe` с правами администратора (UAC). В окне показывается статус «VB-CABLE установлен / не установлен». VB-CABLE — donationware от VB-Audio (vb-cable.com), все посильные пожертвования приветствуются.
+- **README: раздел «Зависимости и требования»** на GitHub — обязательные компоненты (Windows 10 2004+/11 x64, WebView2 Runtime, PowerShell 5.1, curl.exe, WASAPI) и таблица опциональных компонентов по каждой функции: whisper.cpp + модели ggml, Piper + голоса, Ollama / OpenAI-совместимый API / GigaChat / YandexGPT, Yandex SpeechKit, AudD, VirusTotal, VB-CABLE, языковой пакет OCR Windows, Bluetooth LE / HID++ для заряда, SMTC, Aurora Workshop, обновления GitHub. В README также добавлены новые возможности (голосовой режим, Voice Mode, Шазам, изменение голоса) и горячие клавиши `Ctrl+Alt+V`, `Ctrl+Alt+M`, `Ctrl+Alt+G`.
+
 ## [2.4.0] — 2027-01-02
 
 Изменение голоса (Voice Changer): голос с микрофона через эффекты в колонки/наушники и запись в WAV.

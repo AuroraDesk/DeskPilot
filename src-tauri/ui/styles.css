@@ -1370,6 +1370,13 @@ body.voice-mode-on .voice-orb { border-color: rgba(239, 68, 68, 0.7); animation:
 .vfx-meter-bar { height: 100%; width: 0%; background: linear-gradient(90deg, #22d3ee, #a855f7); transition: width 0.08s linear; }
 .vfx-meter-label { font-size: 11px; color: #94a1c0; }
 .vfx-actions { margin-top: 2px; }
+.vfx-select { font-size: 12px; padding: 5px 8px; width: 100%; }
+.vfx-cable-card { border: 1px solid rgba(116, 139, 255, 0.22); border-radius: 10px; padding: 7px 9px; background: rgba(255, 255, 255, 0.03); }
+.vfx-cable-row { flex-wrap: wrap; gap: 6px; }
+.vfx-cable-chip { font-size: 11px; padding: 2px 9px; border-radius: 999px; background: rgba(255, 255, 255, 0.07); color: #94a1c0; }
+.vfx-cable-chip.ok { color: #7ee0c0; background: rgba(45, 212, 191, 0.16); }
+.vfx-cable-msg { font-size: 11px; color: #9fb0d0; line-height: 1.35; overflow-wrap: anywhere; }
+.vfx-cable-msg:empty { display: none; }
 .vfx-result { margin: 0; font-size: 11.5px; color: #7ee0c0; overflow-wrap: anywhere; }
 .vfx-result:empty { display: none; }
 .vfx-note { margin: 0; font-size: 11px; color: #6f7f9f; }

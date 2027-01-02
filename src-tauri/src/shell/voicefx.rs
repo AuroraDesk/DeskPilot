@@ -105,6 +105,26 @@ pub struct VoiceFxStatus {
     pub level: f32,
     pub recorded_ms: u64,
     pub last_file: String,
+    /// Режим вывода: "default" | "cable" | id устройства.
+    pub output: String,
+    pub vbcable_installed: bool,
+}
+
+/// Активное устройство вывода звука (колонки, наушники, виртуальный кабель).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct OutputDevice {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub is_cable: bool,
+}
+
+/// Состояние VB-CABLE (официальный виртуальный аудиокабель VB-Audio).
+#[derive(Clone, Debug, Serialize)]
+pub struct VbcableStatus {
+    pub installed: bool,
+    pub cable_id: String,
+    pub cable_name: String,
 }
 
 /// Сохранённая запись.
@@ -113,6 +133,11 @@ pub struct SavedRecording {
     pub path: String,
     pub seconds: f32,
 }
+
+/// Официальная ссылка на пакет VB-CABLE (vb-audio.com, donationware).
+pub const VBCABLE_URL: &str = "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip";
+/// Страница VB-CABLE (источник — vb-cable.com / vb-audio.com/Cable).
+pub const VBCABLE_SITE: &str = "https://vb-audio.com/Cable/";
 
 // ======================= DSP =======================
 
@@ -385,6 +410,7 @@ struct Shared {
     rec: Arc<AtomicBool>,
     level: Arc<AtomicU32>,
     err: Arc<Mutex<String>>,
+    output: Arc<Mutex<String>>,
 }
 
 struct Live {
@@ -414,21 +440,265 @@ fn saved_recording_path() -> String {
     REC_FILE.lock().map(|s| s.clone()).unwrap_or_default()
 }
 
+// ======================= Устройства вывода и VB-CABLE =======================
+
+/// Экранирование строки для одинарных кавычек PowerShell.
+fn ps_quote(s: &str) -> String {
+    s.replace('\'', "''")
+}
+
+/// Выполнить скрипт PowerShell (UTF-16LE, EncodedCommand) и вернуть stdout.
+fn run_ps(script: &str, interactive: bool) -> Result<String, String> {
+    let utf16: Vec<u16> = script.encode_utf16().collect();
+    let mut bytes = Vec::with_capacity(utf16.len() * 2);
+    for u in &utf16 {
+        bytes.extend_from_slice(&u.to_le_bytes());
+    }
+    let enc = {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.encode(&bytes)
+    };
+    let mut cmd = std::process::Command::new("powershell.exe");
+    let mut args = vec!["-NoProfile".to_string(), "-WindowStyle".to_string(), "Hidden".to_string()];
+    if !interactive {
+        args.push("-NonInteractive".to_string());
+    }
+    args.push("-EncodedCommand".to_string());
+    args.push(enc);
+    cmd.args(&args);
+    crate::shell::hide_console(&mut cmd);
+    let out = cmd.output().map_err(|e| format!("Не удалось запустить PowerShell: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if err.is_empty() { "PowerShell завершился с ошибкой".into() } else { err });
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+fn is_cable_name(name: &str) -> bool {
+    let n = name.to_lowercase();
+    n.contains("cable input") || n.contains("vb-audio") || n.contains("vb-cable")
+}
+
+/// Активные устройства воспроизведения (id WASAPI + понятное имя) через реестр и PnP.
+fn list_output_devices_ps() -> Vec<OutputDevice> {
+    let script = r#"$ErrorActionPreference='SilentlyContinue';
+$render = @{};
+Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render' | ForEach-Object {
+  $st = (Get-ItemProperty -Path $_.PSPath -ErrorAction SilentlyContinue).DeviceState;
+  if ($st -eq 1) { $render[$_.PSChildName.ToLower()] = $true }
+};
+$out = @();
+Get-PnpDevice -Class AudioEndpoint -Status OK | ForEach-Object {
+  $m = [regex]::Match($_.InstanceId, '\{[0-9a-fA-F-]+\}$');
+  if ($m.Success -and $render.ContainsKey($m.Value.ToLower())) {
+    $id = $_.InstanceId -replace '^SWD\\MMDEVAPI\\', '';
+    $out += [pscustomobject]@{ id = $id; name = $_.FriendlyName }
+  }
+};
+$out | ConvertTo-Json -Compress -Depth 3"#;
+    let Ok(text) = run_ps(script, false) else {
+        return Vec::new();
+    };
+    let text = text.trim();
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let mut devices: Vec<OutputDevice> = Vec::new();
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(text) {
+        let mut push = |obj: &serde_json::Value| {
+            let id = obj.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let name = obj.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            if !id.is_empty() {
+                let is_cable = is_cable_name(&name);
+                devices.push(OutputDevice { id, name, is_cable });
+            }
+        };
+        match &v {
+            serde_json::Value::Array(arr) => arr.iter().for_each(&mut push),
+            serde_json::Value::Object(_) => push(&v),
+            _ => {}
+        }
+    }
+    devices
+}
+
+static DEVICES_CACHE: Mutex<Option<(Instant, Vec<OutputDevice>)>> = Mutex::new(None);
+
+/// Список устройств вывода с кэшем (max_age_ms = 0 — обновить принудительно).
+fn output_devices_cached(max_age_ms: u128) -> Vec<OutputDevice> {
+    if max_age_ms > 0 {
+        if let Ok(g) = DEVICES_CACHE.lock() {
+            if let Some((at, list)) = g.as_ref() {
+                if at.elapsed().as_millis() < max_age_ms {
+                    return list.clone();
+                }
+            }
+        }
+    }
+    let list = list_output_devices_ps();
+    if let Ok(mut g) = DEVICES_CACHE.lock() {
+        *g = Some((Instant::now(), list.clone()));
+    }
+    list
+}
+
+/// Установлен ли драйвер VB-CABLE (файлы драйвера в System32\drivers).
+fn driver_file_present() -> bool {
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+    let base = PathBuf::from(root).join("System32").join("drivers");
+    [
+        "vbaudio_cable64_win10.sys",
+        "vbaudio_cable64_win7.sys",
+        "vbaudio_cable64_vista.sys",
+        "vbaudio_cable_win7.sys",
+        "vbaudio_cable.sys",
+    ]
+    .iter()
+    .any(|f| base.join(f).exists())
+}
+
+/// Установлен ли VB-CABLE: есть драйвер или активное устройство CABLE.
+fn vbcable_installed_fast() -> bool {
+    if driver_file_present() {
+        return true;
+    }
+    if let Ok(g) = DEVICES_CACHE.lock() {
+        if let Some((_, list)) = g.as_ref() {
+            if list.iter().any(|d| d.is_cable) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn vbcable_dir() -> PathBuf {
+    let base = std::env::var("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir());
+    base.join("DeskPilot").join("vbcable")
+}
+
+/// Скачать официальный пакет VB-CABLE, проверить подпись и запустить установщик от администратора.
+fn install_vbcable_blocking() -> Result<String, String> {
+    if vbcable_installed_fast() {
+        return Ok("VB-CABLE уже установлен. Выберите «CABLE Input» в списке «Вывод звука».".into());
+    }
+    let dir = vbcable_dir();
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Не удалось создать папку для VB-CABLE: {e}"))?;
+    let zip = dir.join("VBCABLE_Driver_Pack46.zip");
+    let need_download = match std::fs::metadata(&zip) {
+        Ok(m) => m.len() < 100_000,
+        Err(_) => true,
+    };
+    if need_download {
+        let curl = super::net::curl_bin();
+        let mut c = std::process::Command::new(&curl);
+        c.args([
+            "-L",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--max-time",
+            "180",
+            "-o",
+            &zip.to_string_lossy(),
+            VBCABLE_URL,
+        ]);
+        crate::shell::hide_console(&mut c);
+        let out = c
+            .output()
+            .map_err(|e| format!("Не удалось запустить curl для скачивания VB-CABLE: {e}"))?;
+        let size = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0);
+        if !out.status.success() || size < 100_000 {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(format!(
+                "Не удалось скачать VB-CABLE с vb-audio.com: {}",
+                if err.is_empty() { "проверьте подключение к интернету".into() } else { err }
+            ));
+        }
+    }
+    // Распаковать официальный пакет AS IS (без изменений).
+    let expand = format!(
+        "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+        ps_quote(&zip.to_string_lossy()),
+        ps_quote(&dir.to_string_lossy())
+    );
+    run_ps(&expand, false).map_err(|e| format!("Не удалось распаковать VB-CABLE: {e}"))?;
+    let setup = dir.join("VBCABLE_Setup_x64.exe");
+    if !setup.exists() {
+        return Err("В архиве VB-CABLE не найден VBCABLE_Setup_x64.exe".into());
+    }
+    // Проверяем цифровую подпись установщика (VB-Audio / Vincent Burel).
+    let chk = format!(
+        "$s = Get-AuthenticodeSignature -LiteralPath '{}'; if ($s.Status -ne 'Valid') {{ 'INVALID:' + $s.Status }} elseif ($s.SignerCertificate.Subject -notmatch 'BUREL') {{ 'UNKNOWN:' + $s.SignerCertificate.Subject }} else {{ 'OK' }}",
+        ps_quote(&setup.to_string_lossy())
+    );
+    let sig = run_ps(&chk, false).map_err(|e| format!("Не удалось проверить подпись установщика: {e}"))?;
+    let sig = sig.trim();
+    if !sig.starts_with("OK") {
+        return Err(format!("Подпись установщика VB-CABLE не подтверждена ({sig})"));
+    }
+    // Запускаем официальный установщик с правами администратора (появится запрос UAC).
+    let run = format!(
+        "Start-Process -FilePath '{}' -WorkingDirectory '{}' -Verb RunAs",
+        ps_quote(&setup.to_string_lossy()),
+        ps_quote(&dir.to_string_lossy())
+    );
+    run_ps(&run, true).map_err(|e| {
+        format!("Не удалось запустить установщик VB-CABLE (возможно, отклонён запрос прав администратора): {e}")
+    })?;
+    if let Ok(mut g) = DEVICES_CACHE.lock() {
+        *g = None;
+    }
+    Ok("Установщик VB-CABLE запущен. Подтвердите установку в его окне и перезагрузите компьютер — затем выберите вывод «CABLE Input (VB-Audio Virtual Cable)».".into())
+}
+
+#[tauri::command]
+pub fn cmd_voicefx_outputs() -> Vec<OutputDevice> {
+    output_devices_cached(0)
+}
+
+#[tauri::command]
+pub fn cmd_voicefx_vbcable_status() -> VbcableStatus {
+    let list = output_devices_cached(0);
+    let cable = list.iter().find(|d| d.is_cable).cloned();
+    VbcableStatus {
+        installed: cable.is_some() || driver_file_present(),
+        cable_id: cable.as_ref().map(|c| c.id.clone()).unwrap_or_default(),
+        cable_name: cable.as_ref().map(|c| c.name.clone()).unwrap_or_default(),
+    }
+}
+
+#[tauri::command]
+pub async fn cmd_voicefx_vbcable_install() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(install_vbcable_blocking)
+        .await
+        .map_err(|e| format!("Не удалось выполнить установку VB-CABLE: {e}"))?
+}
+
 fn status_snapshot() -> VoiceFxStatus {
-    let (running, recording, level) = {
+    let (running, recording, level, output) = {
         let g = LIVE.lock().unwrap_or_else(|e| e.into_inner());
         match g.as_ref() {
             Some(l) if !l.shared.finished.load(Ordering::Relaxed) => (
                 true,
                 l.shared.rec.load(Ordering::Relaxed),
                 f32::from_bits(l.shared.level.load(Ordering::Relaxed)),
+                l.shared
+                    .output
+                    .lock()
+                    .map(|s| s.clone())
+                    .unwrap_or_else(|_| "default".into()),
             ),
             _ => {
                 let rec = g
                     .as_ref()
                     .map(|l| l.shared.rec.load(Ordering::Relaxed))
                     .unwrap_or(false);
-                (false, rec, 0.0)
+                (false, rec, 0.0, String::new())
             }
         }
     };
@@ -448,6 +718,8 @@ fn status_snapshot() -> VoiceFxStatus {
         level: if level.is_finite() { level } else { 0.0 },
         recorded_ms: samples as u64 * 1000 / rate,
         last_file,
+        output,
+        vbcable_installed: vbcable_installed_fast(),
     }
 }
 
@@ -494,8 +766,32 @@ pub fn cmd_voicefx_presets() -> Vec<PresetInfo> {
 }
 
 #[tauri::command]
-pub fn cmd_voicefx_start(params: Option<FxParams>) -> Result<VoiceFxStatus, String> {
+pub fn cmd_voicefx_start(
+    params: Option<FxParams>,
+    output: Option<String>,
+) -> Result<VoiceFxStatus, String> {
     let p = params.map(|x| x.sanitized());
+    let out_mode = output
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "default".into());
+    // Если уже запущено с другим устройством вывода — перезапускаем поток.
+    let restart = {
+        let g = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+        g.as_ref()
+            .map(|l| {
+                !l.shared.finished.load(Ordering::Relaxed)
+                    && l.shared
+                        .output
+                        .lock()
+                        .map(|o| *o != out_mode)
+                        .unwrap_or(false)
+            })
+            .unwrap_or(false)
+    };
+    if restart {
+        stop_live();
+    }
     {
         let mut g = LIVE.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(live) = g.as_ref() {
@@ -519,6 +815,7 @@ pub fn cmd_voicefx_start(params: Option<FxParams>) -> Result<VoiceFxStatus, Stri
         rec: Arc::new(AtomicBool::new(false)),
         level: Arc::new(AtomicU32::new(0)),
         err: Arc::new(Mutex::new(String::new())),
+        output: Arc::new(Mutex::new(out_mode)),
     };
     let th = shared.clone();
     let handle = std::thread::Builder::new()
@@ -650,7 +947,7 @@ mod engine {
     use super::*;
     use windows::Win32::Media::Audio::{
         eCapture, eConsole, eRender, IAudioCaptureClient, IAudioClient, IAudioRenderClient,
-        IMMDeviceEnumerator, MMDeviceEnumerator, AUDCLNT_SHAREMODE_SHARED, WAVEFORMATEX,
+        IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, AUDCLNT_SHAREMODE_SHARED, WAVEFORMATEX,
         WAVEFORMATEXTENSIBLE,
     };
     use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
@@ -763,6 +1060,44 @@ mod engine {
         }
     }
 
+    /// Выбрать устройство вывода: "default" — система, "cable" — CABLE Input (VB-CABLE),
+    /// иначе — id конкретного устройства из списка.
+    pub(super) fn resolve_output_device(
+        enumerator: &IMMDeviceEnumerator,
+        mode: &str,
+    ) -> Result<IMMDevice, String> {
+        let m = mode.trim();
+        if m.is_empty() || m == "default" {
+            return unsafe {
+                enumerator
+                    .GetDefaultAudioEndpoint(eRender, eConsole)
+                    .map_err(|_| "Не найдено устройство вывода звука (колонки/наушники)".to_string())
+            };
+        }
+        let want_cable = m == "cable";
+        let list = super::output_devices_cached(2000);
+        let chosen = if want_cable {
+            list.iter().find(|d| d.is_cable).cloned()
+        } else {
+            list.iter().find(|d| d.id.eq_ignore_ascii_case(m)).cloned()
+        };
+        let Some(dev) = chosen else {
+            if want_cable {
+                return Err(
+                    "VB-CABLE не найден: установите VB-CABLE или выберите другое устройство вывода"
+                        .into(),
+                );
+            }
+            return Err("Выбранное устройство вывода не найдено — выберите другое".into());
+        };
+        let wide: Vec<u16> = dev.id.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            enumerator
+                .GetDevice(windows::core::PCWSTR(wide.as_ptr()))
+                .map_err(|e| format!("Не удалось открыть устройство вывода «{}»: {e}", dev.name))
+        }
+    }
+
     pub(super) fn run_engine(sh: &Shared) -> Result<(), String> {
         let _com = Com::new();
         unsafe {
@@ -788,10 +1123,13 @@ mod engine {
                 .GetService()
                 .map_err(|e| format!("Не удалось начать захват голоса: {e}"))?;
 
-            // --- вывод в колонки/наушники ---
-            let out_dev = enumerator
-                .GetDefaultAudioEndpoint(eRender, eConsole)
-                .map_err(|_| "Не найдено устройство вывода звука (колонки/наушники)".to_string())?;
+            // --- вывод: колонки/наушники по умолчанию, CABLE Input (VB-CABLE) или выбранное устройство ---
+            let out_mode = sh
+                .output
+                .lock()
+                .map(|s| s.clone())
+                .unwrap_or_else(|_| "default".into());
+            let out_dev = resolve_output_device(&enumerator, &out_mode)?;
             let out_client: IAudioClient = out_dev
                 .Activate(CLSCTX_ALL, None::<*const PROPVARIANT>)
                 .map_err(|e| format!("Не удалось открыть устройство вывода: {e}"))?;

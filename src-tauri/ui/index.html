@@ -1918,7 +1918,19 @@
       <span class="voice-status" id="vfx-status">Выключено</span>
       <button class="qt-close" id="vfx-close" type="button" title="Закрыть" aria-label="Закрыть">×</button>
     </div>
-    <p class="vfx-intro">Голос с микрофона проходит через эффекты и звучит в колонках или наушниках. <b>Наденьте наушники</b>, чтобы не было эха и свиста. Для звонков, игр и стримов выберите в них виртуальный аудиокабель (например, VB-Cable) как микрофон. <span class="hint-q" data-tip="DeskPilot захватывает звук с микрофона по умолчанию, обрабатывает его (тон, робот, телефон, эхо, громкость) и выводит в устройство воспроизведения по умолчанию. Изменённый голос можно записать в WAV-файл.">?</span></p>
+    <p class="vfx-intro">Голос с микрофона проходит через эффекты и звучит в выбранном устройстве вывода. <b>Наденьте наушники</b>, если выводите на колонки/наушники. Для звонков, игр и стримов выберите вывод <b>CABLE Input (VB-CABLE)</b>, а в игре — микрофон <b>CABLE Output</b>. <span class="hint-q" data-tip="DeskPilot захватывает звук с микрофона по умолчанию, обрабатывает его (тон, робот, телефон, эхо, громкость) и выводит в выбранное устройство воспроизведения. Изменённый голос можно записать в WAV-файл.">?</span></p>
+    <div class="vfx-block">
+      <div class="vfx-label">Вывод звука <span class="hint-q" data-tip="Куда выводить обработанный голос. «Колонки / наушники по умолчанию» — вы слышите себя. «CABLE Input (VB-Audio Virtual Cable)» — изменённый голос получают игры и программы-собеседники: в них выберите микрофон «CABLE Output (VB-Audio Virtual Cable)». Смена вывода на лету перезапускает обработку.">?</span></div>
+      <select id="vfx-output" class="text-input vfx-select" aria-label="Вывод звука"></select>
+    </div>
+    <div class="vfx-block vfx-cable-card">
+      <div class="vfx-label">VB-CABLE для игр и звонков <span class="hint-q" data-tip="VB-CABLE — виртуальный аудиокабель (donationware от VB-Audio, vb-cable.com / vb-audio.com/Cable). Кнопка скачивает официальный пакет с vb-audio.com, проверяет цифровую подпись установщика и запускает его от имени администратора. Установка требует перезагрузки Windows. VB-CABLE — donationware, все посильные пожертвования приветствуются.">?</span></div>
+      <div class="voice-row vfx-cable-row">
+        <span class="vfx-cable-chip" id="vfx-vbcable-status">Проверяю…</span>
+        <button class="btn btn-mini" id="vfx-vbcable-install" type="button">⬇ Скачать и установить VB-CABLE</button>
+      </div>
+      <span class="vfx-cable-msg" id="vfx-vbcable-msg"></span>
+    </div>
     <div class="vfx-block">
       <div class="vfx-label">Пресет <span class="hint-q" data-tip="Готовый набор эффектов: выберите пресет, а затем при желании подстройте ползунки ниже — изменения применяются сразу.">?</span></div>
       <div class="vfx-presets" id="vfx-presets"></div>
@@ -1940,7 +1952,7 @@
       <span class="caption" id="vfx-rec-status"></span>
     </div>
     <p class="vfx-result" id="vfx-result"></p>
-    <p class="vfx-note">Записи сохраняются в «Музыка\DeskPilot». Закрытие окна или Esc останавливает обработку.</p>
+    <p class="vfx-note">Записи сохраняются в «Музыка\DeskPilot». Закрытие окна или Esc останавливает обработку. VB-CABLE — donationware от VB-Audio (vb-cable.com), все посильные пожертвования приветствуются.</p>
   </div>
 
   <!-- Компактная панель заряда у панели задач -->

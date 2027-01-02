@@ -6918,11 +6918,17 @@ function initVoiceFxWindow() {
   const resultEl = $("#vfx-result");
   const presetsEl = $("#vfx-presets");
   const meterBar = $("#vfx-meter-bar");
+  const outSel = $("#vfx-output");
+  const vbStatus = $("#vfx-vbcable-status");
+  const vbBtn = $("#vfx-vbcable-install");
+  const vbMsg = $("#vfx-vbcable-msg");
 
   const params = { preset: "none", pitch: 0, echo: 0, robot: 0, phone: 0, gain: 1 };
   let running = false;
   let recording = false;
   let presets = [];
+  let outputMode = "default";
+  let vbcableInstalled = false;
 
   async function raw(cmd, args) {
     try { return await tauri.core.invoke(cmd, args || {}); }
@@ -7055,7 +7061,7 @@ function initVoiceFxWindow() {
     toggleBtn.disabled = true;
     showResult("");
     try {
-      const st = await raw("cmd_voicefx_start", { params: currentParams() });
+      const st = await raw("cmd_voicefx_start", { params: currentParams(), output: outputMode });
       applyStatus(st);
     } catch (e) {
       setStatus("Ошибка", "");
@@ -7082,6 +7088,86 @@ function initVoiceFxWindow() {
       showResult(e.message);
     }
   });
+  function loadOutputMode() {
+    try {
+      const v = localStorage.getItem("dp-vfx-output");
+      if (v) outputMode = v;
+    } catch (_) {}
+  }
+  function updateCableUi(list) {
+    const cable = (list || []).find((d) => d.is_cable);
+    if (cable) vbcableInstalled = true;
+    if (vbStatus) {
+      vbStatus.textContent = vbcableInstalled
+        ? (cable ? "VB-CABLE установлен" : "VB-CABLE установлен (возможно, нужна перезагрузка)")
+        : "VB-CABLE не установлен";
+      vbStatus.classList.toggle("ok", vbcableInstalled);
+    }
+    if (vbBtn) vbBtn.disabled = vbcableInstalled || vbBtn.dataset.busy === "1";
+  }
+  async function loadOutputs() {
+    let list = [];
+    try { list = await raw("cmd_voicefx_outputs"); } catch (_) { list = []; }
+    if (!outSel) return;
+    outSel.innerHTML = "";
+    const add = (value, text) => {
+      const o = document.createElement("option");
+      o.value = value;
+      o.textContent = text;
+      outSel.appendChild(o);
+    };
+    add("default", "Колонки / наушники по умолчанию");
+    (list || []).forEach((d) => {
+      add(d.id, (d.is_cable ? "🎛 " : "") + d.name + (d.is_cable ? " — виртуальный кабель (для игр и звонков)" : ""));
+    });
+    if (!Array.from(outSel.options).some((o) => o.value === outputMode)) outputMode = "default";
+    outSel.value = outputMode;
+    updateCableUi(list);
+  }
+  async function refreshVbcable() {
+    try {
+      const st = await raw("cmd_voicefx_vbcable_status");
+      vbcableInstalled = !!st.installed;
+      if (vbStatus) {
+        vbStatus.textContent = vbcableInstalled
+          ? (st.cable_name ? "VB-CABLE установлен: " + st.cable_name : "VB-CABLE установлен")
+          : "VB-CABLE не установлен";
+        vbStatus.classList.toggle("ok", vbcableInstalled);
+      }
+      if (vbBtn) vbBtn.disabled = vbcableInstalled || vbBtn.dataset.busy === "1";
+    } catch (_) {}
+  }
+  if (outSel) outSel.addEventListener("change", async () => {
+    outputMode = outSel.value || "default";
+    try { localStorage.setItem("dp-vfx-output", outputMode); } catch (_) {}
+    if (running) {
+      try {
+        const st = await raw("cmd_voicefx_start", { params: currentParams(), output: outputMode });
+        applyStatus(st);
+        showResult("");
+      } catch (e) {
+        showResult("Не удалось переключить вывод: " + e.message);
+        await refreshStatus();
+      }
+    }
+  });
+  if (vbBtn) vbBtn.addEventListener("click", async () => {
+    if (vbBtn.dataset.busy === "1") return;
+    vbBtn.dataset.busy = "1";
+    vbBtn.disabled = true;
+    if (vbMsg) vbMsg.textContent = "Скачиваю официальный пакет VB-CABLE с vb-audio.com, проверяю подпись и запускаю установщик…";
+    try {
+      const msg = await raw("cmd_voicefx_vbcable_install");
+      if (vbMsg) vbMsg.textContent = msg || "Установщик VB-CABLE запущен";
+      await loadOutputs();
+      await refreshVbcable();
+    } catch (e) {
+      if (vbMsg) vbMsg.textContent = "Ошибка: " + e.message;
+    } finally {
+      vbBtn.dataset.busy = "";
+      vbBtn.disabled = vbcableInstalled;
+    }
+  });
   async function closeWindow() {
     if (recording) {
       try { await raw("cmd_voicefx_record_stop"); } catch (_) {}
@@ -7101,7 +7187,10 @@ function initVoiceFxWindow() {
     if (!document.hidden && (running || recording)) refreshStatus();
   }, 150);
   syncSliders();
+  loadOutputMode();
   loadPresets();
+  loadOutputs();
+  refreshVbcable();
   refreshStatus();
 }
 
