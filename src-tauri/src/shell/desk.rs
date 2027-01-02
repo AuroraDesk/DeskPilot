@@ -49,6 +49,10 @@ pub struct DeskBox {
     pub h: i32,
     #[serde(default)]
     pub collapsed: bool,
+    /// Автосворачивание при уходе курсора: None — как в общих настройках,
+    /// Some(true/false) — переопределить для этого бокса.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_collapse: Option<bool>,
     #[serde(default = "default_opacity")]
     pub opacity: f64,
     #[serde(default = "default_box_color")]
@@ -116,6 +120,10 @@ pub struct DeskWidget {
     pub h: i32,
     #[serde(default = "default_widget_opacity")]
     pub opacity: f64,
+    /// Автосворачивание при уходе курсора: None — как в общих настройках,
+    /// Some(true/false) — переопределить для этого виджета.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_collapse: Option<bool>,
     /// Цвет акцента (HEX) — пустая строка означает стандартную тёмную панель.
     #[serde(default)]
     pub color: String,
@@ -893,6 +901,7 @@ pub fn cmd_desk_auto_sort(state: State<'_, Arc<AppState>>) -> Result<Value, Stri
                 w: 320,
                 h: 320,
                 collapsed: false,
+                auto_collapse: None,
                 opacity: default_opacity(),
                 color: default_box_color(),
                 font: default_font(),

@@ -41,6 +41,11 @@
   let volTimer = null;
   let lastMedia = { found: false, playing: false, pos: 0, dur: 0, at: 0, app_id: "", volume: null, volDragging: false };
 
+  // Кастомизация рабочего стола (из настроек основного окна): панель, боксы, виджеты.
+  let deskCfg = { barPos: "bottom", barCollapse: false, barOpacity: 94, barScale: 100, boxesHover: false, widgetsOpacity: 100, widgetsHover: false };
+  const boxHover = new Set();
+  const widgetHover = new Set();
+
   // Настоящие иконки Windows (команда cmd_desk_icons возвращает PNG data URL).
   const iconCache = new Map();
   const iconAsked = new Set();
@@ -134,7 +139,48 @@
   }
 
   function widgetOpacity(w) {
-    return (typeof w.opacity === "number" && isFinite(w.opacity)) ? Math.max(0.35, Math.min(1, w.opacity)) : 0.92;
+    const own = (typeof w.opacity === "number" && isFinite(w.opacity)) ? Math.max(0.35, Math.min(1, w.opacity)) : 0.92;
+    const k = Math.max(0.35, Math.min(1, (deskCfg.widgetsOpacity || 100) / 100));
+    return Math.max(0.25, Math.min(1, own * k));
+  }
+
+  // ---- Кастомизация рабочего стола: панель, боксы, виджеты ----
+  function clampInt(v, min, max, def) {
+    const n = parseInt(v, 10);
+    return isFinite(n) ? Math.max(min, Math.min(max, n)) : def;
+  }
+
+  function normalizeDeskCfg(s) {
+    s = s || {};
+    return {
+      barPos: ["bottom", "top", "left", "right"].indexOf(s.desk_bar_position) >= 0 ? s.desk_bar_position : "bottom",
+      barCollapse: !!s.desk_bar_collapse,
+      barOpacity: clampInt(s.desk_bar_opacity, 35, 100, 94),
+      barScale: clampInt(s.desk_bar_scale, 80, 130, 100),
+      boxesHover: !!s.desk_boxes_hover_collapse,
+      widgetsOpacity: clampInt(s.desk_widgets_opacity, 35, 100, 100),
+      widgetsHover: !!s.desk_widgets_hover_collapse,
+    };
+  }
+
+  function applyDeskSettings(s) {
+    if (!s) return;
+    deskCfg = normalizeDeskCfg(s);
+    const b = document.body;
+    b.dataset.barPos = deskCfg.barPos;
+    b.classList.toggle("bar-collapse", deskCfg.barCollapse);
+    b.style.setProperty("--dp-bar-opacity", String(deskCfg.barOpacity / 100));
+    b.style.setProperty("--dp-bar-scale", String(deskCfg.barScale / 100));
+    const bar = $("#desk-bar");
+    if (bar && !deskCfg.barCollapse) bar.classList.remove("bar-open");
+    if (doc) render(); else syncBarOpenState();
+  }
+
+  async function loadDeskSettings() {
+    try {
+      const r = await invoke("cmd_get_settings");
+      applyDeskSettings(r && r.settings);
+    } catch (_) {}
   }
 
   const FONTS = [["system", "Системный"], ["segoe", "Segoe UI"], ["georgia", "Georgia"], ["consolas", "Consolas"]];
@@ -163,6 +209,7 @@
     const kind = btn.dataset.ddToggle;
     if (kind === "sort") return SORT_OPTS.slice();
     if (kind === "font") return FONTS.slice();
+    if (kind === "autocollapse") return [["", "Как в общих настройках"], ["1", "Включено"], ["0", "Отключено"]];
     if (kind === "merge") {
       const boxId = btn.dataset.ddBox || "";
       const cur = doc.boxes.find((x) => x.id === boxId);
@@ -192,6 +239,7 @@
       ddOpenBtn.setAttribute("aria-expanded", "false");
       ddOpenBtn = null;
     }
+    setTimeout(() => { if (doc) syncHoverCollapse(); }, 0);
   }
 
   // Ставит всплывающий элемент рядом с якорем так, чтобы он целиком помещался в окне.
@@ -431,6 +479,8 @@
   function bindBar() {
     const bar = $("#desk-bar");
     if (!bar) return;
+    bindBarHover();
+    syncBarOpenState();
     bar.querySelectorAll(".desk-page-tab").forEach((tab) => {
       tab.addEventListener("click", async (e) => {
         const id = tab.dataset.page;
@@ -593,7 +643,78 @@
   const BOX_HEAD_H = 34;
   const SNAP_DIST = 12;
 
-  function boxHeight(b) { return b.collapsed ? BOX_HEAD_H : (Number(b.h) || 300); }
+  // Автосворачивание: у бокса/виджета можно переопределить (true/false), иначе — общая настройка.
+  function boxHoverEnabled(b) {
+    return (b && typeof b.auto_collapse === "boolean") ? b.auto_collapse : !!deskCfg.boxesHover;
+  }
+  function widgetHoverEnabled(w) {
+    return (w && typeof w.auto_collapse === "boolean") ? w.auto_collapse : !!deskCfg.widgetsHover;
+  }
+  function isBoxCollapsed(b) {
+    return !!b.collapsed || (boxHoverEnabled(b) && !boxHover.has(b.id));
+  }
+  function isWidgetCollapsed(w) {
+    return widgetHoverEnabled(w) && !widgetHover.has(w.id);
+  }
+  // Меняет класс свёрнутости бокса и синхронно обновляет стрелку на кнопке сворачивания.
+  function applyBoxCollapsedVisual(el, collapsed) {
+    if (!el) return;
+    el.classList.toggle("collapsed", !!collapsed);
+    const btn = el.querySelector("[data-box-collapse]");
+    if (btn) btn.textContent = collapsed ? "▸" : "▾";
+  }
+  // Во время перетаскивания, открытого модального окна/списка не сворачиваем элементы под курсором.
+  function hoverInteractionHold() {
+    return dragHolds > 0 || modalOpen || dlgOpen || !!ddOpenBtn;
+  }
+
+  function boxHeight(b) { return isBoxCollapsed(b) ? BOX_HEAD_H : (Number(b.h) || 300); }
+
+  // Синхронизирует состояние «свёрнут по наведению» с реальным положением курсора
+  // (после перерисовки, перетаскивания или закрытия меню/модального окна).
+  function syncHoverCollapse() {
+    if (!doc) return;
+    document.querySelectorAll(".desk-box").forEach((el) => {
+      const b = doc.boxes.find((x) => x.id === el.dataset.box);
+      if (!b || !boxHoverEnabled(b)) return;
+      if (el.matches(":hover")) boxHover.add(b.id); else boxHover.delete(b.id);
+      applyBoxCollapsedVisual(el, isBoxCollapsed(b));
+    });
+    document.querySelectorAll(".desk-widget").forEach((el) => {
+      const w = doc.widgets.find((x) => x.id === el.dataset.widget);
+      if (!w || !widgetHoverEnabled(w)) return;
+      if (el.matches(":hover")) widgetHover.add(w.id); else widgetHover.delete(w.id);
+      el.classList.toggle("collapsed", isWidgetCollapsed(w));
+    });
+    syncBarOpenState();
+  }
+
+  function barMenuOpen() {
+    const menu = $("#desk-widget-menu");
+    if (menu && !menu.hidden) return true;
+    if (ddOpenBtn) return true;
+    if (modalOpen || dlgOpen) return true;
+    return false;
+  }
+
+  function syncBarOpenState() {
+    const bar = $("#desk-bar");
+    if (!bar) return;
+    if (!deskCfg.barCollapse) { bar.classList.remove("bar-open"); return; }
+    const keep = bar.matches(":hover") || bar.contains(document.activeElement) || barMenuOpen();
+    bar.classList.toggle("bar-open", keep);
+  }
+
+  function bindBarHover() {
+    const bar = $("#desk-bar");
+    if (!bar || bar.dataset.hoverBound) return;
+    bar.dataset.hoverBound = "1";
+    bar.addEventListener("mouseenter", () => { if (deskCfg.barCollapse) bar.classList.add("bar-open"); });
+    bar.addEventListener("mouseleave", () => { setTimeout(syncBarOpenState, 60); });
+    bar.addEventListener("focusin", () => { if (deskCfg.barCollapse) bar.classList.add("bar-open"); });
+    bar.addEventListener("focusout", () => { setTimeout(syncBarOpenState, 80); });
+    bar.addEventListener("click", (e) => { if (deskCfg.barCollapse && e.target === bar) bar.classList.add("bar-open"); });
+  }
 
   function otherBoxRects(boxId) {
     const cur = activePage();
@@ -664,7 +785,7 @@
 
   function freeBoxSpot(w, h) {
     const others = doc.boxes.filter((o) => o.page === activePage())
-      .map((o) => ({ x: o.x, y: o.y, w: o.w, h: boxHeight(o) }));
+      .map((o) => ({ x: o.x, y: o.y, w: o.w, h: boxHoverEnabled(o) ? (Number(o.h) || 300) : boxHeight(o) }));
     for (let gy = 40; gy < Math.max(120, window.innerHeight - 120); gy += 40) {
       for (let gx = 24; gx < Math.max(140, window.innerWidth - w); gx += 40) {
         const clash = others.some((o) => gx < o.x + o.w && gx + w > o.x && gy < o.y + o.h && gy + h > o.y);
@@ -743,7 +864,8 @@
       const opacity = Math.round((b.opacity == null ? 0.88 : b.opacity) * 100);
       const fontCss = { system: 'system-ui, "Segoe UI", sans-serif', segoe: '"Segoe UI", sans-serif', georgia: "Georgia, serif", consolas: "Consolas, monospace" }[b.font] || "system-ui, sans-serif";
       const tint = hexToRgba(b.color || "#1e293b", 0.22);
-      const style = "left:" + b.x + "px;top:" + b.y + "px;width:" + b.w + "px;" + (b.collapsed ? "" : "height:" + b.h + "px;") +
+      const cd = isBoxCollapsed(b);
+      const style = "left:" + b.x + "px;top:" + b.y + "px;width:" + b.w + "px;height:" + b.h + "px;" +
         "background:linear-gradient(180deg, " + tint + ", rgba(10, 15, 32, 0) 150px), rgba(10, 15, 32, 0.94);opacity:" + (opacity / 100) +
         ";font-family:" + fontCss + ";font-size:" + (b.font_size || 13) + "px;";
       let body = "";
@@ -765,14 +887,14 @@
       const tabsHtml = (!locked && b.tabs.length > 1) ? '<div class="desk-box-tabs">' +
         b.tabs.map((t) => '<button class="desk-tab' + (t.id === b.active_tab ? " active" : "") + '" data-box-tab="' + esc(t.id) + '" data-box-tab-of="' + esc(b.id) + '" title="Вкладка (двойной клик — переименовать)" type="button">' + esc(t.name) + "</button>").join("") +
         '<button class="desk-tab desk-tab-add" data-box-tab-add="' + esc(b.id) + '" title="Новая вкладка" type="button">＋</button></div>' : "";
-      return '<div class="desk-box' + (b.collapsed ? " collapsed" : "") + (b.private ? " private" : "") + (locked ? " locked" : "") + '" data-box="' + esc(b.id) + '" style="' + style + '">' +
+      return '<div class="desk-box' + (cd ? " collapsed" : "") + (b.private ? " private" : "") + (locked ? " locked" : "") + '" data-box="' + esc(b.id) + '" style="' + style + '">' +
         '<div class="desk-box-head" data-box-drag="' + esc(b.id) + '">' +
-          '<button class="desk-box-ico" data-box-collapse="' + esc(b.id) + '" title="Свернуть/развернуть" type="button">' + (b.collapsed ? "▸" : "▾") + "</button>" +
+          '<button class="desk-box-ico" data-box-collapse="' + esc(b.id) + '" title="Свернуть/развернуть" type="button">' + (cd ? "▸" : "▾") + "</button>" +
           '<span class="desk-box-name" data-box-rename="' + esc(b.id) + '" title="Двойной клик — переименовать">' + esc(b.name) + "</span>" +
           '<button class="desk-box-ico" data-box-settings="' + esc(b.id) + '" title="Настройки бокса" type="button">⚙</button>' +
           '<button class="desk-box-ico danger" data-box-del="' + esc(b.id) + '" title="Удалить бокс" type="button">✕</button>' +
         "</div>" + tabsHtml + body +
-        (b.collapsed ? "" : '<div class="desk-box-resize" data-box-resize="' + esc(b.id) + '"></div>') +
+        '<div class="desk-box-resize" data-box-resize="' + esc(b.id) + '"></div>' +
       "</div>";
     }).join("");
     // Восстановить раскрытые порталы
@@ -807,6 +929,20 @@
         cb.h = lim.h;
         await saveQuiet();
       }, (nw, nh) => clampBoxSize(id, nw, nh));
+      // Автосворачивание: без курсора бокс показывает только заголовок, при наведении раскрывается.
+      if (boxHoverEnabled(b)) {
+        if (el.matches(":hover")) boxHover.add(id); else boxHover.delete(id);
+        applyBoxCollapsedVisual(el, isBoxCollapsed(curBox()));
+        el.addEventListener("mouseenter", () => {
+          boxHover.add(id);
+          applyBoxCollapsedVisual(el, isBoxCollapsed(curBox()));
+        });
+        el.addEventListener("mouseleave", () => {
+          if (hoverInteractionHold() || el.contains(document.activeElement)) return;
+          boxHover.delete(id);
+          applyBoxCollapsedVisual(el, isBoxCollapsed(curBox()));
+        });
+      }
     });
   }
 
@@ -842,7 +978,7 @@
     const maxW = Math.max(320, window.innerWidth - pad * 2);
     const entries = [];
     doc.boxes.filter((b) => b.page === cur).slice().sort((a, b) => (a.y - b.y) || (a.x - b.x))
-      .forEach((b) => entries.push({ ref: b, w: Math.max(180, Number(b.w) || 320), h: boxHeight(b) }));
+      .forEach((b) => entries.push({ ref: b, w: Math.max(180, Number(b.w) || 320), h: boxHoverEnabled(b) ? Math.max(120, Number(b.h) || 300) : boxHeight(b) }));
     doc.widgets.filter((w) => w.page === cur).slice().sort((a, b) => (a.y - b.y) || (a.x - b.x))
       .forEach((w) => entries.push({ ref: w, w: Math.max(180, Number(w.w) || 260), h: Math.max(100, Number(w.h) || 200) }));
     let x = pad, y = pad, rowH = 0;
@@ -951,6 +1087,7 @@
       pendingRender = false;
       render();
     }
+    if (dragHolds === 0) setTimeout(syncHoverCollapse, 0);
   }
 
   function makeDraggable(handle, onMove, onEnd) {
@@ -1411,6 +1548,9 @@
       "</div>" +
       '<div class="dm-row"><label>Прозрачность: <span id="dm-op-val">' + Math.round((b.opacity == null ? 0.88 : b.opacity) * 100) + '%</span></label>' +
         '<input id="dm-opacity" type="range" min="35" max="100" value="' + Math.round((b.opacity == null ? 0.88 : b.opacity) * 100) + '" /></div>' +
+      '<div class="dm-row"><label>Сворачивание без наведения</label>' +
+        ddHtml("autocollapse", b.auto_collapse === true ? "1" : b.auto_collapse === false ? "0" : "", b.auto_collapse === true ? "Включено" : b.auto_collapse === false ? "Отключено" : "Как в общих настройках", ' data-dd-modal="1"') +
+        '<div class="dm-note">«Включено» — бокс сворачивается до заголовка и раскрывается при наведении; «Как в общих настройках» — по настройке в разделе «Рабочий стол».</div></div>' +
       '<div class="dm-row"><label>Цвет акцента</label><input id="dm-color" type="color" value="' + esc(b.color || "#1e293b") + '" />' +
         presetSwatchesHtml("#dm-color") + "</div>" +
       '<div class="dm-row"><label>Шрифт</label>' + ddHtml("font", b.font || "system", fontLabel(b.font), ' data-dd-modal="1"') + "</div>" +
@@ -1518,6 +1658,9 @@
       b.font = (fontBtn && fontBtn.dataset.ddValue) || "system";
       b.font_size = Math.max(10, Math.min(28, parseInt(($("#dm-fsize") || {}).value, 10) || 13));
       b.sort = (sortBtn && sortBtn.dataset.ddValue) || "name";
+      const acBtn = $("#desk-modal-body [data-dd-toggle='autocollapse']");
+      const acVal = acBtn ? (acBtn.dataset.ddValue || "") : "";
+      b.auto_collapse = acVal === "1" ? true : acVal === "0" ? false : null;
     }
     await closeModal();
     await saveAndRender();
@@ -1540,6 +1683,9 @@
         '<input id="dm-opacity" type="range" min="35" max="100" value="' + op + '" /></div>' +
       '<div class="dm-row"><label>Цвет акцента</label><input id="dm-w-color" type="color" value="' + (hex6(w.color) || "#1e293b") + '" />' +
         presetSwatchesHtml("#dm-w-color") + "</div>" +
+      '<div class="dm-row"><label>Сворачивание без наведения</label>' +
+        ddHtml("autocollapse", w.auto_collapse === true ? "1" : w.auto_collapse === false ? "0" : "", w.auto_collapse === true ? "Включено" : w.auto_collapse === false ? "Отключено" : "Как в общих настройках", ' data-dd-modal="1"') +
+        '<div class="dm-note">«Включено» — виджет сворачивается до заголовка и раскрывается при наведении; «Как в общих настройках» — по настройке в разделе «Рабочий стол».</div></div>' +
       '<div class="dm-note">Размер также меняется уголком в правом нижнем углу виджета, положение — перетаскиванием за заголовок.</div>' +
       '<div class="dm-actions"><button class="btn btn-mini" id="dm-w-remove" type="button">Убрать виджет</button>' +
         '<button class="btn btn-primary" id="dm-save" type="button">Готово</button></div>';
@@ -1571,6 +1717,9 @@
       w.opacity = Math.max(0.35, Math.min(1, (parseInt(($("#dm-opacity") || {}).value, 10) || 92) / 100));
       const wc = hex6(($("#dm-w-color") || {}).value);
       if (wc) w.color = wc;
+      const acBtn = $("#desk-modal-body [data-dd-toggle='autocollapse']");
+      const acVal = acBtn ? (acBtn.dataset.ddValue || "") : "";
+      w.auto_collapse = acVal === "1" ? true : acVal === "0" ? false : null;
     }
     await closeModal();
     await saveAndRender();
@@ -1753,6 +1902,7 @@
     const d = w.data || {};
     const wc = hex6(w.color);
     const tint = wc ? hexToRgba(wc, 0.22) : "";
+    const cd = isWidgetCollapsed(w);
     const style = "left:" + w.x + "px;top:" + w.y + "px;width:" + w.w + "px;height:" + w.h + "px;opacity:" + widgetOpacity(w) + ";" +
       (tint ? "background:linear-gradient(180deg, " + tint + ", rgba(10, 15, 32, 0) 150px), rgba(10, 15, 32, 0.94);" : "");
     let body = "";
@@ -1766,7 +1916,7 @@
     else if (w.kind === "net") body = netHtml(w);
     else if (w.kind === "messages") body = msgHtml(w);
     else if (w.kind === "player") body = playerHtml(w);
-    return '<div class="desk-widget" data-widget="' + esc(w.id) + '" style="' + style + '">' +
+    return '<div class="desk-widget' + (cd ? " collapsed" : "") + '" data-widget="' + esc(w.id) + '" style="' + style + '">' +
       '<div class="desk-w-head" data-w-drag="' + esc(w.id) + '"><span class="desk-w-title">' + esc(WIDGET_NAMES[w.kind] || "Виджет") + "</span>" +
         '<button class="desk-box-ico" data-w-settings="' + esc(w.id) + '" title="Настройки виджета" type="button">⚙</button>' +
         '<button class="desk-box-ico danger" data-w-remove="' + esc(w.id) + '" title="Убрать виджет" type="button">✕</button></div>' +
@@ -1804,6 +1954,20 @@
         cw.h = nh;
         await saveQuiet();
       });
+      // Автосворачивание виджетов: без курсора виден только заголовок, при наведении раскрывается.
+      if (widgetHoverEnabled(w)) {
+        if (el.matches(":hover")) widgetHover.add(id); else widgetHover.delete(id);
+        el.classList.toggle("collapsed", isWidgetCollapsed(curWidget()));
+        el.addEventListener("mouseenter", () => {
+          widgetHover.add(id);
+          el.classList.toggle("collapsed", isWidgetCollapsed(curWidget()));
+        });
+        el.addEventListener("mouseleave", () => {
+          if (hoverInteractionHold() || el.contains(document.activeElement)) return;
+          widgetHover.delete(id);
+          el.classList.toggle("collapsed", isWidgetCollapsed(curWidget()));
+        });
+      }
     });
     tick();
     schedulePoll();
@@ -2166,7 +2330,7 @@
   function toggleWidgetMenu(anchor) {
     const menu = $("#desk-widget-menu");
     if (!menu) return;
-    if (!menu.hidden) { menu.hidden = true; return; }
+    if (!menu.hidden) { menu.hidden = true; setTimeout(syncBarOpenState, 0); return; }
     closeDeskDropdown();
     const kinds = Object.keys(WIDGET_NAMES);
     menu.innerHTML = kinds.map((k) => '<button type="button" data-w-add="' + k + '">' + WIDGET_NAMES[k] + "</button>").join("");
@@ -2178,6 +2342,7 @@
     menu.querySelectorAll("[data-w-add]").forEach((btn) => btn.addEventListener("click", async (e) => {
       e.stopPropagation();
       menu.hidden = true;
+      setTimeout(syncBarOpenState, 0);
       await addWidget(btn.dataset.wAdd);
     }));
   }
@@ -2312,7 +2477,10 @@
     });
     document.addEventListener("mousedown", (e) => {
       const menu = $("#desk-widget-menu");
-      if (menu && !menu.hidden && !e.target.closest("#desk-widget-menu") && !e.target.closest("#desk-widget-add")) menu.hidden = true;
+      if (menu && !menu.hidden && !e.target.closest("#desk-widget-menu") && !e.target.closest("#desk-widget-add")) {
+        menu.hidden = true;
+        setTimeout(syncBarOpenState, 0);
+      }
     });
     // Выпадающие списки: открытие по клику на кнопку, выбор пункта, закрытие по клику вне меню.
     document.addEventListener("click", (e) => {
@@ -2373,6 +2541,8 @@
         if (text) toast(text);
       });
       T.event.listen("desk-refresh", () => { loadState(); });
+      // Настройки кастомизации сохранили в основном окне — применяем сразу на рабочем столе.
+      T.event.listen("settings-updated", (ev) => { applyDeskSettings(ev && ev.payload); });
     }
     setInterval(() => { if (!document.hidden) tick(); }, 500);
     setInterval(() => { pollWidgets(); }, 2000);
@@ -2382,5 +2552,8 @@
   }
 
   initEvents();
-  loadState();
+  (async () => {
+    await loadDeskSettings();
+    await loadState();
+  })();
 })();

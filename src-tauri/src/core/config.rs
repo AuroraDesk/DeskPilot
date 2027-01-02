@@ -262,6 +262,22 @@ pub struct AppSettings {
     pub ai_agents: Vec<AiAgent>,
     /// Активный AI-агент голосового режима (id; пусто — встроенный провайдер).
     pub ai_agent: String,
+
+    // --- Кастомизация рабочего стола DeskPilot: панель, боксы, виджеты ---
+    /// Позиция панели страниц: bottom | top | left | right.
+    pub desk_bar_position: String,
+    /// Сворачивать панель в индикатор; раскрывается при наведении.
+    pub desk_bar_collapse: bool,
+    /// Прозрачность панели, % (35..100).
+    pub desk_bar_opacity: u32,
+    /// Масштаб панели, % (80..130).
+    pub desk_bar_scale: u32,
+    /// Автосворачивание боксов при уходе курсора (раскрываются при наведении).
+    pub desk_boxes_hover_collapse: bool,
+    /// Общая прозрачность виджетов, % (35..100); 100 — как настроено у каждого виджета.
+    pub desk_widgets_opacity: u32,
+    /// Автосворачивание виджетов при уходе курсора (раскрываются при наведении).
+    pub desk_widgets_hover_collapse: bool,
 }
 
 impl Default for AppSettings {
@@ -383,6 +399,13 @@ impl Default for AppSettings {
             piper_model: String::new(),
             ai_agents: Vec::new(),
             ai_agent: String::new(),
+            desk_bar_position: "bottom".into(),
+            desk_bar_collapse: false,
+            desk_bar_opacity: 94,
+            desk_bar_scale: 100,
+            desk_boxes_hover_collapse: false,
+            desk_widgets_opacity: 100,
+            desk_widgets_hover_collapse: false,
         }
     }
 }
@@ -599,6 +622,13 @@ impl AppSettings {
                 p.kind = "cat".into();
             }
         }
+        // Кастомизация рабочего стола: панель страниц, боксы и виджеты.
+        if !matches!(self.desk_bar_position.as_str(), "bottom" | "top" | "left" | "right") {
+            self.desk_bar_position = "bottom".into();
+        }
+        self.desk_bar_opacity = self.desk_bar_opacity.clamp(35, 100);
+        self.desk_bar_scale = self.desk_bar_scale.clamp(80, 130);
+        self.desk_widgets_opacity = self.desk_widgets_opacity.clamp(35, 100);
         self
     }
 }
@@ -716,5 +746,33 @@ mod tests {
         let bad = bad.sanitized();
         assert_eq!(bad.stt_engine, "yandex");
         assert_eq!(bad.tts_provider, "auto");
+    }
+
+    #[test]
+    fn desk_customization_defaults_and_sanitize() {
+        let s = AppSettings::default();
+        assert_eq!(s.desk_bar_position, "bottom");
+        assert!(!s.desk_bar_collapse);
+        assert_eq!(s.desk_bar_opacity, 94);
+        assert_eq!(s.desk_bar_scale, 100);
+        assert!(!s.desk_boxes_hover_collapse);
+        assert_eq!(s.desk_widgets_opacity, 100);
+        assert!(!s.desk_widgets_hover_collapse);
+        // Старые настройки без новых полей получают значения по умолчанию.
+        let old: AppSettings = serde_json::from_str(r#"{"hotkey":"Ctrl+Space"}"#).unwrap();
+        assert_eq!(old.desk_bar_position, "bottom");
+        assert_eq!(old.desk_bar_opacity, 94);
+        assert_eq!(old.desk_widgets_opacity, 100);
+
+        let mut bad = AppSettings::default();
+        bad.desk_bar_position = "diagonal".into();
+        bad.desk_bar_opacity = 10;
+        bad.desk_bar_scale = 500;
+        bad.desk_widgets_opacity = 1;
+        let s2 = bad.sanitized();
+        assert_eq!(s2.desk_bar_position, "bottom");
+        assert_eq!(s2.desk_bar_opacity, 35);
+        assert_eq!(s2.desk_bar_scale, 130);
+        assert_eq!(s2.desk_widgets_opacity, 35);
     }
 }

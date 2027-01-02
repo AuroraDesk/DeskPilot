@@ -227,6 +227,53 @@
         </div>
 
         <div class="card" style="margin-top:14px">
+          <div class="card-head"><h3>Кастомизация рабочего стола</h3></div>
+          <p class="caption">Панель страниц, боксы и виджеты. Изменения сразу применяются на открытом рабочем столе DeskPilot.</p>
+          <h3>Панель страниц</h3>
+          <div class="row">
+            <span class="color-name">Позиция панели</span>
+            <select id="dc-bar-pos" class="text-input small-input" title="Где показывать панель страниц">
+              <option value="bottom">Внизу</option>
+              <option value="top">Вверху</option>
+              <option value="left">Слева</option>
+              <option value="right">Справа</option>
+            </select>
+          </div>
+          <label class="switch-row">
+            <span>Сворачивать панель и раскрывать при наведении</span>
+            <input type="checkbox" id="dc-bar-collapse" class="switch" />
+          </label>
+          <div class="row">
+            <span class="color-name">Прозрачность панели</span>
+            <input type="range" id="dc-bar-opacity" class="range" min="35" max="100" step="1" value="94" />
+            <span class="opt-label" id="dc-bar-opacity-val">94%</span>
+          </div>
+          <div class="row">
+            <span class="color-name">Размер панели</span>
+            <input type="range" id="dc-bar-scale" class="range" min="80" max="130" step="5" value="100" />
+            <span class="opt-label" id="dc-bar-scale-val">100%</span>
+          </div>
+          <h3>Боксы</h3>
+          <label class="switch-row">
+            <span>Сворачивать все боксы и раскрывать при наведении</span>
+            <input type="checkbox" id="dc-boxes-hover" class="switch" />
+          </label>
+          <p class="caption">Для отдельного бокса это переопределяется в его настройках (⚙ на заголовке).</p>
+          <h3>Виджеты</h3>
+          <div class="row">
+            <span class="color-name">Общая прозрачность виджетов</span>
+            <input type="range" id="dc-widgets-opacity" class="range" min="35" max="100" step="1" value="100" />
+            <span class="opt-label" id="dc-widgets-opacity-val">100%</span>
+          </div>
+          <label class="switch-row">
+            <span>Сворачивать все виджеты и раскрывать при наведении</span>
+            <input type="checkbox" id="dc-widgets-hover" class="switch" />
+          </label>
+          <p class="caption">Общие настройки действуют на все виджеты; у каждого виджета можно переопределить сворачивание в его настройках (⚙).</p>
+          <p class="caption" id="dc-msg"></p>
+        </div>
+
+        <div class="card" style="margin-top:14px">
           <div class="card-head"><h3>Правила классификации</h3></div>
           <p class="caption">Файлы с указанными расширениями попадают в соответствующий бокс при сортировке. Папки всегда относятся к группе «Папки», остальные файлы — к «Документам».</p>
           <div class="row"><span class="color-name" style="width:auto">Документы</span><input id="desk-rules-docs" class="text-input" placeholder=".pdf, .docx, .txt" /></div>

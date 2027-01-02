@@ -987,6 +987,56 @@ async function initDesktop() {
     shotStatus((p.message || "") + (p.path ? " — " + p.path : ""));
   });
 
+  // --- Кастомизация панели, боксов и виджетов рабочего стола ---
+  let dcCfg = {};
+  async function dcLoad() {
+    try { const c = await invoke("cmd_get_settings"); dcCfg = Object.assign({}, c && c.settings); } catch (_) { dcCfg = {}; }
+    const pos = byId("dc-bar-pos");
+    if (pos) pos.value = ["bottom", "top", "left", "right"].includes(dcCfg.desk_bar_position) ? dcCfg.desk_bar_position : "bottom";
+    const bc = byId("dc-bar-collapse"); if (bc) bc.checked = !!dcCfg.desk_bar_collapse;
+    const bo = byId("dc-bar-opacity"), bov = byId("dc-bar-opacity-val");
+    if (bo) { const v = Math.max(35, Math.min(100, parseInt(dcCfg.desk_bar_opacity, 10) || 94)); bo.value = v; if (bov) bov.textContent = v + "%"; }
+    const bs = byId("dc-bar-scale"), bsv = byId("dc-bar-scale-val");
+    if (bs) { const v = Math.max(80, Math.min(130, parseInt(dcCfg.desk_bar_scale, 10) || 100)); bs.value = v; if (bsv) bsv.textContent = v + "%"; }
+    const bh = byId("dc-boxes-hover"); if (bh) bh.checked = !!dcCfg.desk_boxes_hover_collapse;
+    const wo = byId("dc-widgets-opacity"), wov = byId("dc-widgets-opacity-val");
+    if (wo) { const v = Math.max(35, Math.min(100, parseInt(dcCfg.desk_widgets_opacity, 10) || 100)); wo.value = v; if (wov) wov.textContent = v + "%"; }
+    const wh = byId("dc-widgets-hover"); if (wh) wh.checked = !!dcCfg.desk_widgets_hover_collapse;
+  }
+  async function dcSave(patch, msg) {
+    try {
+      const cur = await invoke("cmd_get_settings");
+      const settings = Object.assign({}, cur ? cur.settings : {}, patch);
+      const res = await invoke("cmd_save_settings", { settings });
+      if (res && res.ok) {
+        window.__settings = settings;
+        setMsg("dc-msg", msg || "Сохранено");
+      } else {
+        setMsg("dc-msg", "Ошибка сохранения настроек");
+      }
+    } catch (e) { setMsg("dc-msg", errText(e)); }
+  }
+  await dcLoad();
+  byId("dc-bar-pos")?.addEventListener("change", (e) => dcSave({ desk_bar_position: e.target.value }, "Позиция панели сохранена"));
+  byId("dc-bar-collapse")?.addEventListener("change", (e) => dcSave({ desk_bar_collapse: !!e.target.checked }, e.target.checked ? "Панель будет сворачиваться" : "Панель всегда развёрнута"));
+  const dcBarOp = byId("dc-bar-opacity");
+  if (dcBarOp) {
+    dcBarOp.addEventListener("input", () => { const v = byId("dc-bar-opacity-val"); if (v) v.textContent = dcBarOp.value + "%"; });
+    dcBarOp.addEventListener("change", () => dcSave({ desk_bar_opacity: parseInt(dcBarOp.value, 10) || 94 }, "Прозрачность панели сохранена"));
+  }
+  const dcBarScale = byId("dc-bar-scale");
+  if (dcBarScale) {
+    dcBarScale.addEventListener("input", () => { const v = byId("dc-bar-scale-val"); if (v) v.textContent = dcBarScale.value + "%"; });
+    dcBarScale.addEventListener("change", () => dcSave({ desk_bar_scale: parseInt(dcBarScale.value, 10) || 100 }, "Размер панели сохранён"));
+  }
+  byId("dc-boxes-hover")?.addEventListener("change", (e) => dcSave({ desk_boxes_hover_collapse: !!e.target.checked }, e.target.checked ? "Боксы будут сворачиваться" : "Боксы всегда развёрнуты"));
+  const dcWOp = byId("dc-widgets-opacity");
+  if (dcWOp) {
+    dcWOp.addEventListener("input", () => { const v = byId("dc-widgets-opacity-val"); if (v) v.textContent = dcWOp.value + "%"; });
+    dcWOp.addEventListener("change", () => dcSave({ desk_widgets_opacity: parseInt(dcWOp.value, 10) || 100 }, "Прозрачность виджетов сохранена"));
+  }
+  byId("dc-widgets-hover")?.addEventListener("change", (e) => dcSave({ desk_widgets_hover_collapse: !!e.target.checked }, e.target.checked ? "Виджеты будут сворачиваться" : "Виджеты всегда развёрнуты"));
+
   await loadDeskState();
 }
 

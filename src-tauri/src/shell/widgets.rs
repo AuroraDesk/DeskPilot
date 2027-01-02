@@ -433,20 +433,34 @@ fn media_info() -> Value {
                         if let Ok(reader) = DataReader::CreateDataReader(&input) {
                             if let Ok(size) = stream.Size() {
                                 let take = size.min(2 * 1024 * 1024) as u32;
-                                let mut bytes = vec![0u8; take as usize];
-                                if reader.ReadBytes(&mut bytes).is_ok() {
-                                    use base64::Engine;
-                                    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                                    let mime = if bytes.starts_with(&[0xFF, 0xD8]) {
-                                        "image/jpeg"
-                                    } else if bytes.starts_with(b"\x89PNG") {
-                                        "image/png"
-                                    } else {
-                                        "image/png"
-                                    };
-                                    art = format!("data:{mime};base64,{b64}");
-                                    if let Ok(mut c) = cache.lock() {
-                                        *c = Some((key, art.clone()));
+                                // DataReader отдаёт байты только после LoadAsync (инициализация буфера).
+                                if take > 0 {
+                                    if let Some(loaded) = wait_winrt(reader.LoadAsync(take)) {
+                                        let n = loaded.min(take) as usize;
+                                        let mut bytes = vec![0u8; n];
+                                        if n > 0 && reader.ReadBytes(&mut bytes).is_ok() {
+                                            use base64::Engine;
+                                            let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                                            let ct = stream
+                                                .ContentType()
+                                                .map(|s| s.to_string_lossy().to_lowercase())
+                                                .unwrap_or_default();
+                                            let mime = if ct.starts_with("image/") {
+                                                ct.as_str()
+                                            } else if bytes.starts_with(&[0xFF, 0xD8]) {
+                                                "image/jpeg"
+                                            } else if bytes.starts_with(b"\x89PNG") {
+                                                "image/png"
+                                            } else if bytes.len() > 11 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+                                                "image/webp"
+                                            } else {
+                                                "image/png"
+                                            };
+                                            art = format!("data:{mime};base64,{b64}");
+                                            if let Ok(mut c) = cache.lock() {
+                                                *c = Some((key, art.clone()));
+                                            }
+                                        }
                                     }
                                 }
                             }
