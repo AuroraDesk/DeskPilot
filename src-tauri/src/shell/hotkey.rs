@@ -138,6 +138,7 @@ fn action_label(id: &str) -> &'static str {
         "quicktools" => "Быстрые инструменты",
         "voice" => "Голосовой режим",
         "shazam" => "Шазам: распознать музыку",
+        "voicefx" => "Изменить голос",
         "win_v" => "Win+V",
         _ => "Другое действие",
     }
@@ -225,6 +226,7 @@ pub fn apply_all<R: Runtime>(app: &AppHandle<R>, settings: &AppSettings) -> Vec<
         ("quicktools", settings.hotkey_quick_tools.as_str(), true),
         ("voice", settings.hotkey_voice.as_str(), true),
         ("shazam", settings.hotkey_shazam.as_str(), true),
+        ("voicefx", settings.hotkey_voicefx.as_str(), true),
         ("macro_record", settings.hotkey_macro_record.as_str(), true),
         ("macro_play", settings.hotkey_macro_play.as_str(), true),
         ("macro_stop", settings.hotkey_macro_stop.as_str(), true),
@@ -311,6 +313,9 @@ pub fn apply_all<R: Runtime>(app: &AppHandle<R>, settings: &AppSettings) -> Vec<
             }),
             "shazam" => register_action(app, "shazam", gesture, *enabled, |app| {
                 crate::shell::music::shazam_open(app);
+            }),
+            "voicefx" => register_action(app, "voicefx", gesture, *enabled, |app| {
+                crate::shell::voicefx::open(app);
             }),
             "macro_record" => register_action(app, "macro_record", gesture, *enabled, |app| {
                 crate::shell::macros::hotkey_toggle_record(app);

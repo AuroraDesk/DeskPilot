@@ -112,11 +112,14 @@ pub fn run() {
             // Окна не закрываются насовсем: главное прячется в трей,
             // панели — просто скрываются, чтобы трей и хоткеи продолжали работать.
             tauri::WindowEvent::CloseRequested { api, .. }
-                if matches!(window.label(), "main" | "minipanel" | "palette" | "pet" | "batterybar" | "radial" | "quicktools" | "voice") =>
+                if matches!(window.label(), "main" | "minipanel" | "palette" | "pet" | "batterybar" | "radial" | "quicktools" | "voice" | "voicefx") =>
             {
                 api.prevent_close();
                 if window.label() == "main" {
                     shell::safe::lock_from_app(window.app_handle());
+                }
+                if window.label() == "voicefx" {
+                    shell::voicefx::stop_live();
                 }
                 let _ = window.hide();
             }
@@ -499,6 +502,15 @@ cmd_show_window,
             shell::voice::cmd_voice_listen,
             shell::voice::cmd_voice_ask,
             shell::voice::cmd_voice_speak,
+shell::voicefx::cmd_voicefx_open,
+shell::voicefx::cmd_voicefx_close,
+shell::voicefx::cmd_voicefx_presets,
+shell::voicefx::cmd_voicefx_start,
+shell::voicefx::cmd_voicefx_stop,
+shell::voicefx::cmd_voicefx_set_params,
+shell::voicefx::cmd_voicefx_record_start,
+shell::voicefx::cmd_voicefx_record_stop,
+shell::voicefx::cmd_voicefx_status,
             shell::ai::cmd_ai_chat,
             shell::desk::cmd_desk_state,
             shell::desk::cmd_desk_save,

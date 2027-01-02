@@ -9,6 +9,7 @@ const isBatteryBarWindow = qs.get("batterybar") === "1";
 const isRadialWindow = qs.get("radial") === "1";
 const isQuickToolsWindow = qs.get("quicktools") === "1";
 const isVoiceWindow = qs.get("voice") === "1";
+const isVoiceFxWindow = qs.get("voicefx") === "1";
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -799,6 +800,8 @@ if (isPaletteWindow) {
   initQuickToolsWindow();
 } else if (isVoiceWindow) {
   initVoiceWindow();
+} else if (isVoiceFxWindow) {
+  initVoiceFxWindow();
 } else {
   initMain();
 }
@@ -903,6 +906,8 @@ function initAssistantUi() {
   if (openBtn) openBtn.addEventListener("click", () => run({ start: false, voice_mode: false }));
   if (modeBtn) modeBtn.addEventListener("click", () => run({ start: false, voice_mode: true }));
   if (chip) chip.textContent = "Ctrl+Alt+V";
+  const fxBtn = $("#assistant-voicefx-open");
+  if (fxBtn) fxBtn.addEventListener("click", () => invoke("cmd_voicefx_open"));
 }
 
 // ======== Рабочий стол в стиле iTop: управление из основного окна ========
@@ -4107,6 +4112,7 @@ const HOTKEY_FIELDS = [
   ["quicktools", "hotkey_quick_tools", "Ctrl+Alt+Space", "Быстрые инструменты"],
   ["voice", "hotkey_voice", "Ctrl+Alt+V", "Голосовой режим"],
   ["shazam", "hotkey_shazam", "Ctrl+Alt+M", "Шазам"],
+  ["voicefx", "hotkey_voicefx", "Ctrl+Alt+G", "Изменить голос"],
   ["win_v", "hotkey_win_v", "Super+V", "Win+V"],
   ["macro_record", "hotkey_macro_record", "Ctrl+Alt+R", "Макрос: запись"],
   ["macro_play", "hotkey_macro_play", "Ctrl+Alt+P", "Макрос: воспроизвести"],
@@ -6893,6 +6899,210 @@ function initVoiceWindow() {
     ev.listen("voice-mode-start", () => { if (!voiceMode) startVoiceMode(); });
   }
   loadVoiceSettings();
+}
+
+// ======== ИЗМЕНЕНИЕ ГОЛОСА (Voice Changer) ========
+function initVoiceFxWindow() {
+  document.body.classList.add("voice-window");
+  const shell = document.getElementById("app-shell");
+  if (shell) shell.hidden = true;
+  const glow = document.getElementById("ambient-glow");
+  if (glow) glow.hidden = true;
+  const stage = document.getElementById("voicefx-stage");
+  if (stage) stage.hidden = false;
+
+  const statusEl = $("#vfx-status");
+  const toggleBtn = $("#vfx-toggle");
+  const recBtn = $("#vfx-record");
+  const recStatus = $("#vfx-rec-status");
+  const resultEl = $("#vfx-result");
+  const presetsEl = $("#vfx-presets");
+  const meterBar = $("#vfx-meter-bar");
+
+  const params = { preset: "none", pitch: 0, echo: 0, robot: 0, phone: 0, gain: 1 };
+  let running = false;
+  let recording = false;
+  let presets = [];
+
+  async function raw(cmd, args) {
+    try { return await tauri.core.invoke(cmd, args || {}); }
+    catch (e) { throw new Error(typeof e === "string" ? e : (e && e.message) || String(e)); }
+  }
+  const sliders = {
+    pitch: { el: $("#vfx-pitch"), out: $("#vfx-pitch-val"), fmt: (v) => (v > 0 ? "+" : "") + Number(v).toFixed(1) + " пт" },
+    robot: { el: $("#vfx-robot"), out: $("#vfx-robot-val"), fmt: (v) => Math.round(v * 100) + "%" },
+    phone: { el: $("#vfx-phone"), out: $("#vfx-phone-val"), fmt: (v) => Math.round(v * 100) + "%" },
+    echo: { el: $("#vfx-echo"), out: $("#vfx-echo-val"), fmt: (v) => Math.round(v * 100) + "%" },
+    gain: { el: $("#vfx-gain"), out: $("#vfx-gain-val"), fmt: (v) => Math.round(v * 100) + "%" },
+  };
+  function sliderValue(key) {
+    if (key === "pitch") return params.pitch;
+    if (key === "gain") return params.gain * 100;
+    return params[key] * 100;
+  }
+  function syncSliders() {
+    Object.keys(sliders).forEach((key) => {
+      const s = sliders[key];
+      if (s.el) s.el.value = String(sliderValue(key));
+      if (s.out) s.out.textContent = s.fmt(params[key]);
+    });
+  }
+  function syncPresets() {
+    if (!presetsEl) return;
+    Array.from(presetsEl.children).forEach((b) => {
+      b.classList.toggle("active", b.dataset.preset === params.preset);
+    });
+  }
+  function setStatus(text, cls) {
+    if (!statusEl) return;
+    statusEl.textContent = text;
+    statusEl.className = "voice-status" + (cls ? " " + cls : "");
+  }
+  function showResult(text) {
+    if (resultEl) resultEl.textContent = text || "";
+  }
+  function currentParams() {
+    return { preset: params.preset, pitch: params.pitch, echo: params.echo, robot: params.robot, phone: params.phone, gain: params.gain };
+  }
+  let applyTimer = null;
+  function pushParams() {
+    clearTimeout(applyTimer);
+    applyTimer = setTimeout(() => {
+      if (!running) return;
+      raw("cmd_voicefx_set_params", { params: currentParams() }).catch(() => {});
+    }, 40);
+  }
+  function applyStatus(st) {
+    if (!st) return;
+    running = !!st.running;
+    recording = !!st.recording;
+    if (toggleBtn) {
+      toggleBtn.textContent = running ? "⏹ Остановить" : "▶ Включить";
+      toggleBtn.classList.toggle("btn-primary", !running);
+    }
+    if (recBtn) {
+      recBtn.textContent = recording ? "⏹ Остановить запись" : "⏺ Записать";
+      recBtn.classList.toggle("btn-primary", recording);
+      recBtn.disabled = !running && !recording;
+    }
+    setStatus(running ? (recording ? "Запись" : "Обработка голоса") : "Выключено", running ? "speaking" : "");
+    const lvl = Math.max(0, Math.min(1, Number(st.level) || 0));
+    if (meterBar) meterBar.style.width = Math.round(Math.min(100, lvl * 220)) + "%";
+    if (st.last_file && resultEl && resultEl.dataset.shown !== st.last_file) {
+      resultEl.dataset.shown = st.last_file;
+      resultEl.textContent = "Сохранено: " + st.last_file;
+    }
+    if (recStatus) {
+      if (recording) {
+        const sec = Math.round((Number(st.recorded_ms) || 0) / 100) / 10;
+        recStatus.textContent = "Идёт запись… " + sec.toFixed(1) + " с";
+      } else {
+        recStatus.textContent = "";
+      }
+    }
+  }
+  async function refreshStatus() {
+    try { applyStatus(await raw("cmd_voicefx_status")); } catch (_) {}
+  }
+  async function loadPresets() {
+    try { presets = await raw("cmd_voicefx_presets"); } catch (_) { presets = []; }
+    if (!presetsEl) return;
+    presetsEl.innerHTML = "";
+    (presets || []).forEach((p) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn";
+      b.dataset.preset = p.id;
+      b.textContent = p.name;
+      b.addEventListener("click", () => {
+        const pr = p.params || {};
+        params.preset = p.id;
+        params.pitch = Number(pr.pitch) || 0;
+        params.echo = Number(pr.echo) || 0;
+        params.robot = Number(pr.robot) || 0;
+        params.phone = Number(pr.phone) || 0;
+        params.gain = pr.gain == null ? 1 : Number(pr.gain);
+        syncSliders();
+        syncPresets();
+        pushParams();
+      });
+      presetsEl.appendChild(b);
+    });
+    syncPresets();
+  }
+  Object.keys(sliders).forEach((key) => {
+    const s = sliders[key];
+    if (!s.el) return;
+    s.el.addEventListener("input", () => {
+      const v = Number(s.el.value) || 0;
+      if (key === "pitch") params.pitch = v;
+      else if (key === "gain") params.gain = v / 100;
+      else params[key] = v / 100;
+      params.preset = "custom";
+      if (s.out) s.out.textContent = s.fmt(params[key]);
+      syncPresets();
+      pushParams();
+    });
+  });
+  if (toggleBtn) toggleBtn.addEventListener("click", async () => {
+    if (running) {
+      toggleBtn.disabled = true;
+      try { applyStatus(await raw("cmd_voicefx_stop")); }
+      catch (e) { showResult(e.message); }
+      finally { toggleBtn.disabled = false; }
+      return;
+    }
+    toggleBtn.disabled = true;
+    showResult("");
+    try {
+      const st = await raw("cmd_voicefx_start", { params: currentParams() });
+      applyStatus(st);
+    } catch (e) {
+      setStatus("Ошибка", "");
+      showResult("Не удалось включить: " + e.message);
+    } finally {
+      toggleBtn.disabled = false;
+    }
+  });
+  if (recBtn) recBtn.addEventListener("click", async () => {
+    if (recording) {
+      try {
+        await raw("cmd_voicefx_record_stop");
+        await refreshStatus();
+      } catch (e) {
+        showResult(e.message);
+        await refreshStatus();
+      }
+      return;
+    }
+    try {
+      const st = await raw("cmd_voicefx_record_start");
+      applyStatus(st);
+    } catch (e) {
+      showResult(e.message);
+    }
+  });
+  async function closeWindow() {
+    if (recording) {
+      try { await raw("cmd_voicefx_record_stop"); } catch (_) {}
+    }
+    try { await raw("cmd_voicefx_close"); } catch (_) {}
+  }
+  const closeBtn = $("#vfx-close");
+  if (closeBtn) closeBtn.addEventListener("click", closeWindow);
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeWindow();
+  });
+  const ev = window.__TAURI__ && window.__TAURI__.event;
+  if (ev && ev.listen) {
+    ev.listen("voicefx-focus", () => { refreshStatus(); });
+  }
+  setInterval(() => {
+    if (!document.hidden && (running || recording)) refreshStatus();
+  }, 150);
+  syncSliders();
+  loadPresets();
+  refreshStatus();
 }
 
 // ======== AI-АССИСТЕНТ (чат) ========

@@ -288,6 +288,8 @@ pub struct AppSettings {
     pub battery_bar_opacity: u32,
     /// Горячая клавиша «Шазам» (распознавание музыки по звуку).
     pub hotkey_shazam: String,
+    /// Горячая клавиша «Изменить голос» (окно изменения голоса).
+    pub hotkey_voicefx: String,
 }
 
 impl Default for AppSettings {
@@ -420,6 +422,7 @@ impl Default for AppSettings {
             battery_bar_collapse: false,
             battery_bar_opacity: 94,
             hotkey_shazam: "Ctrl+Alt+M".into(),
+            hotkey_voicefx: "Ctrl+Alt+G".into(),
         }
     }
 }
@@ -648,6 +651,7 @@ impl AppSettings {
         }
         self.battery_bar_opacity = self.battery_bar_opacity.clamp(1, 100);
         self.hotkey_shazam = self.hotkey_shazam.trim().to_string();
+        self.hotkey_voicefx = self.hotkey_voicefx.trim().to_string();
         self
     }
 }
@@ -781,6 +785,7 @@ mod tests {
         assert!(!s.battery_bar_collapse);
         assert_eq!(s.battery_bar_opacity, 94);
         assert_eq!(s.hotkey_shazam, "Ctrl+Alt+M");
+        assert_eq!(s.hotkey_voicefx, "Ctrl+Alt+G");
         // Старые настройки без новых полей получают значения по умолчанию.
         let old: AppSettings = serde_json::from_str(r#"{"hotkey":"Ctrl+Space"}"#).unwrap();
         assert_eq!(old.desk_bar_position, "bottom");
@@ -788,6 +793,7 @@ mod tests {
         assert_eq!(old.desk_widgets_opacity, 100);
         assert_eq!(old.battery_bar_position, "corner");
         assert_eq!(old.hotkey_shazam, "Ctrl+Alt+M");
+        assert_eq!(old.hotkey_voicefx, "Ctrl+Alt+G");
 
         let mut bad = AppSettings::default();
         bad.desk_bar_position = "diagonal".into();

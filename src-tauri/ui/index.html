@@ -944,7 +944,9 @@
           <div class="row">
             <button class="btn btn-primary" id="assistant-voice-open" type="button">🎤 Открыть голосовой режим</button>
             <button class="btn" id="assistant-voice-mode" type="button">🔁 Voice Mode — непрерывный диалог</button>
+            <button class="btn" id="assistant-voicefx-open" type="button">🎛 Изменить голос</button>
             <span class="hint-q" data-tip="Voice Mode: нажмите один раз — и общайтесь голосом без кликов: «Слушаю…» → ответ AI → «Говорю…» → снова «Слушаю…». Настройки движков — в окне голоса (⚙).">?</span>
+            <span class="hint-q" data-tip="Изменение голоса (Voice Changer): ваш голос с микрофона проходит через эффекты (тон, робот, телефон, эхо) и звучит в колонках/наушниках или записывается в WAV. Горячая клавиша — Ctrl+Alt+G.">?</span>
           </div>
           <p class="caption">Настройки распознавания речи, озвучки и AI — в окне голосового режима (⚙ в правом верхнем углу). Инструкция по локальным движкам — в карточке ниже.</p>
         </div>
@@ -1258,6 +1260,7 @@
           <div class="hk-row"><span>Быстрые инструменты (Quick Tools)</span><span class="hk-field"><input id="hk-quicktools" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="quicktools" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
           <div class="hk-row"><span>Голосовой режим</span><span class="hk-field"><input id="hk-voice" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="voice" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
           <div class="hk-row"><span>Шазам: распознать музыку</span><span class="hk-field"><input id="hk-shazam" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="shazam" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
+          <div class="hk-row"><span>Изменить голос (Voice Changer)</span><span class="hk-field"><input id="hk-voicefx" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="voicefx" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
           <div class="hk-row"><span>История буфера по Win+V <small class="caption">(при включённой галочке в «Буфер»)</small></span><span class="hk-field"><input id="hk-win_v" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="win_v" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
           <div class="hk-row"><span>Макрос: запись / остановить</span><span class="hk-field"><input id="hk-macro_record" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="macro_record" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
           <div class="hk-row"><span>Макрос: воспроизвести последний</span><span class="hk-field"><input id="hk-macro_play" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="macro_play" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
@@ -1906,6 +1909,38 @@
         <span class="caption" id="vs-status"></span>
       </div>
     </div>
+  </div>
+
+  <!-- Изменение голоса (Voice Changer) -->
+  <div class="voice-stage vfx-stage" id="voicefx-stage" hidden>
+    <div class="voice-head">
+      <b>🎛 Изменение голоса</b>
+      <span class="voice-status" id="vfx-status">Выключено</span>
+      <button class="qt-close" id="vfx-close" type="button" title="Закрыть" aria-label="Закрыть">×</button>
+    </div>
+    <p class="vfx-intro">Голос с микрофона проходит через эффекты и звучит в колонках или наушниках. <b>Наденьте наушники</b>, чтобы не было эха и свиста. Для звонков, игр и стримов выберите в них виртуальный аудиокабель (например, VB-Cable) как микрофон. <span class="hint-q" data-tip="DeskPilot захватывает звук с микрофона по умолчанию, обрабатывает его (тон, робот, телефон, эхо, громкость) и выводит в устройство воспроизведения по умолчанию. Изменённый голос можно записать в WAV-файл.">?</span></p>
+    <div class="vfx-block">
+      <div class="vfx-label">Пресет <span class="hint-q" data-tip="Готовый набор эффектов: выберите пресет, а затем при желании подстройте ползунки ниже — изменения применяются сразу.">?</span></div>
+      <div class="vfx-presets" id="vfx-presets"></div>
+    </div>
+    <div class="vfx-block">
+      <div class="vfx-row"><span>Тон (полутоны) <span class="hint-q" data-tip="Сдвиг высоты голоса: отрицательные значения — ниже и «мужственнее», положительные — выше и «тоньше». 12 полутонов — это октава.">?</span></span><input id="vfx-pitch" type="range" min="-12" max="12" step="0.5" value="0" aria-label="Тон, полутоны"><output id="vfx-pitch-val">0.0 пт</output></div>
+      <div class="vfx-row"><span>Робот <span class="hint-q" data-tip="Кольцевая модуляция голоса (~55 Гц) — эффект механического, «роботизированного» тембра.">?</span></span><input id="vfx-robot" type="range" min="0" max="100" step="1" value="0" aria-label="Робот"><output id="vfx-robot-val">0%</output></div>
+      <div class="vfx-row"><span>Телефон <span class="hint-q" data-tip="Полосовой фильтр: срезает низкие и высокие частоты, оставляя «телефонную» полосу 350–3400 Гц.">?</span></span><input id="vfx-phone" type="range" min="0" max="100" step="1" value="0" aria-label="Телефон"><output id="vfx-phone-val">0%</output></div>
+      <div class="vfx-row"><span>Эхо <span class="hint-q" data-tip="Добавляет задержанную копию голоса (190 мс) — эффект пещеры или большого зала.">?</span></span><input id="vfx-echo" type="range" min="0" max="100" step="1" value="0" aria-label="Эхо"><output id="vfx-echo-val">0%</output></div>
+      <div class="vfx-row"><span>Громкость вывода <span class="hint-q" data-tip="Уровень обработанного голоса в колонках/наушниках и в записи. 100% — без усиления; выше 100% — громче (может появиться перегруз).">?</span></span><input id="vfx-gain" type="range" min="0" max="160" step="5" value="100" aria-label="Громкость вывода"><output id="vfx-gain-val">100%</output></div>
+    </div>
+    <div class="vfx-meter-wrap">
+      <div class="vfx-meter"><div class="vfx-meter-bar" id="vfx-meter-bar"></div></div>
+      <span class="vfx-meter-label">уровень голоса</span>
+    </div>
+    <div class="voice-row vfx-actions">
+      <button class="btn btn-primary" id="vfx-toggle" type="button">▶ Включить</button>
+      <button class="btn" id="vfx-record" type="button">⏺ Записать</button>
+      <span class="caption" id="vfx-rec-status"></span>
+    </div>
+    <p class="vfx-result" id="vfx-result"></p>
+    <p class="vfx-note">Записи сохраняются в «Музыка\DeskPilot». Закрытие окна или Esc останавливает обработку.</p>
   </div>
 
   <!-- Компактная панель заряда у панели задач -->

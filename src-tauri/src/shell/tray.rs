@@ -62,6 +62,7 @@ pub fn init_tray(app: &tauri::App) -> tauri::Result<()> {
     let quicktools_item = MenuItem::with_id(app, "quick_tools", "Быстрые инструменты", true, None::<&str>)?;
     let voice_item = MenuItem::with_id(app, "voice_mode", "Голосовой режим / Voice Mode", true, None::<&str>)?;
     let shazam_item = MenuItem::with_id(app, "shazam", "Шазам: распознать музыку", true, None::<&str>)?;
+    let voicefx_item = MenuItem::with_id(app, "voicefx", "Изменить голос", true, None::<&str>)?;
     let battery_item = MenuItem::with_id(app, "battery_bar", "Заряд устройств", true, None::<&str>)?;
     let pet_item = MenuItem::with_id(app, "pet_toggle", "Питомец на рабочем столе", true, None::<&str>)?;
     let separator = MenuItem::with_id(app, "sep1", "", false, None::<&str>)?;
@@ -93,6 +94,7 @@ pub fn init_tray(app: &tauri::App) -> tauri::Result<()> {
             &quicktools_item,
             &voice_item,
             &shazam_item,
+            &voicefx_item,
             &battery_item,
             &pet_item,
             &separator,
@@ -133,6 +135,9 @@ pub fn init_tray(app: &tauri::App) -> tauri::Result<()> {
             "quick_tools" => super::radial::toggle_quick_tools(app),
             "voice_mode" => super::voice::open(app, true),
             "shazam" => super::music::shazam_open(app),
+            "voicefx" => {
+                super::voicefx::open(app);
+            }
             "show_window" => show_main(app),
             "battery_bar" => super::battery::toggle_bar(app),
             "pet_toggle" => super::pet::toggle(app),

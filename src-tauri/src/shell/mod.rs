@@ -33,6 +33,7 @@ pub mod tray;
 pub mod updater;
 pub mod utilities;
 pub mod voice;
+pub mod voicefx;
 pub mod watcher;
 pub mod widgets;
 pub mod workshop;
