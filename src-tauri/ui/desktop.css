@@ -420,6 +420,10 @@ body[data-bar-pos="right"].bar-collapse .desk-bar:not(.bar-open)::after { width:
 .dm-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .dm-preset { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 9px; background: var(--dp-chip); border: 1px solid var(--dp-border-soft); color: var(--dp-text); font: 600 11.5px/1.2 "Segoe UI", system-ui, sans-serif; cursor: pointer; text-align: left; }
 .dm-preset:hover { background: var(--dp-chip-hover); border-color: var(--dp-accent-border); }
+/* Расширенная палитра цветов (60 оттенков) для боксов, виджетов и оптимизации. */
+.dm-palette { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 4px; margin-top: 6px; }
+.dm-pal-dot { width: 100%; aspect-ratio: 1 / 1; min-height: 15px; padding: 0; border-radius: 5px; border: 1px solid rgba(255, 255, 255, 0.18); cursor: pointer; }
+.dm-pal-dot:hover { transform: scale(1.12); border-color: #fff; }
 .dm-preset-dot { width: 18px; height: 18px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.25); flex: none; }
 .dm-opt-btns { display: flex; flex-wrap: wrap; gap: 6px; }
 .dm-opt-btn { background: var(--dp-chip); color: var(--dp-text); border: 1px solid var(--dp-border-soft); padding: 6px 10px; border-radius: 9px; font-size: 12px; font-weight: 600; cursor: pointer; }

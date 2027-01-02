@@ -8,19 +8,26 @@ use super::{ai, audio, net};
 use crate::core::config::AppSettings;
 use crate::data::AppState;
 
-/// Показать окно голосового режима; start — сразу начать слушать.
+/// Показать окно голосового режима; start — сразу начать слушать,
+/// voice_mode — запустить непрерывный Voice Mode (слушаю → отвечаю → слушаю).
 pub fn open<R: Runtime>(app: &AppHandle<R>, start: bool) {
-    if !super::radial::show_centered(app, "voice", 480, 470) {
+    open_mode(app, start, false);
+}
+
+pub fn open_mode<R: Runtime>(app: &AppHandle<R>, start: bool, voice_mode: bool) {
+    if !super::radial::show_centered(app, "voice", 560, 640) {
         return;
     }
-    if start {
+    if voice_mode {
+        let _ = app.emit("voice-mode-start", ());
+    } else if start {
         let _ = app.emit("voice-start", ());
     }
 }
 
 #[tauri::command]
-pub fn cmd_voice_open(app: AppHandle, start: Option<bool>) {
-    open(&app, start.unwrap_or(false));
+pub fn cmd_voice_open(app: AppHandle, start: Option<bool>, voice_mode: Option<bool>) {
+    open_mode(&app, start.unwrap_or(false), voice_mode.unwrap_or(false));
 }
 
 #[tauri::command]
@@ -157,10 +164,12 @@ fn transcribe_whisper(settings: &AppSettings, samples: &[i16]) -> Result<String,
 }
 
 /// Задать вопрос AI-провайдеру из голосового режима.
+/// history — история диалога Voice Mode (последние реплики), чтобы ассистент помнил контекст.
 #[tauri::command]
 pub async fn cmd_voice_ask(
     state: State<'_, Arc<AppState>>,
     text: String,
+    history: Option<Vec<ai::ChatTurn>>,
 ) -> Result<String, String> {
     let q = text.trim().to_string();
     if q.is_empty() {
@@ -171,7 +180,8 @@ pub async fn cmd_voice_ask(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    ai::ask(&settings, &q)
+    let hist = history.unwrap_or_default();
+    ai::ask_chat(&settings, &hist, &q, None)
 }
 
 /// Озвучить текст (SpeechKit или голоса Windows).

@@ -60,7 +60,8 @@ pub fn init_tray(app: &tauri::App) -> tauri::Result<()> {
     let open_palette = MenuItem::with_id(app, "open_palette", "Палитра поиска", true, None::<&str>)?;
     let radial_item = MenuItem::with_id(app, "radial_menu", "Круглое меню вокруг питомца", true, None::<&str>)?;
     let quicktools_item = MenuItem::with_id(app, "quick_tools", "Быстрые инструменты", true, None::<&str>)?;
-    let voice_item = MenuItem::with_id(app, "voice_mode", "Голосовой режим", true, None::<&str>)?;
+    let voice_item = MenuItem::with_id(app, "voice_mode", "Голосовой режим / Voice Mode", true, None::<&str>)?;
+    let shazam_item = MenuItem::with_id(app, "shazam", "Шазам: распознать музыку", true, None::<&str>)?;
     let battery_item = MenuItem::with_id(app, "battery_bar", "Заряд устройств", true, None::<&str>)?;
     let pet_item = MenuItem::with_id(app, "pet_toggle", "Питомец на рабочем столе", true, None::<&str>)?;
     let separator = MenuItem::with_id(app, "sep1", "", false, None::<&str>)?;
@@ -91,6 +92,7 @@ pub fn init_tray(app: &tauri::App) -> tauri::Result<()> {
             &radial_item,
             &quicktools_item,
             &voice_item,
+            &shazam_item,
             &battery_item,
             &pet_item,
             &separator,
@@ -130,6 +132,7 @@ pub fn init_tray(app: &tauri::App) -> tauri::Result<()> {
             "radial_menu" => super::radial::open_radial(app),
             "quick_tools" => super::radial::toggle_quick_tools(app),
             "voice_mode" => super::voice::open(app, true),
+            "shazam" => super::music::shazam_open(app),
             "show_window" => show_main(app),
             "battery_bar" => super::battery::toggle_bar(app),
             "pet_toggle" => super::pet::toggle(app),

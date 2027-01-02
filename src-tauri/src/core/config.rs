@@ -278,6 +278,16 @@ pub struct AppSettings {
     pub desk_widgets_opacity: u32,
     /// Автосворачивание виджетов при уходе курсора (раскрываются при наведении).
     pub desk_widgets_hover_collapse: bool,
+
+    // --- Панель заряда устройств и Шазам ---
+    /// Позиция панели заряда: corner (справа внизу) | bottom | top | left | right | custom.
+    pub battery_bar_position: String,
+    /// Сворачивать панель заряда в индикатор и раскрывать при наведении.
+    pub battery_bar_collapse: bool,
+    /// Прозрачность панели заряда, % (1..100).
+    pub battery_bar_opacity: u32,
+    /// Горячая клавиша «Шазам» (распознавание музыки по звуку).
+    pub hotkey_shazam: String,
 }
 
 impl Default for AppSettings {
@@ -406,6 +416,10 @@ impl Default for AppSettings {
             desk_boxes_hover_collapse: false,
             desk_widgets_opacity: 100,
             desk_widgets_hover_collapse: false,
+            battery_bar_position: "corner".into(),
+            battery_bar_collapse: false,
+            battery_bar_opacity: 94,
+            hotkey_shazam: "Ctrl+Alt+M".into(),
         }
     }
 }
@@ -628,7 +642,12 @@ impl AppSettings {
         }
         self.desk_bar_opacity = self.desk_bar_opacity.clamp(35, 100);
         self.desk_bar_scale = self.desk_bar_scale.clamp(80, 130);
-        self.desk_widgets_opacity = self.desk_widgets_opacity.clamp(35, 100);
+        self.desk_widgets_opacity = self.desk_widgets_opacity.clamp(1, 100);
+        if !matches!(self.battery_bar_position.as_str(), "corner" | "bottom" | "top" | "left" | "right" | "custom") {
+            self.battery_bar_position = "corner".into();
+        }
+        self.battery_bar_opacity = self.battery_bar_opacity.clamp(1, 100);
+        self.hotkey_shazam = self.hotkey_shazam.trim().to_string();
         self
     }
 }
@@ -758,21 +777,35 @@ mod tests {
         assert!(!s.desk_boxes_hover_collapse);
         assert_eq!(s.desk_widgets_opacity, 100);
         assert!(!s.desk_widgets_hover_collapse);
+        assert_eq!(s.battery_bar_position, "corner");
+        assert!(!s.battery_bar_collapse);
+        assert_eq!(s.battery_bar_opacity, 94);
+        assert_eq!(s.hotkey_shazam, "Ctrl+Alt+M");
         // Старые настройки без новых полей получают значения по умолчанию.
         let old: AppSettings = serde_json::from_str(r#"{"hotkey":"Ctrl+Space"}"#).unwrap();
         assert_eq!(old.desk_bar_position, "bottom");
         assert_eq!(old.desk_bar_opacity, 94);
         assert_eq!(old.desk_widgets_opacity, 100);
+        assert_eq!(old.battery_bar_position, "corner");
+        assert_eq!(old.hotkey_shazam, "Ctrl+Alt+M");
 
         let mut bad = AppSettings::default();
         bad.desk_bar_position = "diagonal".into();
         bad.desk_bar_opacity = 10;
         bad.desk_bar_scale = 500;
-        bad.desk_widgets_opacity = 1;
+        bad.desk_widgets_opacity = 0;
+        bad.battery_bar_position = "somewhere".into();
+        bad.battery_bar_opacity = 0;
         let s2 = bad.sanitized();
         assert_eq!(s2.desk_bar_position, "bottom");
         assert_eq!(s2.desk_bar_opacity, 35);
         assert_eq!(s2.desk_bar_scale, 130);
-        assert_eq!(s2.desk_widgets_opacity, 35);
+        assert_eq!(s2.desk_widgets_opacity, 1);
+        assert_eq!(s2.battery_bar_position, "corner");
+        assert_eq!(s2.battery_bar_opacity, 1);
+        // Прозрачность виджетов и боксов может доходить до 1% (почти полностью прозрачные).
+        let mut low = AppSettings::default();
+        low.desk_widgets_opacity = 1;
+        assert_eq!(low.sanitized().desk_widgets_opacity, 1);
     }
 }

@@ -39,7 +39,7 @@
   let pollBusy = false;
   let feedSig = "";
   let volTimer = null;
-  let lastMedia = { found: false, playing: false, pos: 0, dur: 0, at: 0, app_id: "", volume: null, volDragging: false };
+  let lastMedia = { found: false, playing: false, pos: 0, dur: 0, at: 0, title: "", artist: "", reported: -1, reportedAt: 0, app_id: "", volume: null, volDragging: false };
 
   // Кастомизация рабочего стола (из настроек основного окна): панель, боксы, виджеты.
   let deskCfg = { barPos: "bottom", barCollapse: false, barOpacity: 94, barScale: 100, boxesHover: false, widgetsOpacity: 100, widgetsHover: false };
@@ -139,9 +139,10 @@
   }
 
   function widgetOpacity(w) {
-    const own = (typeof w.opacity === "number" && isFinite(w.opacity)) ? Math.max(0.35, Math.min(1, w.opacity)) : 0.92;
-    const k = Math.max(0.35, Math.min(1, (deskCfg.widgetsOpacity || 100) / 100));
-    return Math.max(0.25, Math.min(1, own * k));
+    // Прозрачность можно сделать вплоть до 1% (почти полностью прозрачный виджет).
+    const own = (typeof w.opacity === "number" && isFinite(w.opacity)) ? Math.max(0.01, Math.min(1, w.opacity)) : 0.92;
+    const k = Math.max(0.01, Math.min(1, (deskCfg.widgetsOpacity || 100) / 100));
+    return Math.max(0.01, Math.min(1, own * k));
   }
 
   // ---- Кастомизация рабочего стола: панель, боксы, виджеты ----
@@ -158,7 +159,7 @@
       barOpacity: clampInt(s.desk_bar_opacity, 35, 100, 94),
       barScale: clampInt(s.desk_bar_scale, 80, 130, 100),
       boxesHover: !!s.desk_boxes_hover_collapse,
-      widgetsOpacity: clampInt(s.desk_widgets_opacity, 35, 100, 100),
+      widgetsOpacity: clampInt(s.desk_widgets_opacity, 1, 100, 100),
       widgetsHover: !!s.desk_widgets_hover_collapse,
     };
   }
@@ -966,6 +967,26 @@
     ).join("") + "</div>";
   }
 
+  // Расширенная палитра (10×4) для боксов и виджетов — не только 9 готовых пресетов.
+  const COLOR_PALETTE = [
+    "#0f172a", "#1e293b", "#334155", "#475569", "#64748b", "#94a3b8", "#cbd5e1", "#f1f5f9", "#ffffff", "#0b1020",
+    "#0f766e", "#14b8a6", "#2dd4bf", "#5eead4", "#0e7490", "#06b6d4", "#0891b2", "#22d3ee", "#67e8f9", "#a5f3fc",
+    "#1e3a8a", "#1d4ed8", "#3b82f6", "#60a5fa", "#4338ca", "#6366f1", "#818cf8", "#a78bfa", "#6d28d9", "#8b5cf6",
+    "#4c1d95", "#7c3aed", "#be185d", "#db2777", "#ec4899", "#f472b6", "#9f1239", "#dc2626", "#ef4444", "#f87171",
+    "#7c2d12", "#c2410c", "#ea580c", "#f97316", "#fb923c", "#b45309", "#d97706", "#f59e0b", "#fbbf24", "#fde047",
+    "#14532d", "#166534", "#16a34a", "#22c55e", "#4ade80", "#86efac", "#065f46", "#10b981", "#34d399", "#6ee7b7",
+  ];
+
+  function paletteHtml(targetSel) {
+    return '<div class="dm-palette" role="group" aria-label="Палитра цветов">' + COLOR_PALETTE.map((hex) =>
+      '<button class="dm-pal-dot" type="button" style="background:' + hex + '" data-dm-swatch="' + hex + '" data-dm-swatch-target="' + esc(targetSel) + '" title="' + hex + '" aria-label="Цвет ' + hex + '"></button>'
+    ).join("") + "</div>";
+  }
+
+  function hintHtml(tip) {
+    return '<span class="hint-q" data-tip="' + esc(tip) + '">?</span>';
+  }
+
   function setOptStatus(text) {
     const el = $("#dm-opt-status");
     if (el) el.textContent = text;
@@ -1050,13 +1071,18 @@
       '<button class="dm-preset" type="button" data-dm-tint="' + hex + '" data-dm-tint-name="' + esc(name) + '" title="' + esc(name) + '">' +
         '<span class="dm-preset-dot" style="background:' + hex + '"></span><span>' + esc(name) + "</span></button>"
     ).join("");
+    const palette = COLOR_PALETTE.map((hex) =>
+      '<button class="dm-pal-dot" type="button" style="background:' + hex + '" data-dm-tint="' + hex + '" data-dm-tint-name="' + hex + '" title="' + hex + '" aria-label="Цвет ' + hex + '"></button>'
+    ).join("");
     body.innerHTML =
       '<div class="dm-row"><label>Раскладка</label>' +
         '<button class="btn btn-primary" id="dm-opt-layout" type="button">Разложить без наложений</button>' +
         '<div class="dm-note">Боксы и виджеты текущей страницы выстраиваются ровными рядами слева направо, без перекрытий.</div>' +
       "</div>" +
-      '<div class="dm-row"><label>Цвета боксов и виджетов — текущая страница</label>' +
+      '<div class="dm-row"><label>Цвета боксов и виджетов — текущая страница ' + hintHtml("Нажмите цвет из палитры или пресет — он применится ко всем боксам и виджетам текущей страницы.") + '</label>' +
         '<div class="dm-presets">' + presets + "</div>" +
+        '<div class="dm-note">Палитра — 60 оттенков:</div>' +
+        '<div class="dm-palette">' + palette + "</div>" +
         '<div class="dm-opt-btns">' +
           '<button class="dm-opt-btn" id="dm-opt-theme" type="button">По теме DeskPilot</button>' +
           '<button class="dm-opt-btn" id="dm-opt-wall" type="button">По обоям Windows</button>' +
@@ -1546,13 +1572,13 @@
         '<div class="dm-row"><label>Ширина, px</label><input id="dm-w" class="dm-input" type="number" min="200" max="2000" value="' + (b.w || 320) + '" /></div>' +
         '<div class="dm-row"><label>Высота, px</label><input id="dm-h" class="dm-input" type="number" min="120" max="2000" value="' + (b.h || 300) + '" /></div>' +
       "</div>" +
-      '<div class="dm-row"><label>Прозрачность: <span id="dm-op-val">' + Math.round((b.opacity == null ? 0.88 : b.opacity) * 100) + '%</span></label>' +
-        '<input id="dm-opacity" type="range" min="35" max="100" value="' + Math.round((b.opacity == null ? 0.88 : b.opacity) * 100) + '" /></div>' +
-      '<div class="dm-row"><label>Сворачивание без наведения</label>' +
+      '<div class="dm-row"><label>Прозрачность: <span id="dm-op-val">' + Math.round((b.opacity == null ? 0.88 : b.opacity) * 100) + '%</span> ' + hintHtml("1% — почти полностью прозрачный бокс, 100% — непрозрачный.") + '</label>' +
+        '<input id="dm-opacity" type="range" min="1" max="100" value="' + Math.round((b.opacity == null ? 0.88 : b.opacity) * 100) + '" /></div>' +
+      '<div class="dm-row"><label>Сворачивание без наведения ' + hintHtml("Включено — бокс сворачивается до заголовка и раскрывается при наведении; «Как в общих настройках» — по переключателю в разделе «Рабочий стол».") + '</label>' +
         ddHtml("autocollapse", b.auto_collapse === true ? "1" : b.auto_collapse === false ? "0" : "", b.auto_collapse === true ? "Включено" : b.auto_collapse === false ? "Отключено" : "Как в общих настройках", ' data-dd-modal="1"') +
-        '<div class="dm-note">«Включено» — бокс сворачивается до заголовка и раскрывается при наведении; «Как в общих настройках» — по настройке в разделе «Рабочий стол».</div></div>' +
-      '<div class="dm-row"><label>Цвет акцента</label><input id="dm-color" type="color" value="' + esc(b.color || "#1e293b") + '" />' +
-        presetSwatchesHtml("#dm-color") + "</div>" +
+        '<div class="dm-note">Индивидуально для этого бокса; общий переключатель — в разделе «Рабочий стол → Кастомизация».</div></div>' +
+      '<div class="dm-row"><label>Цвет акцента ' + hintHtml("Палитра из 60 цветов, готовые пресеты и свой цвет в системной палитре.") + '</label><input id="dm-color" type="color" value="' + esc(b.color || "#1e293b") + '" />' +
+        presetSwatchesHtml("#dm-color") + paletteHtml("#dm-color") + "</div>" +
       '<div class="dm-row"><label>Шрифт</label>' + ddHtml("font", b.font || "system", fontLabel(b.font), ' data-dd-modal="1"') + "</div>" +
       '<div class="dm-row"><label>Размер шрифта, px</label><input id="dm-fsize" class="dm-input" type="number" min="10" max="28" value="' + (b.font_size || 13) + '" /></div>' +
       '<div class="dm-row"><label>Сортировка</label>' + ddHtml("sort", b.sort || "name", sortLabel(b.sort), ' data-dd-modal="1"') + "</div>" +
@@ -1651,7 +1677,7 @@
       b.name = String(($("#dm-name") || {}).value || "").trim().slice(0, 60) || b.name;
       b.w = Math.max(200, Math.min(2000, parseInt(($("#dm-w") || {}).value, 10) || b.w || 320));
       b.h = Math.max(120, Math.min(2000, parseInt(($("#dm-h") || {}).value, 10) || b.h || 300));
-      b.opacity = Math.max(0.35, Math.min(1, (parseInt(($("#dm-opacity") || {}).value, 10) || 88) / 100));
+      b.opacity = Math.max(0.01, Math.min(1, (parseInt(($("#dm-opacity") || {}).value, 10) || 88) / 100));
       b.color = ($("#dm-color") || {}).value || b.color;
       const fontBtn = $("#desk-modal-body [data-dd-toggle='font']");
       const sortBtn = $("#desk-modal-body [data-dd-toggle='sort']");
@@ -1679,13 +1705,13 @@
         '<div class="dm-row"><label>Ширина, px</label><input id="dm-w-w" class="dm-input" type="number" min="180" max="900" value="' + (w.w || 260) + '" /></div>' +
         '<div class="dm-row"><label>Высота, px</label><input id="dm-w-h" class="dm-input" type="number" min="100" max="800" value="' + (w.h || 200) + '" /></div>' +
       "</div>" +
-      '<div class="dm-row"><label>Прозрачность: <span id="dm-op-val">' + op + '%</span></label>' +
-        '<input id="dm-opacity" type="range" min="35" max="100" value="' + op + '" /></div>' +
-      '<div class="dm-row"><label>Цвет акцента</label><input id="dm-w-color" type="color" value="' + (hex6(w.color) || "#1e293b") + '" />' +
-        presetSwatchesHtml("#dm-w-color") + "</div>" +
-      '<div class="dm-row"><label>Сворачивание без наведения</label>' +
+      '<div class="dm-row"><label>Прозрачность: <span id="dm-op-val">' + op + '%</span> ' + hintHtml("1% — почти полностью прозрачный виджет, 100% — непрозрачный. Общая прозрачность — в разделе «Рабочий стол».") + '</label>' +
+        '<input id="dm-opacity" type="range" min="1" max="100" value="' + op + '" /></div>' +
+      '<div class="dm-row"><label>Цвет акцента ' + hintHtml("Палитра из 60 цветов, готовые пресеты и свой цвет в системной палитре.") + '</label><input id="dm-w-color" type="color" value="' + (hex6(w.color) || "#1e293b") + '" />' +
+        presetSwatchesHtml("#dm-w-color") + paletteHtml("#dm-w-color") + "</div>" +
+      '<div class="dm-row"><label>Сворачивание без наведения ' + hintHtml("Включено — виджет сворачивается до заголовка и раскрывается при наведении; «Как в общих настройках» — по переключателю в разделе «Рабочий стол».") + '</label>' +
         ddHtml("autocollapse", w.auto_collapse === true ? "1" : w.auto_collapse === false ? "0" : "", w.auto_collapse === true ? "Включено" : w.auto_collapse === false ? "Отключено" : "Как в общих настройках", ' data-dd-modal="1"') +
-        '<div class="dm-note">«Включено» — виджет сворачивается до заголовка и раскрывается при наведении; «Как в общих настройках» — по настройке в разделе «Рабочий стол».</div></div>' +
+        '<div class="dm-note">Индивидуально для этого виджета; общий переключатель — в разделе «Рабочий стол → Кастомизация».</div></div>' +
       '<div class="dm-note">Размер также меняется уголком в правом нижнем углу виджета, положение — перетаскиванием за заголовок.</div>' +
       '<div class="dm-actions"><button class="btn btn-mini" id="dm-w-remove" type="button">Убрать виджет</button>' +
         '<button class="btn btn-primary" id="dm-save" type="button">Готово</button></div>';
@@ -1714,7 +1740,7 @@
     if (w) {
       w.w = Math.max(180, Math.min(900, parseInt(($("#dm-w-w") || {}).value, 10) || w.w || 260));
       w.h = Math.max(100, Math.min(800, parseInt(($("#dm-w-h") || {}).value, 10) || w.h || 200));
-      w.opacity = Math.max(0.35, Math.min(1, (parseInt(($("#dm-opacity") || {}).value, 10) || 92) / 100));
+      w.opacity = Math.max(0.01, Math.min(1, (parseInt(($("#dm-opacity") || {}).value, 10) || 92) / 100));
       const wc = hex6(($("#dm-w-color") || {}).value);
       if (wc) w.color = wc;
       const acBtn = $("#desk-modal-body [data-dd-toggle='autocollapse']");
@@ -2062,20 +2088,49 @@
 
   function applyMedia(m) {
     if (!m) return;
+    const now = Date.now();
     if (m.found) {
+      const title = m.title || "";
+      const artist = m.artist || "";
+      const reported = Math.max(0, Number(m.position_ms) || 0);
+      const dur = Math.max(0, Number(m.duration_ms) || 0);
+      const sameTrack = lastMedia.found && lastMedia.title === title && lastMedia.artist === artist;
+      const continuous = sameTrack && lastMedia.playing && !!m.playing;
+      const reportedChanged = !continuous || reported !== lastMedia.reported;
+      let pos = reported;
+      if (continuous) {
+        // SMTC некоторых плееров (например, Яндекс Музыка) отдаёт позицию 0 или «застывшую» —
+        // тогда прогресс каждые 2 секунды откатывался бы на начало («трек играет 2 с и по новой»).
+        // В таком случае экстраполируем позицию от предыдущего замера.
+        const extrapolated = lastMedia.pos + Math.max(0, now - lastMedia.at);
+        const stale = reported <= 0 && extrapolated > 800;
+        // reportedAt — момент, когда сообщённая позиция последний раз МЕНЯЛАСЬ,
+        // а не момент последнего опроса (иначе «застывшую» позицию не отличить от живой).
+        const frozen = !reportedChanged && reported > 0 && now - (lastMedia.reportedAt || 0) > 2500;
+        if (stale || frozen) pos = extrapolated;
+      }
+      if (dur > 0) pos = Math.min(pos, dur);
       lastMedia.found = true;
       lastMedia.playing = !!m.playing;
-      lastMedia.pos = Number(m.position_ms) || 0;
-      lastMedia.dur = Number(m.duration_ms) || 0;
-      lastMedia.at = Date.now();
+      lastMedia.title = title;
+      lastMedia.artist = artist;
+      lastMedia.pos = pos;
+      lastMedia.dur = dur;
+      lastMedia.at = now;
+      lastMedia.reported = reported;
+      if (reportedChanged) lastMedia.reportedAt = now;
       lastMedia.app_id = m.app_id || "";
       if (m.volume != null) lastMedia.volume = Number(m.volume);
     } else {
       lastMedia.found = false;
       lastMedia.playing = false;
+      lastMedia.title = "";
+      lastMedia.artist = "";
       lastMedia.pos = 0;
       lastMedia.dur = 0;
-      lastMedia.at = Date.now();
+      lastMedia.at = now;
+      lastMedia.reported = -1;
+      lastMedia.reportedAt = now;
     }
     document.querySelectorAll("[data-pl-state]").forEach((el) => {
       el.textContent = m.found ? (m.playing ? "● ИГРАЕТ" : "● ПАУЗА") : "● НЕТ ТРЕКА";

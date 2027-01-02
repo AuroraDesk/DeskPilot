@@ -49,13 +49,22 @@
       <nav class="nav" id="tabs">
         <div class="nav-group">
           <div class="nav-group-title">Рабочий стол</div>
-          <button class="nav-item" data-tab="desktop">
+          <button class="nav-item active" data-tab="desktop">
             <span class="nav-ico">🖥</span><span>Рабочий стол</span>
           </button>
         </div>
         <div class="nav-group">
+          <div class="nav-group-title">Ассистент</div>
+          <button class="nav-item" data-tab="assistant">
+            <span class="nav-ico">🎙</span><span>Голос и AI</span>
+          </button>
+          <button class="nav-item" data-tab="music">
+            <span class="nav-ico">🎵</span><span>Шазам</span>
+          </button>
+        </div>
+        <div class="nav-group">
           <div class="nav-group-title">Работа</div>
-          <button class="nav-item active" data-tab="rules">
+          <button class="nav-item" data-tab="rules">
             <span class="nav-ico">≣</span><span>Правила</span>
           </button>
           <button class="nav-item" data-tab="journal">
@@ -70,11 +79,11 @@
           <button class="nav-item" data-tab="macros">
             <span class="nav-ico">⏺</span><span>Макросы</span>
           </button>
-          <button class="nav-item" data-tab="workshop">
-            <span class="nav-ico">🛍</span><span>Мастерская</span>
-          </button>
           <button class="nav-item" data-tab="tools">
             <span class="nav-ico">🧰</span><span>Утилиты</span>
+          </button>
+          <button class="nav-item" data-tab="workshop">
+            <span class="nav-ico">🛍</span><span>Мастерская</span>
           </button>
         </div>
         <div class="nav-group">
@@ -118,7 +127,7 @@
     <!-- Контент -->
     <main class="content" id="content">
       <!-- ===== ПРАВИЛА ===== -->
-      <section id="view-rules" class="view active">
+      <section id="view-rules" class="view">
         <div class="card">
           <div class="card-head"><h2>Правила</h2><span class="chip" id="rules-status"></span></div>
           <ul id="rules-list" class="plain-list"></ul>
@@ -210,7 +219,7 @@
       </section>
 
       <!-- ===== РАБОЧИЙ СТОЛ (в стиле iTop Easy Desktop) ===== -->
-      <section id="view-desktop" class="view">
+      <section id="view-desktop" class="view active">
         <div class="card">
           <div class="card-head"><h2>Рабочий стол</h2><span class="chip chip-teal" id="desk-info"></span></div>
           <p class="caption">Режим рабочего стола в стиле iTop Easy Desktop: боксы для иконок, автоматическая сортировка по типам, приватные боксы с паролем, порталы папок, виджеты (часы, календарь, заметки, погода, Pomodoro) и несколько страниц. При включении стандартные иконки Windows скрываются, вместо них показывается слой DeskPilot.</p>
@@ -231,7 +240,7 @@
           <p class="caption">Панель страниц, боксы и виджеты. Изменения сразу применяются на открытом рабочем столе DeskPilot.</p>
           <h3>Панель страниц</h3>
           <div class="row">
-            <span class="color-name">Позиция панели</span>
+            <span class="color-name">Позиция панели <span class="hint-q" data-tip="Куда прижать панель со страницами и кнопками: вниз, вверх или к левому/правому краю (там она станет вертикальной колонкой).">?</span></span>
             <select id="dc-bar-pos" class="text-input small-input" title="Где показывать панель страниц">
               <option value="bottom">Внизу</option>
               <option value="top">Вверху</option>
@@ -240,36 +249,36 @@
             </select>
           </div>
           <label class="switch-row">
-            <span>Сворачивать панель и раскрывать при наведении</span>
+            <span>Сворачивать панель и раскрывать при наведении <span class="hint-q" data-tip="Панель прячется в маленький индикатор у края и полностью раскрывается, когда наводишь на него курсор.">?</span></span>
             <input type="checkbox" id="dc-bar-collapse" class="switch" />
           </label>
           <div class="row">
-            <span class="color-name">Прозрачность панели</span>
+            <span class="color-name">Прозрачность панели <span class="hint-q" data-tip="Чем меньше процент, тем прозрачнее фон и содержимое панели. 35% — минимум для панели.">?</span></span>
             <input type="range" id="dc-bar-opacity" class="range" min="35" max="100" step="1" value="94" />
             <span class="opt-label" id="dc-bar-opacity-val">94%</span>
           </div>
           <div class="row">
-            <span class="color-name">Размер панели</span>
+            <span class="color-name">Размер панели <span class="hint-q" data-tip="Масштаб панели: 80% — компактнее, 130% — крупнее.">?</span></span>
             <input type="range" id="dc-bar-scale" class="range" min="80" max="130" step="5" value="100" />
             <span class="opt-label" id="dc-bar-scale-val">100%</span>
           </div>
           <h3>Боксы</h3>
           <label class="switch-row">
-            <span>Сворачивать все боксы и раскрывать при наведении</span>
+            <span>Сворачивать все боксы и раскрывать при наведении <span class="hint-q" data-tip="Все боксы показывают только заголовок; при наведении курсора раскрываются. Для конкретного бокса можно переопределить в его настройках (⚙).">?</span></span>
             <input type="checkbox" id="dc-boxes-hover" class="switch" />
           </label>
-          <p class="caption">Для отдельного бокса это переопределяется в его настройках (⚙ на заголовке).</p>
+          <p class="caption">Для отдельного бокса это переопределяется в его настройках (⚙ на заголовке): «Включено», «Отключено» или «Как в общих настройках». Там же прозрачность до 1% и палитра из 60 цветов.</p>
           <h3>Виджеты</h3>
           <div class="row">
-            <span class="color-name">Общая прозрачность виджетов</span>
-            <input type="range" id="dc-widgets-opacity" class="range" min="35" max="100" step="1" value="100" />
+            <span class="color-name">Общая прозрачность виджетов <span class="hint-q" data-tip="Умножается на прозрачность каждого виджета. Можно сделать виджеты прозрачными вплоть до 99% (ползунок до 1%).">?</span></span>
+            <input type="range" id="dc-widgets-opacity" class="range" min="1" max="100" step="1" value="100" />
             <span class="opt-label" id="dc-widgets-opacity-val">100%</span>
           </div>
           <label class="switch-row">
-            <span>Сворачивать все виджеты и раскрывать при наведении</span>
+            <span>Сворачивать все виджеты и раскрывать при наведении <span class="hint-q" data-tip="Виджеты показывают только заголовок; при наведении раскрываются. Для конкретного виджета можно переопределить в его настройках (⚙).">?</span></span>
             <input type="checkbox" id="dc-widgets-hover" class="switch" />
           </label>
-          <p class="caption">Общие настройки действуют на все виджеты; у каждого виджета можно переопределить сворачивание в его настройках (⚙).</p>
+          <p class="caption">Общие настройки действуют на все виджеты; у каждого виджета можно переопределить сворачивание, прозрачность (до 1%) и цвет в его настройках (⚙).</p>
           <p class="caption" id="dc-msg"></p>
         </div>
 
@@ -891,8 +900,13 @@
             <span class="caption" id="shot-status"></span>
           </div>
         </div>
-        <div class="card" style="margin-top:14px">
-          <div class="card-head"><h2>Распознавание музыки</h2><span class="chip" id="music-status"></span></div>
+      </section>
+
+      <!-- ===== ШАЗАМ (РАСПОЗНАВАНИЕ МУЗЫКИ ПО ЗВУКУ И ТЕКСТУ) ===== -->
+      <section id="view-music" class="view">
+        <div class="card">
+          <div class="card-head"><h2>🎵 Шазам — распознавание музыки</h2><span class="chip" id="music-status"></span></div>
+          <p class="caption">🎧 <b>Шазам по звуку:</b> играет музыка — нажмите «🎧 Слушать 10 с и распознать», или горячую клавишу <b>Ctrl+Alt+M</b>, или пункт «Шазам» в меню трея: DeskPilot запишет 10 секунд звука и найдёт трек. Также можно искать песню по строке из текста. <span class="hint-q" data-tip="Шазам записывает 10 секунд системного звука (loopback) или микрофона и отправляет в сервис AudD. Токен AudD вводится ниже.">?</span></p>
 
           <h3>По тексту песни</h3>
           <p class="caption">Введите строку из текста или название — поиск по каталогу Яндекс Музыки.</p>
@@ -902,8 +916,8 @@
           </div>
           <div id="music-results" class="music-results"></div>
 
-          <h3 style="margin-top:16px">По звуку</h3>
-          <p class="caption">Запишите 10 секунд звука (из колонок/наушников или микрофона) и отправьте на распознавание. Нужен токен сервиса <b>AudD</b> (api.audd.io).</p>
+          <h3 style="margin-top:16px">По звуку (Шазам)</h3>
+          <p class="caption">Запишите 10 секунд звука (из колонок/наушников или микрофона) и отправьте на распознавание. Нужен токен сервиса <b>AudD</b> (api.audd.io). <span class="hint-q" data-tip="Выберите источник: системный звук (то, что играет в колонках/наушниках) или микрофон. Через 10 секунд появится название трека и ссылка.">?</span></p>
           <div class="row">
             <select id="music-source" class="text-input" style="width:auto">
               <option value="loopback">Звук из колонок/наушников</option>
@@ -919,6 +933,20 @@
             <button class="btn btn-mini" id="music-token-save" type="button">Сохранить токен</button>
             <span class="caption" id="music-token-status"></span>
           </div>
+        </div>
+      </section>
+
+      <!-- ===== ГОЛОС И AI ===== -->
+      <section id="view-assistant" class="view">
+        <div class="card">
+          <div class="card-head"><h2>Голосовой режим и Voice Mode</h2><span class="chip chip-teal" id="assistant-voice-chip"></span></div>
+          <p class="caption">Голосовой режим (Ctrl+Alt+V): скажите вопрос — AI ответит и озвучит ответ (whisper.cpp → AI → Piper). <b>Voice Mode</b> — непрерывный диалог: DeskPilot сам слушает, отвечает вслух и снова слушает, помня контекст последних реплик. Остановить можно кнопкой «Стоп» или клавишей Esc.</p>
+          <div class="row">
+            <button class="btn btn-primary" id="assistant-voice-open" type="button">🎤 Открыть голосовой режим</button>
+            <button class="btn" id="assistant-voice-mode" type="button">🔁 Voice Mode — непрерывный диалог</button>
+            <span class="hint-q" data-tip="Voice Mode: нажмите один раз — и общайтесь голосом без кликов: «Слушаю…» → ответ AI → «Говорю…» → снова «Слушаю…». Настройки движков — в окне голоса (⚙).">?</span>
+          </div>
+          <p class="caption">Настройки распознавания речи, озвучки и AI — в окне голосового режима (⚙ в правом верхнем углу). Инструкция по локальным движкам — в карточке ниже.</p>
         </div>
 
         <div class="card" style="margin-top:14px">
@@ -1229,6 +1257,7 @@
           <div class="hk-row"><span>Скриншот + OCR</span><span class="hk-field"><input id="hk-screenshot" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="screenshot" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
           <div class="hk-row"><span>Быстрые инструменты (Quick Tools)</span><span class="hk-field"><input id="hk-quicktools" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="quicktools" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
           <div class="hk-row"><span>Голосовой режим</span><span class="hk-field"><input id="hk-voice" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="voice" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
+          <div class="hk-row"><span>Шазам: распознать музыку</span><span class="hk-field"><input id="hk-shazam" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="shazam" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
           <div class="hk-row"><span>История буфера по Win+V <small class="caption">(при включённой галочке в «Буфер»)</small></span><span class="hk-field"><input id="hk-win_v" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="win_v" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
           <div class="hk-row"><span>Макрос: запись / остановить</span><span class="hk-field"><input id="hk-macro_record" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="macro_record" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
           <div class="hk-row"><span>Макрос: воспроизвести последний</span><span class="hk-field"><input id="hk-macro_play" class="text-input hk-input" readonly placeholder="Нажмите сочетание…" autocomplete="off" spellcheck="false" /><button class="btn btn-mini hk-clear" data-hk-clear="macro_play" title="Удалить сочетание" aria-label="Удалить сочетание">×</button></span></div>
@@ -1481,6 +1510,29 @@
             <span>Только на рабочем столе (не поверх окон)</span>
             <input type="checkbox" id="battery-desktop-only-toggle" class="switch" checked />
           </label>
+          <h3>Кастомизация панели заряда <span class="hint-q" data-tip="Панель заряда можно придвинуть к любому краю, свернуть в маленький индикатор с раскрытием при наведении и сделать прозрачной — как панель страниц и виджеты.">?</span></h3>
+          <div class="row">
+            <span class="color-name">Позиция панели заряда</span>
+            <select id="battery-bar-pos" class="text-input small-input" title="Где показывать панель заряда">
+              <option value="corner">Справа внизу</option>
+              <option value="bottom">Внизу по центру</option>
+              <option value="top">Вверху по центру</option>
+              <option value="left">Слева</option>
+              <option value="right">Справа</option>
+              <option value="custom">Свободно (перетаскиванием)</option>
+            </select>
+            <span class="hint-q" data-tip="Выберите край или «Свободно» — тогда панель останется там, куда вы её перетащите мышью.">?</span>
+          </div>
+          <label class="switch-row">
+            <span>Сворачивать панель в индикатор и раскрывать при наведении</span>
+            <input type="checkbox" id="battery-bar-collapse" class="switch" />
+          </label>
+          <div class="row">
+            <span class="color-name">Прозрачность панели заряда</span>
+            <input type="range" id="battery-bar-opacity" class="range" min="1" max="100" step="1" value="94" />
+            <span class="opt-label" id="battery-bar-opacity-val">94%</span>
+            <span class="hint-q" data-tip="1% — почти полностью прозрачная панель, 100% — непрозрачная.">?</span>
+          </div>
           <div class="row">
             <div class="opt">
               <div class="opt-label">Ширина панели заряда</div>
@@ -1757,7 +1809,7 @@
     </div>
   </div>
 
-  <!-- Голосовой режим -->
+  <!-- Голосовой режим и Voice Mode -->
   <div class="voice-stage" id="voice-stage" hidden>
     <div class="voice-head">
       <b>Голосовой режим</b>
@@ -1766,8 +1818,15 @@
       <button class="qt-close" id="voice-close" type="button" title="Закрыть" aria-label="Закрыть">×</button>
     </div>
     <div class="voice-main" id="voice-main">
-      <button class="voice-orb" id="voice-orb" type="button" title="Слушать и ответить">🎤</button>
-      <div class="voice-text" id="voice-text">Нажмите на микрофон или Ctrl+Alt+V — скажите вопрос.</div>
+      <div class="voice-top">
+        <button class="voice-orb" id="voice-orb" type="button" title="Слушать и ответить (один вопрос)">🎤</button>
+        <div class="voice-top-side">
+          <button class="btn btn-mini voice-mode-btn" id="voice-mode-toggle" type="button" title="Voice Mode: непрерывный диалог — слушаю, отвечаю и снова слушаю">🔁 Voice Mode</button>
+          <span class="hint-q" data-tip="Voice Mode — непрерывный диалог: DeskPilot слушает, распознаёт речь, спрашивает AI, озвучивает ответ и снова слушает, пока вы не нажмёте «Стоп» или не закроете окно. История реплик учитывается.">?</span>
+        </div>
+      </div>
+      <div class="voice-text" id="voice-text">Нажмите на микрофон или Ctrl+Alt+V — скажите вопрос. Кнопка «Voice Mode» включает непрерывный диалог.</div>
+      <div class="voice-chat" id="voice-chat" aria-live="polite"></div>
       <div class="voice-answer" id="voice-answer"></div>
       <div class="voice-row">
         <input id="voice-ask-input" class="text-input" placeholder="Или напишите вопрос текстом…" style="flex:1;min-width:150px" />

@@ -484,17 +484,30 @@ fn position_bar<R: Runtime>(
     let max_x = (px + pw - ww).max(min_x);
     let min_y = py;
     let max_y = (py + ph - wh).max(min_y);
-    let (x, y) = if settings.battery_bar_x >= 0 && settings.battery_bar_y >= 0 {
+    let margin = (10.0 * scale) as i32;
+    let pos = settings.battery_bar_position.as_str();
+    // Свободная позиция (после перетаскивания или выбранная «Свободно»).
+    let use_custom = settings.battery_bar_x >= 0
+        && settings.battery_bar_y >= 0
+        && (pos == "custom" || pos == "corner");
+    let (x, y) = if use_custom {
         (
             settings.battery_bar_x.clamp(min_x, max_x),
             settings.battery_bar_y.clamp(min_y, max_y),
         )
     } else {
-        let margin = (10.0 * scale) as i32;
-        (
-            (px + pw - ww - margin).max(min_x).min(max_x),
-            (py + ph - wh - margin).max(min_y).min(max_y),
-        )
+        let cx = (px + (pw - ww) / 2).max(min_x).min(max_x);
+        let cy = (py + (ph - wh) / 2).max(min_y).min(max_y);
+        match pos {
+            "bottom" => (cx, (py + ph - wh - margin).max(min_y).min(max_y)),
+            "top" => (cx, (py + margin).max(min_y).min(max_y)),
+            "left" => ((px + margin).max(min_x).min(max_x), cy),
+            "right" => ((px + pw - ww - margin).max(min_x).min(max_x), cy),
+            _ => (
+                (px + pw - ww - margin).max(min_x).min(max_x),
+                (py + ph - wh - margin).max(min_y).min(max_y),
+            ),
+        }
     };
     let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
 }
@@ -615,6 +628,7 @@ pub fn cmd_battery_bar_save_position(app: AppHandle, x: i32, y: i32) -> bool {
     }
     s.battery_bar_x = x;
     s.battery_bar_y = y;
+    s.battery_bar_position = "custom".into();
     let ok = {
         let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
         crate::data::repos::save_settings(&conn, &s).is_ok()
@@ -670,6 +684,18 @@ pub fn cmd_battery_bar_resize(app: AppHandle, width: u32, height: u32, save: boo
     true
 }
 
+/// Свернуть/развернуть окно панели заряда (индикатор 44×22 ↔ полный размер).
+#[tauri::command]
+pub fn cmd_battery_bar_collapse(app: AppHandle, collapsed: bool) -> bool {
+    let Some(state) = app_state(&app) else { return false };
+    let s = state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let Some(w) = app.get_webview_window("batterybar") else { return false };
+    let (lw, lh) = if collapsed { (44u32, 22u32) } else { bar_size(&s) };
+    let _ = w.set_size(tauri::Size::Logical(tauri::LogicalSize::new(lw as f64, lh as f64)));
+    position_bar(&w, &s, lw, lh);
+    true
+}
+
 /// Вернуть панель заряда в угол по умолчанию и стандартный размер.
 #[tauri::command]
 pub fn cmd_battery_bar_reset(app: AppHandle) -> bool {
@@ -679,6 +705,8 @@ pub fn cmd_battery_bar_reset(app: AppHandle) -> bool {
     s.battery_bar_y = -1;
     s.battery_bar_width = 320;
     s.battery_bar_height = 54;
+    s.battery_bar_position = "corner".into();
+    s.battery_bar_collapse = false;
     let ok = {
         let conn = state.conn.lock().unwrap_or_else(|e| e.into_inner());
         crate::data::repos::save_settings(&conn, &s).is_ok()

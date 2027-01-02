@@ -4,10 +4,34 @@
 use serde::Serialize;
 use serde_json::Value;
 use std::sync::Arc;
-use tauri::State;
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use super::{audio, net};
 use crate::data::AppState;
+
+/// Быстрый «Шазам»: показать главное окно на вкладке «Шазам» и запустить распознавание по звуку.
+pub fn shazam_open<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(m) = app.get_webview_window("main") {
+        let _ = m.eval(
+            "try{document.querySelector('.nav-item[data-tab=\"music\"]').click();}catch(e){}",
+        );
+        let _ = m.show();
+        let _ = m.set_focus();
+    }
+    let _ = app.emit("music-shazam-start", ());
+}
+
+/// Открыть раздел «Шазам» (без автозапуска записи).
+#[tauri::command]
+pub fn cmd_music_open_shazam(app: AppHandle) {
+    if let Some(m) = app.get_webview_window("main") {
+        let _ = m.eval(
+            "try{document.querySelector('.nav-item[data-tab=\"music\"]').click();}catch(e){}",
+        );
+        let _ = m.show();
+        let _ = m.set_focus();
+    }
+}
 
 #[derive(Clone, Serialize)]
 pub struct MusicTrack {

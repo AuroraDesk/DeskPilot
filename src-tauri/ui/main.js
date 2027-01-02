@@ -888,7 +888,21 @@ async function initMain() {
   initTools();
   initMusicUi();
   initAiChat();
+  initAssistantUi();
   initDesktop();
+}
+
+// ======== ГОЛОС И AI: кнопки быстрого запуска ========
+function initAssistantUi() {
+  const openBtn = $("#assistant-voice-open");
+  const modeBtn = $("#assistant-voice-mode");
+  const chip = $("#assistant-voice-chip");
+  const run = (args) => invoke("cmd_voice_open", args).catch((e) => {
+    if (chip) chip.textContent = typeof e === "string" ? e : (e && e.message) || String(e);
+  });
+  if (openBtn) openBtn.addEventListener("click", () => run({ start: false, voice_mode: false }));
+  if (modeBtn) modeBtn.addEventListener("click", () => run({ start: false, voice_mode: true }));
+  if (chip) chip.textContent = "Ctrl+Alt+V";
 }
 
 // ======== Рабочий стол в стиле iTop: управление из основного окна ========
@@ -1000,7 +1014,7 @@ async function initDesktop() {
     if (bs) { const v = Math.max(80, Math.min(130, parseInt(dcCfg.desk_bar_scale, 10) || 100)); bs.value = v; if (bsv) bsv.textContent = v + "%"; }
     const bh = byId("dc-boxes-hover"); if (bh) bh.checked = !!dcCfg.desk_boxes_hover_collapse;
     const wo = byId("dc-widgets-opacity"), wov = byId("dc-widgets-opacity-val");
-    if (wo) { const v = Math.max(35, Math.min(100, parseInt(dcCfg.desk_widgets_opacity, 10) || 100)); wo.value = v; if (wov) wov.textContent = v + "%"; }
+    if (wo) { const v = Math.max(1, Math.min(100, parseInt(dcCfg.desk_widgets_opacity, 10) || 100)); wo.value = v; if (wov) wov.textContent = v + "%"; }
     const wh = byId("dc-widgets-hover"); if (wh) wh.checked = !!dcCfg.desk_widgets_hover_collapse;
   }
   async function dcSave(patch, msg) {
@@ -1033,7 +1047,7 @@ async function initDesktop() {
   const dcWOp = byId("dc-widgets-opacity");
   if (dcWOp) {
     dcWOp.addEventListener("input", () => { const v = byId("dc-widgets-opacity-val"); if (v) v.textContent = dcWOp.value + "%"; });
-    dcWOp.addEventListener("change", () => dcSave({ desk_widgets_opacity: parseInt(dcWOp.value, 10) || 100 }, "Прозрачность виджетов сохранена"));
+    dcWOp.addEventListener("change", () => dcSave({ desk_widgets_opacity: Math.max(1, Math.min(100, parseInt(dcWOp.value, 10) || 100)) }, "Прозрачность виджетов сохранена"));
   }
   byId("dc-widgets-hover")?.addEventListener("change", (e) => dcSave({ desk_widgets_hover_collapse: !!e.target.checked }, e.target.checked ? "Виджеты будут сворачиваться" : "Виджеты всегда развёрнуты"));
 
@@ -4092,6 +4106,7 @@ const HOTKEY_FIELDS = [
   ["screenshot", "hotkey_screenshot", "Ctrl+Shift+S", "Скриншот + OCR"],
   ["quicktools", "hotkey_quick_tools", "Ctrl+Alt+Space", "Быстрые инструменты"],
   ["voice", "hotkey_voice", "Ctrl+Alt+V", "Голосовой режим"],
+  ["shazam", "hotkey_shazam", "Ctrl+Alt+M", "Шазам"],
   ["win_v", "hotkey_win_v", "Super+V", "Win+V"],
   ["macro_record", "hotkey_macro_record", "Ctrl+Alt+R", "Макрос: запись"],
   ["macro_play", "hotkey_macro_play", "Ctrl+Alt+P", "Макрос: воспроизвести"],
@@ -5373,6 +5388,19 @@ function initBatteryUi() {
     widthSeg.forEach((b) => b.classList.toggle("active", parseInt(b.dataset.w, 10) === w));
     const h = parseInt(s.battery_bar_height, 10) || 54;
     heightSeg.forEach((b) => b.classList.toggle("active", parseInt(b.dataset.h, 10) === h));
+    const posSel = byId("battery-bar-pos");
+    if (posSel) {
+      const pos = ["corner", "bottom", "top", "left", "right", "custom"].includes(s.battery_bar_position) ? s.battery_bar_position : "corner";
+      posSel.value = pos;
+    }
+    const colT = byId("battery-bar-collapse");
+    if (colT) colT.checked = !!s.battery_bar_collapse;
+    const bOp = byId("battery-bar-opacity"), bOpVal = byId("battery-bar-opacity-val");
+    if (bOp) {
+      const v = Math.max(1, Math.min(100, parseInt(s.battery_bar_opacity, 10) || 94));
+      bOp.value = v;
+      if (bOpVal) bOpVal.textContent = v + "%";
+    }
   }
   window.__syncBatteryControls = syncBatteryControls;
   syncBatteryControls();
@@ -5397,6 +5425,17 @@ function initBatteryUi() {
   pollSeg.forEach((b) => b.addEventListener("click", () => saveBattery({ battery_poll_secs: parseInt(b.dataset.poll, 10) || 60 }, "Интервал сохранён")));
   widthSeg.forEach((b) => b.addEventListener("click", () => saveBattery({ battery_bar_width: parseInt(b.dataset.w, 10) || 320 }, "Ширина панели сохранена")));
   heightSeg.forEach((b) => b.addEventListener("click", () => saveBattery({ battery_bar_height: parseInt(b.dataset.h, 10) || 54 }, "Высота панели сохранена")));
+  const barPosSel = byId("battery-bar-pos");
+  if (barPosSel) barPosSel.addEventListener("change", () => {
+    saveBattery({ battery_bar_position: barPosSel.value, battery_bar_x: -1, battery_bar_y: -1 }, "Позиция панели заряда сохранена");
+  });
+  const barColT = byId("battery-bar-collapse");
+  if (barColT) barColT.addEventListener("change", () => saveBattery({ battery_bar_collapse: barColT.checked }, barColT.checked ? "Панель заряда будет сворачиваться" : "Панель заряда всегда развёрнута"));
+  const barOp = byId("battery-bar-opacity");
+  if (barOp) {
+    barOp.addEventListener("input", () => { const v = byId("battery-bar-opacity-val"); if (v) v.textContent = barOp.value + "%"; });
+    barOp.addEventListener("change", () => saveBattery({ battery_bar_opacity: Math.max(1, Math.min(100, parseInt(barOp.value, 10) || 94)) }, "Прозрачность панели заряда сохранена"));
+  }
   const resetBar = byId("battery-bar-reset");
   if (resetBar) resetBar.addEventListener("click", async () => {
     await invoke("cmd_battery_bar_reset");
@@ -5767,6 +5806,59 @@ async function initBatteryBarWindow() {
   const grip = document.getElementById("batterybar-grip");
   const ev = window.__TAURI__ && window.__TAURI__.event;
   if (ev && ev.listen) ev.listen("battery-update", (e) => { if (e && e.payload) renderBatterySnapshot(e.payload); });
+
+  // Кастомизация панели заряда: прозрачность (до 1%) и сворачивание в индикатор с раскрытием при наведении.
+  let barSettings = {};
+  let collapsedNow = false;
+  let hoverIn = false;
+  let collapseTimer = null;
+  function applyBarLook(s) {
+    barSettings = s || {};
+    if (bar) {
+      const op = Math.max(1, Math.min(100, parseInt(barSettings.battery_bar_opacity, 10) || 94));
+      bar.style.opacity = String(op / 100);
+    }
+  }
+  function setCollapsed(c) {
+    if (collapsedNow === c) return;
+    collapsedNow = c;
+    if (bar) bar.classList.toggle("collapsed", c);
+    invoke("cmd_battery_bar_collapse", { collapsed: c }).catch(() => {});
+  }
+  function syncCollapse() {
+    if (!barSettings.battery_bar_collapse) {
+      clearTimeout(collapseTimer);
+      if (bar) bar.classList.remove("collapsed");
+      if (collapsedNow) setCollapsed(false);
+      return;
+    }
+    if (hoverIn) setCollapsed(false); else setCollapsed(true);
+  }
+  if (bar) {
+    bar.addEventListener("mouseenter", () => {
+      hoverIn = true;
+      clearTimeout(collapseTimer);
+      if (barSettings.battery_bar_collapse) setCollapsed(false);
+    });
+    bar.addEventListener("mouseleave", () => {
+      hoverIn = false;
+      clearTimeout(collapseTimer);
+      if (barSettings.battery_bar_collapse) collapseTimer = setTimeout(() => { if (!hoverIn) setCollapsed(true); }, 240);
+    });
+  }
+  try {
+    const r = await invoke("cmd_get_settings");
+    applyBarLook((r && r.settings) || {});
+  } catch (_) {}
+  if (ev && ev.listen) ev.listen("settings-updated", (e) => {
+    if (e && e.payload) { applyBarLook(e.payload); syncCollapse(); }
+  });
+  if (barSettings.battery_bar_collapse) {
+    // Стартуем свёрнутым индикатором; раскроется при наведении.
+    if (bar) bar.classList.add("collapsed");
+    collapsedNow = true;
+    invoke("cmd_battery_bar_collapse", { collapsed: true }).catch(() => {});
+  }
   const snap = await invoke("cmd_battery_list");
   if (snap) renderBatterySnapshot(snap);
 
@@ -6485,6 +6577,12 @@ async function initMusicUi() {
       listenBtn.disabled = false;
     }
   });
+
+  // Запуск «Шазама» из трея или по горячей клавише (событие из Rust после переключения на вкладку).
+  const mEv = window.__TAURI__ && window.__TAURI__.event;
+  if (mEv && mEv.listen) mEv.listen("music-shazam-start", () => {
+    if (listenBtn && !listenBtn.disabled) { try { listenBtn.click(); } catch (_) {} }
+  });
 }
 
 // ======== ГОЛОСОВОЙ РЕЖИМ ========
@@ -6505,7 +6603,12 @@ function initVoiceWindow() {
   const askBtn = $("#voice-ask-btn");
   const settingsBox = $("#voice-settings");
   const mainBox = $("#voice-main");
+  const chatEl = $("#voice-chat");
+  const modeBtn = $("#voice-mode-toggle");
   let busy = false;
+  let voiceMode = false;
+  let loopToken = 0;
+  let history = [];
 
   async function raw(cmd, args) {
     try { return await tauri.core.invoke(cmd, args || {}); }
@@ -6517,25 +6620,74 @@ function initVoiceWindow() {
     statusEl.className = "voice-status" + (cls ? " " + cls : "");
   }
   function showAnswer(text) { if (answerEl) answerEl.textContent = text || ""; }
+  function addChat(role, text) {
+    if (!chatEl || !text) return;
+    const item = document.createElement("div");
+    item.className = "voice-msg " + (role === "user" ? "user" : "assistant");
+    const who = document.createElement("span");
+    who.className = "voice-msg-who";
+    who.textContent = role === "user" ? "Вы" : "DeskPilot";
+    const body = document.createElement("span");
+    body.className = "voice-msg-text";
+    body.textContent = text;
+    item.appendChild(who);
+    item.appendChild(body);
+    chatEl.appendChild(item);
+    chatEl.scrollTop = chatEl.scrollHeight;
+    while (chatEl.children.length > 60) chatEl.removeChild(chatEl.firstChild);
+  }
+  function setModeButton() {
+    if (modeBtn) {
+      modeBtn.textContent = voiceMode ? "⏹ Стоп Voice Mode" : "🔁 Voice Mode";
+      modeBtn.classList.toggle("active", voiceMode);
+    }
+    document.body.classList.toggle("voice-mode-on", voiceMode);
+  }
 
   async function askText(text) {
     const q = String(text || "").trim();
-    if (busy || !q) return;
+    if (busy || !q) return false;
     busy = true;
     if (orb) orb.disabled = true;
     showAnswer("");
     if (textEl) textEl.textContent = "Вы: " + q;
+    addChat("user", q);
     setStatus("Думаю…", "thinking");
     try {
-      const ans = await raw("cmd_voice_ask", { text: q });
+      const ans = await raw("cmd_voice_ask", { text: q, history: history.slice(-16) });
       showAnswer(ans);
+      addChat("assistant", ans);
+      history.push({ role: "user", content: q });
+      history.push({ role: "assistant", content: ans });
+      if (history.length > 16) history = history.slice(-16);
       setStatus("Говорю…", "speaking");
       try { await raw("cmd_voice_speak", { text: ans }); }
       catch (e) { if (textEl) textEl.textContent = "Озвучка: " + e.message; }
-      setStatus("Готов", "");
+      setStatus(voiceMode ? "Слушаю…" : "Готов", voiceMode ? "listening" : "");
+      return true;
     } catch (e) {
       showAnswer("Ошибка: " + e.message);
+      addChat("assistant", "Ошибка: " + e.message);
       setStatus("Ошибка", "");
+      return false;
+    } finally {
+      busy = false;
+      if (orb) orb.disabled = false;
+    }
+  }
+
+  async function listenOnce() {
+    busy = true;
+    if (orb) orb.disabled = true;
+    showAnswer("");
+    setStatus("Слушаю…", "listening");
+    if (textEl) textEl.textContent = voiceMode ? "Voice Mode: слушаю… говорите (пауза завершит запись)" : "Говорите… (пауза завершит запись)";
+    try {
+      const heard = await raw("cmd_voice_listen");
+      return String(heard || "").trim();
+    } catch (e) {
+      if (textEl) textEl.textContent = e.message;
+      return "";
     } finally {
       busy = false;
       if (orb) orb.disabled = false;
@@ -6543,28 +6695,47 @@ function initVoiceWindow() {
   }
 
   async function listenCycle() {
-    if (busy) return;
-    busy = true;
-    if (orb) orb.disabled = true;
-    showAnswer("");
-    setStatus("Слушаю…", "listening");
-    if (textEl) textEl.textContent = "Говорите… (пауза завершит запись)";
-    let heard = "";
-    try {
-      heard = await raw("cmd_voice_listen");
-    } catch (e) {
-      if (textEl) textEl.textContent = e.message;
-      setStatus("Готов", "");
-      busy = false;
-      if (orb) orb.disabled = false;
-      return;
-    }
-    busy = false;
-    if (orb) orb.disabled = false;
+    if (busy || voiceMode) return;
+    const heard = await listenOnce();
     if (heard) await askText(heard);
+    else setStatus("Готов", "");
   }
 
+  // Voice Mode: непрерывный диалог — слушаю → распознаю → AI → озвучка → снова слушаю.
+  async function startVoiceMode() {
+    if (voiceMode) return;
+    voiceMode = true;
+    setModeButton();
+    if (textEl) textEl.textContent = "Voice Mode включён — слушаю…";
+    const token = ++loopToken;
+    while (voiceMode && token === loopToken) {
+      if (busy) { await new Promise((r) => setTimeout(r, 200)); continue; }
+      const heard = await listenOnce();
+      if (!voiceMode || token !== loopToken) break;
+      if (heard) {
+        await askText(heard);
+      } else {
+        if (!voiceMode || token !== loopToken) break;
+        setStatus("Слушаю…", "listening");
+        if (textEl) textEl.textContent = "Не слышу вас — слушаю снова… (нажмите «Стоп Voice Mode», чтобы выйти)";
+        await new Promise((r) => setTimeout(r, 700));
+      }
+    }
+  }
+
+  function stopVoiceMode() {
+    voiceMode = false;
+    loopToken += 1;
+    busy = false;
+    if (orb) orb.disabled = false;
+    setModeButton();
+    setStatus("Готов", "");
+    if (textEl) textEl.textContent = "Voice Mode выключен. Нажмите на микрофон, Ctrl+Alt+V или «Voice Mode».";
+  }
+  function toggleVoiceMode() { if (voiceMode) stopVoiceMode(); else startVoiceMode(); }
+
   if (orb) orb.addEventListener("click", listenCycle);
+  if (modeBtn) modeBtn.addEventListener("click", toggleVoiceMode);
   if (askBtn) askBtn.addEventListener("click", () => {
     const t = (askInput && askInput.value || "").trim();
     if (!t) return;
@@ -6575,7 +6746,7 @@ function initVoiceWindow() {
     if (e.key === "Enter") { e.preventDefault(); if (askBtn) askBtn.click(); }
   });
   const closeBtn = $("#voice-close");
-  if (closeBtn) closeBtn.addEventListener("click", () => raw("cmd_voice_close").catch(() => {}));
+  if (closeBtn) closeBtn.addEventListener("click", () => { stopVoiceMode(); raw("cmd_voice_close").catch(() => {}); });
 
   function agentRowHtml(a) {
     const v = (x) => escapeHtml(x == null ? "" : String(x));
@@ -6711,10 +6882,16 @@ function initVoiceWindow() {
   });
 
   window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") raw("cmd_voice_close").catch(() => {});
+    if (e.key === "Escape") {
+      stopVoiceMode();
+      raw("cmd_voice_close").catch(() => {});
+    }
   });
   const ev = window.__TAURI__ && window.__TAURI__.event;
-  if (ev && ev.listen) ev.listen("voice-start", () => { listenCycle(); });
+  if (ev && ev.listen) {
+    ev.listen("voice-start", () => { if (!voiceMode) listenCycle(); });
+    ev.listen("voice-mode-start", () => { if (!voiceMode) startVoiceMode(); });
+  }
   loadVoiceSettings();
 }
 

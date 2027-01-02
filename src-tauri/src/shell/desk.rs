@@ -697,7 +697,7 @@ fn sanitize_doc(mut doc: DeskDoc, conn: &rusqlite::Connection, is_pro: bool) -> 
         if !b.opacity.is_finite() {
             b.opacity = default_opacity();
         }
-        b.opacity = b.opacity.clamp(0.35, 1.0);
+        b.opacity = b.opacity.clamp(0.01, 1.0);
         b.color = valid_hex_color(&b.color).unwrap_or_else(default_box_color);
         if !matches!(b.font.as_str(), "system" | "segoe" | "georgia" | "consolas") {
             b.font = default_font();
@@ -784,7 +784,7 @@ fn sanitize_doc(mut doc: DeskDoc, conn: &rusqlite::Connection, is_pro: bool) -> 
         if !w.opacity.is_finite() {
             w.opacity = default_widget_opacity();
         }
-        w.opacity = w.opacity.clamp(0.35, 1.0);
+        w.opacity = w.opacity.clamp(0.01, 1.0);
         w.color = valid_hex_color(&w.color).unwrap_or_default();
         if !w.data.is_object() {
             w.data = json!({});
